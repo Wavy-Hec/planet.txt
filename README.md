@@ -11,12 +11,18 @@ or play it at <https://wavy-hec.github.io/planet.txt/>.
 
 You start in orbit. Every planet has five signals on the ground, visible as beams of light in a
 colour none of its ground has (a world that is almost all ocean may have fewer). Fly down to one, land, and walk into it:
-a signal only counts on foot. Hold `W` and the ship dives, levels out and skims the land.
+a signal only counts on foot. Hold `W` and the ship dives, levels out and skims the land. At a ringed world
+it takes itself down through the wide gap in the ring and in under it, until you first turn the nose.
 The status line at the bottom says how far the next signal is and which way to turn, and names
 the key that does something where you are, such as `f land` once you are low enough. With the
 sound on, the signals you have not read call out from a few hundred metres, louder as you come
 closer and in the ear on their side; each one read rings its note and then holds it in the planet's
 drone, so the chord fills out as you go and the fifth completes it.
+
+A world with every signal read lets you go. Board the ship from beside it (`f lift off`) and it climbs
+by itself, in ten seconds or so, back to the orbit you started in, through the ring again where the ring
+is in the way; the five beams stand round the world there, burning together. Steer or thrust on the way
+up and the ship is yours again.
 
 Every planet also has one landform of its own kind: an atoll in the open sea, a lake in a ring of
 hills, a canyon through the desert, a rift in the ice that glows from inside, a volcano with a lake
@@ -38,7 +44,7 @@ looking around.
 | `space` `C` | up and down, jump |
 | `Q` `E` | roll |
 | `shift` | boost, run |
-| `F` | land and step out; on foot, board the ship or call it to you |
+| `F` | land and step out; on foot, board the ship or call it to you; on a surveyed world, lift off |
 | `tab` | chart of the planet: you in the middle, the way you face at the top |
 | `N` | next planet (press twice if you are partway through a survey) |
 | `T` | today's world: one planet a day, the same for everyone |
