@@ -28,6 +28,8 @@
     -webkit-tap-highlight-color: transparent;
   }
   #pad2 button { width: 48px; height: 36px; }
+  /* six buttons need 340 px: on a narrower phone the link's goes */
+  @media (max-width: 349px) { #pad2 button[data-k="l"] { display: none; } }
   #notice { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); letter-spacing: 1.4px; }   /* a character every 8 px, as in the status line */
   /* The one font, the one the picture was made in: DejaVu Sans Mono Bold, cut down to printable ASCII and
      without its hinting (it was drawn unhinted there), and renamed, as its licence asks of a changed copy.
@@ -38,7 +40,7 @@
 <body>
 <canvas id="view"></canvas>
 <div id="pad"><button data-k="c" aria-label="down">down</button><button data-k=" " aria-label="up">up</button><button data-k="f" aria-label="f">f</button></div>
-<div id="pad2"><button data-k="tab" aria-label="map">map</button><button data-k="j" aria-label="log">log</button><button data-k="t" aria-label="today">today</button><button data-k="m" aria-label="sound">sound</button><button data-k="n" aria-label="new">new</button></div>
+<div id="pad2"><button data-k="tab" aria-label="map">map</button><button data-k="j" aria-label="log">log</button><button data-k="t" aria-label="today">today</button><button data-k="l" aria-label="share">share</button><button data-k="m" aria-label="sound">sound</button><button data-k="n" aria-label="new">new</button></div>
 <div id="notice" hidden>graphics reset, restoring</div>
 
 <script>
@@ -3942,6 +3944,49 @@ function board() {
   if (far < 15 && surveyed()) liftOff();
 }
 
+// ---- a link to a moment
+
+// The frame a heading is counted in at d: two level directions, the same pair wherever this is asked for.
+const levelAt = d => { const e = norm(cross(d, Math.abs(d[1]) < .9 ? [0, 1, 0] : [1, 0, 0])); return [e, cross(d, e)]; };
+// A link to this place at this moment: the world, whether on foot or in the ship, where over the planet,
+// which way the eye looks (heading and pitch, degrees), how high the ship is over the datum, and the clock.
+// Everything in the sky comes from the world and the clock, so whoever opens it sees the same sky.
+function shareLink() {
+  const d = norm(cam.pos), [e, g] = levelAt(d), f = norm(cam.fwd);
+  const at = [mode === 'walk' ? 'w' : 'f', ...d.map(v => v.toFixed(4)), Math.round(Math.atan2(dot(f, g), dot(f, e)) * 180 / Math.PI),
+    Math.round(Math.asin(clamp(dot(f, d), -1, 1)) * 180 / Math.PI), Math.round(len(cam.pos) - planet.R), time.toFixed(1)];
+  return location.href.split(/[?#]/)[0] + '?seed=' + encodeURIComponent(planet.seed) + '&at=' + at.join(',');
+}
+// l: on a phone the link goes to the system's own sharing, elsewhere it is copied; where a page may do
+// neither it is put in the address bar to be copied from there.
+function share() {
+  const url = shareLink(), bar = () => { try { history.replaceState(null, '', url); say('the link is in the address bar', 4); } catch (e) { say('no link could be made here', 4); } };
+  if (touched && navigator.share) navigator.share({ title: 'planet.txt', text: planet.name, url }).catch(() => {});
+  else if (navigator.clipboard) navigator.clipboard.writeText(url).then(() => say('link copied: this place, this minute', 4), bar);
+  else bar();
+}
+// Opening such a link. The ship is put where the link says, looking the way it says, at its time of day; a
+// link taken on foot then sets down, as F does, and you stand where it was taken. A link that makes no sense
+// (a number that is none, no ground to stand on where it says to stand) is not followed, or as far as it can
+// be: the game stays on its title, or the ship hovers over the place.
+function arrive(at) {
+  const [how, ...rest] = String(at).split(','), v = rest.map(Number);
+  if (!/^[wf]$/.test(how) || v.length !== 7 || !v.every(Number.isFinite) || Math.hypot(v[0], v[1], v[2]) < .5) return;
+  const d = norm(v.slice(0, 3)), [e, g] = levelAt(d), a = v[3] * Math.PI / 180, p = clamp(v[4], -89, 89) * Math.PI / 180;
+  const level = add(mul(e, Math.cos(a)), mul(g, Math.sin(a))), walking = how === 'w' && !deep(d);
+  time = clamp(v[6], 0, 1e7);
+  const high = walking ? floorAt(d) + EYE : how === 'w' ? groundAt(d) + 30 : clamp(v[5], groundAt(d) + 2, planet.R * 5);
+  ship.pos = mul(d, planet.R + high);
+  ship.fwd = norm(add(mul(level, Math.cos(p)), mul(d, Math.sin(p))));
+  ship.up = norm(sub(d, mul(ship.fwd, dot(d, ship.fwd))));
+  ship.vel = [0, 0, 0];
+  Object.assign(ship, { parked: false, borne: false, setting: 0, turn: 0, guide: null, leaving: null });
+  cam.pos = ship.pos; cam.fwd = ship.fwd; cam.up = ship.up;
+  mode = 'fly';
+  if (walking) land();
+  say(`${planet.name}, as it was shared`, 5);
+}
+
 // ---- input
 
 function press(k) {
@@ -3976,6 +4021,7 @@ function press(k) {
   if (mode !== 'fly' && mode !== 'walk') return;
   if (k === 'f') mode === 'fly' ? setDown() : board();
   if (k === 'p') saveText();
+  if (k === 'l') share();
 }
 // Held movement goes by where the key is, so W A S D work on any layout. Commands (F to land, M, N...)
 // go by the letter typed, falling back to the key's position on non-Latin layouts.
@@ -4017,7 +4063,7 @@ function grabMouse() {
 }
 canvas.addEventListener('click', () => {
   if (mode === 'title') start();
-  else if (mode !== 'loading') grabMouse();
+  else if (mode !== 'loading') { startAudio(); grabMouse(); }   // (a link to a moment opens past the title: the sound starts here)
 });
 addEventListener('mousemove', e => {
   if (document.pointerLockElement !== canvas) return;
@@ -4043,6 +4089,7 @@ canvas.addEventListener('touchstart', e => {
   if (!touched) { touched = true; showPads(); }
   for (const t of e.changedTouches) fingers.set(t.identifier, { x: t.clientX, y: t.clientY, ox: t.clientX, oy: t.clientY, move: t.clientX < innerWidth / 2 });
   if (mode === 'title') start();
+  else if (mode !== 'loading') startAudio();
   e.preventDefault();
 }, { passive: false });
 canvas.addEventListener('touchmove', e => {
@@ -4069,8 +4116,9 @@ canvas.addEventListener('touchend', lift);
 canvas.addEventListener('touchcancel', lift);
 for (const b of [...pad.children, ...pad2.children]) {
   const k = b.dataset.k;
-  b.addEventListener('touchstart', e => { press(k); keys.add(k); e.preventDefault(); }, { passive: false });
-  b.addEventListener('touchend', () => keys.delete(k));
+  // (the link is shared as the finger lifts: a browser lets a page open its sharing only then)
+  b.addEventListener('touchstart', e => { if (k !== 'l') press(k); keys.add(k); e.preventDefault(); }, { passive: false });
+  b.addEventListener('touchend', () => { if (k === 'l' && keys.has(k)) press(k); keys.delete(k); });
   b.addEventListener('touchcancel', () => keys.delete(k));
 }
 
@@ -4653,6 +4701,7 @@ const HELP = [
   ['t', "today's world, the same for everyone"],
   ['j', 'journal of worlds with something found'],
   ['p', 'save the view as a text file'],
+  ['l', 'copy a link to this place and moment'],
   ['v', 'show the render under the text'],
   ['- =', 'bigger or smaller characters'],
   ['m', 'sound'],
@@ -4765,6 +4814,7 @@ function drawText() {
     const k = gl.drawingBufferWidth / innerWidth;
     for (const b of [...pad.children, ...pad2.children]) {
       const r = b.getBoundingClientRect(), x0 = Math.round(r.left * k / tgrid.cw), x1 = Math.round(r.right * k / tgrid.cw);
+      if (!r.width) continue;   // (one that is not shown on this screen)
       const y0 = Math.round(r.top * k / tgrid.ch), y1 = Math.round(r.bottom * k / tgrid.ch), style = keys.has(b.dataset.k) ? 4 : 3;
       for (let y = y0; y < y1; y++) put(x0, y, ' '.repeat(x1 - x0), style);
       put(Math.floor((x0 + x1 - b.textContent.length) / 2), Math.floor((y0 + y1 - 1) / 2), b.textContent, style);
@@ -4851,7 +4901,8 @@ function saveText() {
     for (let x = 0; x < cols; x++) s += GLYPHS[px[(y * cols + x) * 4 + 3]] || ' ';
     lines.push(s.trimEnd());
   }
-  const out = lines.join('\n') + '\n', a = document.createElement('a');
+  // under the picture: the world, and a link to this place at this moment
+  const out = lines.join('\n') + `\n\n${planet.name}   ${planet.K.label}\n${shareLink()}\n`, a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([out], { type: 'text/plain' }));
   a.download = planet.name.toLowerCase().replace(/\W+/g, '-') + '.txt';
   a.click();
@@ -4899,7 +4950,7 @@ function drawIcon() {
 // One planet is built at a time: the generator works on the one planet object, in steps spread over
 // several frames, so a second call while the first is under way is refused.
 let charting = false;
-async function newPlanet(seed) {
+async function newPlanet(seed, at) {
   if (charting) return;
   charting = true;
   try {
@@ -4940,6 +4991,7 @@ async function newPlanet(seed) {
     ui.until = 0;
     try { history.replaceState(null, '', '?seed=' + encodeURIComponent(seed)); } catch (e) { /* some browsers refuse on file:// */ }
     mode = 'title';
+    if (at) arrive(at);
   } finally { charting = false; }
 }
 
@@ -5064,7 +5116,8 @@ function boot() {
   notice.hidden = true;
   if (booted) return;
   booted = true;
-  newPlanet(new URLSearchParams(location.search).get('seed') || randomSeed());
+  const asked = new URLSearchParams(location.search);
+  newPlanet(asked.get('seed') || randomSeed(), asked.get('seed') && asked.get('at'));
   requestAnimationFrame(frame);
 }
 // A build that fails with the graphics still there is the driver refusing the shaders: say so, with the

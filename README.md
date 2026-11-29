@@ -50,6 +50,7 @@ looking around.
 | `T` | today's world: one planet a day, the same for everyone |
 | `J` | journal of the worlds where you have found something; a number goes back to one |
 | `P` | save the view as a text file |
+| `L` | copy a link to this place and moment |
 | `V` | show the render under the text |
 | `-` `=` | bigger or smaller characters |
 | `M` | sound |
@@ -57,10 +58,14 @@ looking around.
 
 `W` `A` `S` `D` and the other movement keys go by position, so they work on any keyboard layout.
 On a phone, the left half of the screen moves and the right half looks; there are buttons for up,
-down, `F`, the chart, the journal, today's world, sound and a new planet.
+down, `F`, the chart, the journal, today's world, a link to share, sound and a new planet.
 
 The planet comes from the seed in the address bar, so `?seed=dust` is the same place for everyone.
 The signals you have found are kept in your browser, so a planet you come back to is as you left it.
+`L` copies a link to the place and the minute you are at. Whoever opens it stands, or hovers, where you
+were, facing the same way at the same time of day, so the eclipse, the aurora or the snow you saw is
+there for them too; what they have found on that planet stays their own. The text file `P` writes ends
+with the planet's name and the same link.
 
 ## Examples
 
