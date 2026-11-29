@@ -12,6 +12,7 @@
 <meta property="og:url" content="https://wavy-hec.github.io/planet.txt/">
 <meta property="og:image" content="https://wavy-hec.github.io/planet.txt/shots/preview.jpg">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#000000">
 <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3CradialGradient%20id='a'%20cx='.3'%20cy='.3'%20r='.85'%3E%3Cstop%20offset='0'%20stop-color='%232e6f94'/%3E%3Cstop%20offset='1'%20stop-color='%23061520'/%3E%3C/radialGradient%3E%3Ccircle%20cx='16'%20cy='16'%20r='16'%20fill='url(%23a)'/%3E%3C/svg%3E">
 <style>
   html, body { margin: 0; height: 100%; background: #000; color: #ccc; font: 600 11px planet-mono, monospace; overflow: hidden; }
@@ -356,6 +357,8 @@ function design(seed) {
     ring: rnd() < .3 && {
       n: norm([rf(-.5, .5), 1, rf(-.5, .5)]), inner: R * rf(1.5, 1.8), outer: R * rf(2.2, 2.7),
       col: linear(hex(pick(['#d8c8a8', '#b8c4d8', '#e0b090']))), alpha: rf(.5, .85), seed: rf(0, 50),
+      // (nothing reads the seed now, as the ringlets have a random stream of their own; it is still drawn, so that
+      // everything drawn after it comes out as it did)
     },
     moon: rnd() < .6 && { dist: R * rf(9, 11), r: R * rf(.2, .34), speed: rf(.006, .015), phase: rf(0, 6), incl: rf(-.4, .4) },
     craters: Array.from({ length: Math.round((K.craters || 0) * k) }, () => ({ d: onSphere(), r: rf(.03, .16) / Math.sqrt(k) })),
@@ -1219,6 +1222,8 @@ uniform vec3 uPos, uFwd, uRight, uUp, uSun, uSunCol;
 uniform vec2 uFov;
 uniform float uTime, uR, uTop, uPix, uTexel, uBlock, uAtmo, uAdapt, uEmit;
 uniform float uEclipse, uSkyLit;   // whether the moon is near the sun at all; how much of the sun the eye sees
+uniform float uDusk;   // how far night has fallen for an eye in the air: 0 while the sun is up for it, 1 once the sun is six degrees under its horizon
+uniform vec2 uEye;     // the sine of the sun's height over the eye, and over its horizon (nightfall() and skyNow() in the script)
 uniform vec4 uAurora, uAuroraB;   // the magnetic axis and how bright the aurora is now (0: none); the oval's angle from the pole, the curtains' foot and top heights, and how far they have moved
 uniform vec3 uAuroraLow, uAuroraHigh;   // its colour low in a curtain and high up
 uniform vec2 uWave[18];   // cos and sin of the phase of each of the three waves of each of the six curtains, this frame
@@ -1230,7 +1235,8 @@ uniform float uChorus;   // 1 once every signal is read: the beams burn again, a
 uniform vec4 uGiant, uGiantB;   // a giant planet in the sky: which way and how big, radians (0: none); its axis and a seed
 uniform vec3 uGiantCol[3];   // the colours of its bands
 uniform vec3 uBeta, uShallow, uCloudCol, uRingN, uBeaconCol;
-uniform vec4 uSea, uCloud, uRing, uMoon, uShip;
+uniform vec4 uSea, uCloud, uMoon, uShip;
+uniform vec3 uRing;   // the ring's inner and outer radius, metres, and its alpha (0: no ring)
 uniform sampler2D uRingTex;   // the ring across its width, as design() lays it out
 uniform vec3 uShipFwd, uRock;
 uniform vec4 uFind[3], uFindB[3];   // the things to find: where and what (0 none, 1 stones, 2 wreck, 3 cairn); which way it faces and one number more
@@ -1565,6 +1571,22 @@ float cloudAt(vec3 d) {
 }
 vec3 sunTint(float mu, float k) { return exp(-uBeta * uAtmo * .25 * k / max(mu + .15, .05)); }
 vec3 skyCol() { return uBeta / max(max(uBeta.r, uBeta.g), max(uBeta.b, 1e-6)) * uSkyLit; }
+// The sine of the sun's height over a place, as the sky after sunset is drawn. On a planet this small the
+// sun's height changes by a degree every nine metres across the land: a hundred and fifty metres toward the
+// sun it is still up when it is sixteen degrees down here, the air there is in full sunlight, and the sky
+// stays grey half the night. So once the eye has seen the sun set, the sky is drawn as if on a world BIG
+// times the size, where the sun has just set over the eye and its height changes BIG times more slowly.
+const float BIG = 6.;
+// REDDEN: the sunlight that lights that sky is taken to have come through this many times as much air as
+// that world's shape gives, so the band low where the sun went down is orange rather than pale. OZONE: how
+// much of its red, yellow and green the ozone in that air takes, for each unit of air; OZONE_UP: how many
+// times as high as the air the ozone lies, so it takes most from light that passed high over the ground
+// and leaves the sky over the band a deep blue.
+const float REDDEN = 2., OZONE = .3, OZONE_UP = 3.;
+// TWILIGHT: how bright the sky's own light is after sunset, against the sunlight on the same air; FADE: how
+// fast it goes as the shadow climbs over the air
+const float TWILIGHT = .5, FADE = 2.;
+float dusk(float mu) { return mix(mu, uEye.y + (mu - uEye.x) / BIG, uDusk); }
 
 // Needles: the sun; the sky from above, in its colour; light thrown up from the ground; and with the sun
 // behind them, light coming through the thin outer part of a bough in the needles' own colour. tips is 1
@@ -1585,7 +1607,7 @@ vec3 needles(vec3 alb, vec3 n, vec3 up, float mu, vec3 sun, vec3 thru, float tip
 
 // (the ring's shadow lies across the cloud tops as it does across the land)
 vec3 cloudLit(vec3 d) {
-  float mu = dot(d, uSun);
+  float mu = dusk(dot(d, uSun));
   float thick = cloudAt(normalize(d + uSun * .025));
   vec3 p = d * (uR + uCloud.y);
   return uCloudCol * (uSunCol * sunTint(mu, .7) * smoothstep(-.12, .2, mu) * mix(1., .4, thick) * sunShows(p) * ringShade(p)
@@ -1786,6 +1808,18 @@ vec3 meteors(vec3 rd) {
 
 // a material with an outline of its own, as opposed to a kind of ground
 bool solid(float m) { return m == ${TREE}. || m == ${CRYSTAL}. || m == ${SPIRE}. || m == ${LAVA}.; }
+// whether one of the four texels the colour at d is blended from belongs to a crystal: half a texel each way
+// along the two axes of the cube's face
+bool byCrystal(vec3 d) {
+  vec3 a = abs(d);
+  float m = max(a.x, max(a.y, a.z)), k = m / ${S}.;
+  vec3 u = a.x == m ? vec3(0., k, 0.) : vec3(k, 0., 0.), v = a.z == m ? vec3(0., k, 0.) : vec3(0., 0., k);
+  for (int i = 0; i < 4; i++) {
+    vec3 q = d + u * (float(i & 1) * 2. - 1.) + v * (float(i >> 1) * 2. - 1.);
+    if (floor(textureLod(uMat, q, 0.).r * 255. + .5) == ${CRYSTAL}.) return true;
+  }
+  return false;
+}
 
 vec3 surface(vec3 ro, vec3 rd, float t) {
   vec3 p = ro + rd * t, d = normalize(p);
@@ -1816,6 +1850,11 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
     if (!solid(m1)) mat = m1;
   }
   if (sea) mat = uSea.a > 1.5 ? ${LAVA}. : ${WATER}.;
+  // Close by, the foot of a crystal is crystal as far out as it has much of the crystal's colour, rather than to
+  // the edge of the texel the map gives it: it is drawn darker there with the crystal (below), and in the
+  // characters of ground it would stand out of the crystal as a wedge. The edge moves out as the crystal comes
+  // near, from where it is all crystal 11 m off to where it is a quarter 3 m off, so it does not jump.
+  if (!sea && t < 11. && mat != ${CRYSTAL}. && al.a > mix(.2, 1., smoothstep(3., 11., t)) && byCrystal(d)) mat = ${CRYSTAL}.;
 
   // Props get the structure the height map is too coarse to hold (it has about a metre per point).
   // Only their sides get it: the top of a spire and the ground round a foot are flat and stay plain.
@@ -1843,7 +1882,8 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
   }
 
   float mu = dot(d, uSun), day = smoothstep(-.25, .25, mu);
-  vec3 amb = skyCol() * day * .1 + vec3(.03, .035, .05) + (auroraGlow(d) + flash(n)) * (1. - day);
+  // the light of the sky, by the sun's height as that sky is drawn (dusk() above)
+  vec3 amb = skyCol() * (uDusk > 0. ? smoothstep(-.25, .25, dusk(mu)) : day) * .1 + vec3(.03, .035, .05) + (auroraGlow(d) + flash(n)) * (1. - day);
   float ndl = max(dot(n, uSun), 0.), vis = 1.;
   if (ndl > 0.) vis = shadow(p + n * .3, uSun);
   if (ndl > 0. || sea) vis *= skyShade(p);   // a face turned from the sun has no use for it
@@ -1869,15 +1909,26 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
     float Fd = mix(F, t * uPix * 8., side);
     float l = max(log2(Fd / .27), 0.), i = floor(l), sc = 3.7 * exp2(-i);
     float det = mix(n3(p * sc + i * 7.3), n3(p * sc * .5 + i * 7.3 + 7.3), l - i);
-    alb *= mix(1., .55 + .9 * det, (1. - smoothstep(3., 6., l)) * fine(F, 1.5 * Fd));
+    // (not on a crystal within ten metres, where its glow is drawn darker and no longer drowns it: a crystal is
+    // clear, and the mottling's grain would crawl over its faces as you walk)
+    alb *= mix(1., .55 + .9 * det, (1. - smoothstep(3., 6., l)) * fine(F, 1.5 * Fd) * (mat == ${CRYSTAL}. ? smoothstep(3., 11., t) : 1.));
     float em = step(.01, al.a) * (al.a - .004);
     // on a world whose trees glow only in the dark, so does everything lit by them
     if (uTreeNight > .5) em *= smoothstep(-.05, -.3, mu);
-    // each crystal facet glows at its own brightness
+    // Each crystal facet glows at its own brightness. Within ten metres or so a crystal is drawn darker, its
+    // glow and the light it takes alike: close up the two drown its facets in light, sun and headlamp most of
+    // all, and it would be drawn as a wall of #. The ground at its foot has some of its colour and glow, by the
+    // filtering of the maps, and is drawn darker by as much as it has, or it stands out as a bright wedge.
+    float dim = 1.;
     if (mat == ${CRYSTAL}.) em *= mix(1., .35 + .9 * abs(dot(n, normalize(vec3(.4, .8, .45)))), fine(F, 1.5));
+    if (t < 11. && (mat == ${CRYSTAL}. || (em > 0. && byCrystal(d)))) {
+      dim = mix(1., mix(.3, 1., smoothstep(3., 11., t)), mat == ${CRYSTAL}. ? 1. : min(al.a / .25, 1.));
+      em *= dim;
+    }
     glow = em;
     // trees are lit as the near ones are, so a tree does not change as it comes close and is drawn in full
     vec3 lit = mat == ${TREE}. ? needles(alb, n, d, mu, sun, vec3(0.), tips, rd) + alb * (light - sun * ndl - amb) : alb * light;
+    if (dim < 1.) lit *= dim;
     // What glows only in the dark glows in the trees' glow colour: the trees, and the ground the giants of a
     // grove light. Not the rest of the ground: a tree's glow is blurred onto the ground at its foot by the
     // filtering of the maps, and there it would draw a glowing skirt round every tree.
@@ -2013,6 +2064,12 @@ vec3 atmosphere(vec3 ro, vec3 rd, float tMax, out vec3 trans) {
   if (t1 <= t0) return vec3(0.);
   float hs = uAtmo * .25, ds = (t1 - t0) / 8., od = 0.;
   vec3 sum = vec3(0.);
+  // ozone where the air is like ours, scattering blue the most; the dust and smoke of the arid and molten
+  // worlds, which scatter red, hold none, and the light that skims their ground arrives pale blue
+  float ozone = max(1. - uBeta.r / max(uBeta.b, 1e-6), 0.);
+  // After sunset, the sky's own light. It goes out as the sun gets to 16 degrees under the eye's horizon, so
+  // that within half a minute of sunset it is night; fill is how much of the air along the ray it lights.
+  float twilight = TWILIGHT * uDusk * smoothstep(-.28, -.08, uEye.y), fill = 0.;
   for (int i = 0; i < 8; i++) {
     vec3 p = ro + rd * (t0 + (float(i) + .5) * ds);
     float dens = exp(-max(length(p) - uR, 0.) / hs) * ds;
@@ -2022,23 +2079,56 @@ vec3 atmosphere(vec3 ro, vec3 rd, float tMax, out vec3 trans) {
     // the dusk sky
     float pb = dot(p, uSun), wide = .5 * ds * length(rd - uSun * dot(rd, uSun)) + .01;
     float lit = pb > 0. ? 1. : smoothstep(uR * .99 - wide, uR * .99 + wide, sqrt(max(dot(p, p) - pb * pb, 0.)));
+    // After sunset the sky is drawn as it would be on a world BIG times the size (dusk() above), in place
+    // of this one's: that world's shadow climbs the sky from opposite the sun, crosses overhead and leaves a
+    // band low where the sun went down, which narrows and goes out. far is how much air, and how much of the
+    // ozone that lies higher, that world's sunlight has come through to reach p, in metres of each at the
+    // ground: a long way where it skimmed the ground, so the band loses its blue to the air and, as sunlight
+    // does on Earth, its red, yellow and green to ozone where it passed higher.
+    vec2 far = vec2(0.);
+    float big = 0.;   // how much of p that world's sun lights, as lit is how much this one's does
+    if (uDusk > 0.) {
+      float r = length(p), z = max(r - uR, 0.), e = dusk(pb / r), low = min(e, 0.);
+      float h = z - BIG * uR * .5 * low * low;   // how far over that world's shadow p is
+      vec2 H = vec2(hs, hs * OZONE_UP);
+      vec2 graze = sqrt(6.2832 * BIG * uR * H);   // the whole way through, skimming its ground
+      vec2 outward = H * exp(-z / H) / (abs(e) + 2. * H / graze);   // from p straight out toward the sun
+      far = e >= 0. ? outward : graze * exp(-max(h, 0.) / H) - outward;
+      big = smoothstep(-.5 * ds - 1., 0., h);
+      // The sky's own light, which the air scatters on into the ray: as much as there is of that world's sunlit
+      // air over p, all of it while p is in sunlight, less and less as the shadow climbs over it. It is what
+      // keeps the land and the sky in a dim light of the air's own colour for half a minute after sunset.
+      if (twilight > 0.) fill += dens * exp(-max(-h, 0.) * FADE / hs);
+    }
     // and the moon's: in an eclipse the air overhead goes dark while the air far off round the horizon,
     // out of the shadow, stays lit
-    lit *= sunShows(p);
+    float shows = sunShows(p);
+    lit *= shows;
+    big *= shows;
     // and the ring's, which lies across the sky in bands where the ring is thick
     if (uRing.z > 0.) {
-      float kr = -dot(p, uRingN) / dot(uSun, uRingN);
-      if (kr > 0.) lit *= 1. - .8 * ringBand(length(p + uSun * kr));
+      float kr = -dot(p, uRingN) / dot(uSun, uRingN), through = kr > 0. ? 1. - .8 * ringBand(length(p + uSun * kr)) : 1.;
+      lit *= through;
+      big *= through;
     }
-    if (lit <= 0.) continue;
+    if (mix(lit, big, uDusk) <= 0.) continue;
     float dl = sphere(p, uSun, uR + uAtmo).y / 4., ods = 0.;
-    for (int j = 0; j < 4; j++) ods += exp(-max(length(p + uSun * ((float(j) + .5) * dl)) - uR, 0.) / hs) * dl;
-    sum += lit * dens * exp(-uBeta * (od + ods));
+    if (uDusk < 1.) for (int j = 0; j < 4; j++) ods += exp(-max(length(p + uSun * ((float(j) + .5) * dl)) - uR, 0.) / hs) * dl;
+    // While the sky goes over to that world's, it is drawn in each world's light, in their shares. Their shadows
+    // and the air their light comes through are not mixed: that world's light comes a long way through the air,
+    // and a share of that way on this world's short one would darken the sky to well under either from the first
+    // seconds after sunset, until the sky's own light came in and lightened it again.
+    if (uDusk < 1.) sum += (1. - uDusk) * lit * dens * exp(-uBeta * (od + ods));
+    if (uDusk > 0.) sum += uDusk * big * dens * exp(-uBeta * (od + far.x * REDDEN) - vec3(1., .75, .05) * (dot(uBeta, vec3(OZONE)) * far.y * REDDEN * ozone));
   }
   trans = exp(-uBeta * od);
   float mu = dot(rd, uSun), m = max(mu, 0.);
   // rayleigh, plus a forward lobe round the sun that carries the sunset colours
-  return sum * uSunCol * uAdapt * (uBeta * .45 * (1. + mu * mu) + (.012 * pow(m, 6.) + .09 * pow(m, 90.)) / hs);
+  vec3 sc = sum * uSunCol * uAdapt * (uBeta * .45 * (1. + mu * mu) + (.012 * pow(m, 6.) + .09 * pow(m, 90.)) / hs);
+  // and the sky's own light, scattered twice, so in the air's colour twice over; as light from all along the
+  // ray, dimmed on its way as everything behind the air is
+  if (twilight > 0.) sc += uSunCol * uAdapt * uBeta * hs * (1. - trans) * (fill / max(od, 1e-6) * twilight);
+  return sc;
 }
 
 // The nearest trees, drawn as real shapes. Each blends back into the plain cone the terrain already has
@@ -2089,11 +2179,14 @@ bool trees(vec3 ro, vec3 rd, inout float tEnd, out vec3 col) {
     float F = ts * uPix * 8.;
     vec3 alb = uTreeCol * mix(vec3(.85, .95, 1.1), vec3(1.15, 1.08, .8), fract(seed * .618)) * (.85 + .3 * fract(seed * .37))
              * mix(.35, 2., tips) * mix(vec3(1.), vec3(1.15, 1.1, .75), tips) * mix(1., .7 + .6 * n3(q * 2.2 + seed), fine(F, .45));
+    // A glowing tree glows most at the ends of its branches; some glow only at night, in a colour of their
+    // own. Within a few metres the glow draws back to the very ends and the tree leaves the bloom: the glow
+    // of a whole tree at arm's length is a wall of light, and its tiers and dark middle do not read.
+    float near = 1. - smoothstep(3., 12., ts);
     col = needles(alb, n, up, mu, sun, sun, tips, rd)
         + alb * vec3(1.5, 1.4, 1.15) * (1. - day) * max(dot(n, -rd), 0.) / (1. + ts * ts / 250.)   // headlamp
-        // a glowing tree glows most at the ends of its branches; some glow only at night, in a colour of their own
-        + (uTreeNight > .5 ? uTreeGlowCol * smoothstep(-.05, -.3, mu) * (.4 + .6 * tips) : alb) * uTreeGlow * 3.2 * (.25 + 1.5 * tips);
-    glow = uTreeGlow * (.25 + .75 * tips) * (uTreeNight > .5 ? smoothstep(-.05, -.3, mu) : 1.);
+        + (uTreeNight > .5 ? uTreeGlowCol * smoothstep(-.05, -.3, mu) * (.4 + .6 * tips) : alb) * uTreeGlow * 3.2 * mix(.25 + 1.5 * tips, 1.2 * tips * tips, near);
+    glow = uTreeGlow * (.25 + .75 * tips) * (uTreeNight > .5 ? smoothstep(-.05, -.3, mu) : 1.) * (1. - near);
     tEnd = ts;
     mat = ${TREE}.;
     found = true;
@@ -2296,6 +2389,10 @@ void main() {
   // the sea's mirrored aurora with them, behind whatever mist and cloud lie this side of the water
   mirrored *= ms.a * clear * fog * dark * tr;
   col = (col + st * dark) * tr + sc + au + mt + mirrored;
+  // After dark the air has a faint light of its own, in its own colour, as much as it is thick along the ray:
+  // the sky is blue-black rather than black under blue air and brown-black under dust, a little lighter low
+  // down, and far land fades into it rather than to black
+  if (uDusk > 0.) col += (1. - tr) * skyCol() * (.022 * uDusk);
   // open sky, moon included; and the glow round the sun in space, which is light and not a field of marks
   if (t < 0. && tEnd > 9e4 && mat != ${CLOUD}. && mat != ${RING}. && (dot(sc, vec3(1.)) > .03 || (mat == ${VOID}. && halo > .05))) mat = ${SKY}.;
   // the aurora and a meteor get characters of their own where they are most of what is seen
@@ -2322,9 +2419,22 @@ void main() {
     float tb = clamp(sb * bb - dd, 0., tEnd);
     float dist = length(ro + rd * tb - b.xyz - v * sb), wid = .3 + tb * .0035;
     float g = 1. / (1. + dist * dist / (wid * wid));
+    // Close by, a beam is a column of light with the land showing through it. Its long soft edge, which is
+    // what lets a thin beam be seen from far off, would fill half the screen with haze from a few metres:
+    // within ten metres or so of the eye it draws in to the core, and leaves the bloom. Nor is the light it
+    // gives along the first metre and a half of the ray drawn: of the light a ray picks up crossing the beam,
+    // spread along the ray round where it passes closest, only the share beyond that is (the atan). So in
+    // a beam the land shows all round, under a faint wash, and the column rises from round you to the
+    // point overhead, where the rays run along it. (Near is by the distance from the eye to the point of
+    // the beam this ray passes closest to, so a beam further off than 12 m is drawn as it always was.)
+    float gap = length(w - v * sb), near = 1. - smoothstep(3., 12., gap);
+    if (near > 0.) {
+      float spread = sqrt(wid * wid + dist * dist) / max(sqrt(den), 1e-3);
+      g *= mix(1., g * (.5 - atan((1.5 - sb * bb + dd) / spread) / 3.14159), near);
+    }
     float pulse = .75 + .25 * sin(uTime * 3. - sb * .08 + float(i) * (1. - uChorus));
     col += mix(vec3(.6), uBeaconCol, step(.5, b.w)) * b.w * g * pulse * 2.6 * (1. - smoothstep(reach * .35, reach, sb));
-    glow = max(glow, g * b.w);
+    glow = max(glow, g * b.w * (1. - near));
     if (g * b.w > .45) { mat = ${SPIRE}.; seen = min(seen, tb); }
   }
 
@@ -2399,6 +2509,11 @@ void main() {
   // of, or the open sky beside its edge: a beam, a cloud or a hill in front of it keeps its own characters.
   if (ring > .3 && (centre.a > 0. || m == ${VOID} || m == ${SKY})) m = ${RING};
   else if (m == ${RING}) m = int(behind * 255. + .5);
+  // A cell of open space at the edge of the ring, partly covered by it, is drawn as sky. The light in it is the
+  // ring's, and the heavier of space's characters are its stars: at night they would line the ring's edges and
+  // the sides of its gaps with crosses. (Within the thin inner ringlet, where all six samples see space through
+  // it, its faint light keeps space's lighter characters.)
+  if (m == ${VOID} && ring > 0. && mixed) m = ${SKY};
   // inside open sky, cloud or space a change in brightness is a glow, never an edge: the halo round
   // the sun, taken for one, would be a ring of blank cells
   bool air = m == ${SKY} || m == ${CLOUD} || m == ${VOID};
@@ -2485,15 +2600,19 @@ void main() {
   vec4 a = texelFetch(uC0, ci, 0);
   // the colour behind the characters is blended between cell centres, so it has no steps
   vec3 col = mix(textureLod(uC1, uv, 0.).rgb, a.rgb, ink(uAtlas, int(a.a * 255. + .5), f));
-  // light spilling from what glows. It levels off, so it cannot push a cell to plain white and hide its character
-  vec3 bl = textureLod(uGlow, uv, 1.).rgb * .45 + textureLod(uGlow, uv, 2.5).rgb * .35 + textureLod(uGlow, uv, 4.).rgb * .25;
+  // light spilling from what glows. It levels off, so it cannot push a cell to plain white and hide its character.
+  // The glow is held on square texels smaller than a cell, so each level is read as much further up as keeps
+  // the bloom the size it had when it was blurred on cells; it is now as wide as it is tall
+  vec2 gs = vec2(textureSize(uGlow, 0));
+  float up = .5 * log2(gs.x * gs.y / (uGrid.x * uGrid.y));
+  vec3 bl = textureLod(uGlow, uv, 1. + up).rgb * .45 + textureLod(uGlow, uv, 2.5 + up).rgb * .35 + textureLod(uGlow, uv, 4. + up).rgb * .25;
   col += bl / (1. + 1.5 * bl);
   // half a step of noise breaks up the banding a smooth 8-bit gradient would show
   col += (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))) - .5) / 255.;
   o = vec4(col, 1.);
 }`;
 
-let scene, cells, final, sceneFbo, cellFbo;
+let scene, cells, final, sceneFbo, cellFbo, glowFbo;
 function initGL() {
 scene = program(QUAD, SCENE); cells = program(QUAD, CELLS); final = program(QUAD, FINAL);
 [scene, cells, final].forEach(linked);
@@ -2504,7 +2623,8 @@ texture(2, gl.TEXTURE_CUBE_MAP, gl.LINEAR_MIPMAP_LINEAR);    // albedo
 texture(3, gl.TEXTURE_3D, gl.LINEAR, gl.REPEAT);             // noise
 const sceneTex = [texture(4, gl.TEXTURE_2D, gl.LINEAR), texture(10, gl.TEXTURE_2D, gl.NEAREST)];
 texture(5, gl.TEXTURE_2D, gl.NEAREST);                       // glyph shapes, and each material's characters
-const cellTex = [texture(6, gl.TEXTURE_2D, gl.NEAREST), texture(7, gl.TEXTURE_2D, gl.LINEAR), texture(8, gl.TEXTURE_2D, gl.LINEAR_MIPMAP_LINEAR)];
+const cellTex = [texture(6, gl.TEXTURE_2D, gl.NEAREST), texture(7, gl.TEXTURE_2D, gl.LINEAR), texture(8, gl.TEXTURE_2D, gl.LINEAR)];
+const glowTex = texture(16, gl.TEXTURE_2D, gl.LINEAR_MIPMAP_LINEAR);   // the glow on square texels, its mip levels the bloom
 texture(9, gl.TEXTURE_2D, gl.NEAREST);                       // glyph atlas
 texture(11, gl.TEXTURE_CUBE_MAP, gl.NEAREST);                // material
 texture(12, gl.TEXTURE_CUBE_MAP, gl.NEAREST_MIPMAP_NEAREST); // highest ground and steepest slope in blocks of the height map, in a pyramid
@@ -2512,7 +2632,7 @@ texture(13, gl.TEXTURE_2D, gl.NEAREST);                      // interface text
 texture(14, gl.TEXTURE_2D, gl.NEAREST);                      // snowflakes, by cell
 snow.tex = new Uint8Array(4);                                // so it is filled in again at the size of the grid
 texture(15, gl.TEXTURE_2D, gl.NEAREST);                      // interface font
-texture(16, gl.TEXTURE_2D, gl.LINEAR);                       // the ring across its width
+texture(17, gl.TEXTURE_2D, gl.LINEAR);                       // the ring across its width
 gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
 {
   const n = new Uint8Array(32 * 32 * 32), r = mulberry(7);
@@ -2520,7 +2640,9 @@ gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
   gl.activeTexture(gl.TEXTURE3);
   gl.texImage3D(gl.TEXTURE_3D, 0, gl.R8, 32, 32, 32, 0, gl.RED, gl.UNSIGNED_BYTE, n);
 }
-sceneFbo = gl.createFramebuffer(); cellFbo = gl.createFramebuffer();
+sceneFbo = gl.createFramebuffer(); cellFbo = gl.createFramebuffer(); glowFbo = gl.createFramebuffer();
+gl.bindFramebuffer(gl.FRAMEBUFFER, glowFbo);
+gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, glowTex, 0);
 gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFbo);
 sceneTex.forEach((t, i) => gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, gl.TEXTURE_2D, t, 0));
 gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
@@ -2540,7 +2662,7 @@ function uploadPlanet() {
   cube(1, planet.normal, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, true);
   cube(2, planet.albedo, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, true);
   cube(11, planet.mat, gl.R8, gl.RED, gl.UNSIGNED_BYTE, false);
-  gl.activeTexture(gl.TEXTURE16);
+  gl.activeTexture(gl.TEXTURE17);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, planet.ring ? 512 : 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, planet.ring ? planet.ring.tex : new Uint8Array(4));
   gl.activeTexture(gl.TEXTURE12);
   planet.tops.forEach((faces, level) => {
@@ -2665,6 +2787,18 @@ function resize() {
   };
   for (const unit of [4, 10]) alloc(unit, view.cols * 2 * view.ss, view.rows * 3 * view.ss);
   for (const unit of [6, 7, 8]) alloc(unit, view.cols, view.rows);
+  // The bloom is blurred on texels near square, within 12%, with a whole number of 32 of them each way, so
+  // that every mip level it reads averages whole blocks of the one below and keeps its light where it was; and
+  // no fewer of them than there are cells either way, so the glow of none is passed over. The fewest that do.
+  // (Never fewer than one cell each way, as the drawing buffer is at least one pixel; the count is capped all the
+  // same, with a whole number of 32 that covers the cells if no n under it will do.)
+  const across = view.cols * view.cw, down = view.rows * view.ch;
+  view.glowW = 32 * Math.max(1, Math.ceil(view.cols / 32)); view.glowH = 32 * Math.max(1, Math.ceil(view.rows / 32));
+  for (let n = 1; n < 256; n++) {
+    const m = Math.max(1, Math.round(n * across / down));
+    if (32 * m >= view.cols && 32 * n >= view.rows && Math.abs(Math.log(across * n / (down * m))) < .12) { view.glowW = 32 * m; view.glowH = 32 * n; break; }
+  }
+  alloc(16, view.glowW, view.glowH);
   gl.generateMipmap(gl.TEXTURE_2D);
   buildAtlas();
   padRows();
@@ -3482,6 +3616,62 @@ function soundTick() {
 
 const stats = { frames: 0, t: 0, fps: 0, slow: 0, good: 0, tick: 1, drops: [], undone: 0, check: 0, before: 0, capped: false, undoneAt: -1e9 };
 
+// How far night has fallen for the eye, as the sky is drawn (dusk() in the scene): 0 while the sun is up for
+// it, 1 once the sun is six degrees under its horizon; and 0 from high over the air, where the planet is seen
+// as it is, its night side's air lit where the sun still reaches it. seen is how far the sun is over that
+// horizon, in radians, and how deep the dusk is drawn. On a world this small the horizon lies well under level,
+// and not the same everywhere: 4.6 degrees down from eye height on a plain, 16 from a hill 20 m over the sea.
+// It is looked for along the way to the sun, 8 m to 500 m out, at points 1% further out each time (any further
+// apart and the top of a step in the land is missed now and then as they slide over it, and the sky flickers),
+// passing over the trees, spires and crystals the height map holds as spikes, so the sky does not change as the
+// ship flies over them; a walker's eye is taken where it stands, so a jump does not change it either. Two
+// horizons come of that: where the land seen there meets the sky, and the edge of the planet over the land's
+// level, its mean height 40 to 300 m out. The sun is up while it is over either: over the first, it is in
+// sight; over the second, it has only gone behind a hill, and the sky is as bright as it would be over level
+// land. So the sun is never drawn in a night sky, and a hill does not bring the night on. While the sun is over
+// the eye's level it is over both, and there is nothing to look for. (air: how far the eye is in the air.)
+function nightfall() {
+  const p = planet, up = norm(cam.pos), sun = sunDir(), eye = dot(up, sun);
+  const air = p.atmo > 0 ? 1 - smooth(p.atmo * .6, p.atmo * 1.2, len(cam.pos) - p.R) : 0;
+  if (air <= 0) return { eye, seen: Math.PI / 2, dusk: 0, air };
+  if (eye >= 0) return { eye, seen: Math.asin(clamp(eye, -1, 1)), dusk: 0, air };
+  const r = mode === 'walk' ? p.R + floorAt(me.dir) + EYE : len(cam.pos);
+  const flat = sub(sun, mul(up, eye)), way = len(flat) > 1e-6 ? norm(flat) : norm(cross(up, Math.abs(up[1]) < .9 ? [0, 1, 0] : [1, 0, 0]));
+  let rise = -Math.PI / 2, level = 0, n = 0;
+  for (let x = 8; x < 520; x *= 1.01) {
+    const a = x / p.R, at = add(mul(up, Math.cos(a)), mul(way, Math.sin(a))), m = matAt(at);
+    if (m === TREE || m === SPIRE || m === CRYSTAL) continue;
+    const h = groundAt(at);
+    rise = Math.max(rise, Math.atan2((p.R + h) * Math.cos(a) - r, (p.R + h) * Math.sin(a)));
+    if (x > 40 && x < 300) { level += h; n++; }
+  }
+  level = n ? level / n : groundAt(up);
+  const el = Math.asin(clamp(eye, -1, 1)), edge = Math.acos((p.R + level) / Math.max(r, p.R + level + EYE));
+  const seen = Math.max(el - rise, el + edge);
+  return { eye, seen, dusk: air * smooth(0, -.1, seen), air };
+}
+
+// The sky as it is drawn follows nightfall() over about a second (SKY_EASE), not at once. On a world this small
+// a few metres up or down move the horizon by a degree or more, and as the ship lifts over a rise, a walker runs
+// over a hill or steps out of the ship, the whole sky would go from night to dusk and back in a fraction of a
+// second. It follows from one frame to the next, as the clock runs and the eye moves no faster than the ship
+// can; a jump of either (a new world, a view set up anew) and the eye coming down into the air take the new sky
+// at once, and the same moment drawn again changes nothing. The drawn sky lags the sun by as much: in a fast
+// climb, or as the sun comes up over a low horizon, the sun can show for up to a second in a sky still dark
+// from the night, which reads as a quick sunrise.
+const SKY_EASE = 1, sky = { at: -Infinity, pos: [0, 0, 0], seen: 0, dusk: 0 };
+function skyNow() {
+  const night = nightfall(), gap = time - sky.at, moved = len(sub(cam.pos, sky.pos));
+  if (gap !== 0 || moved !== 0) {
+    const follow = gap > 0 && gap < .5 && moved < 1 + 250 * gap;
+    sky.seen = follow ? night.seen + (sky.seen - night.seen) * Math.exp(-gap / SKY_EASE) : night.seen;
+  }
+  sky.at = night.air > 0 ? time : -Infinity;
+  sky.pos = [...cam.pos];
+  sky.dusk = night.air * smooth(0, -.1, sky.seen);
+  return { eye: night.eye, seen: sky.seen, dusk: sky.dusk };
+}
+
 function drawScene() {
   const { cols, rows, cw, ch, ss } = view, p = planet;
   cam.right = norm(cross(cam.fwd, cam.up));
@@ -3496,7 +3686,7 @@ function drawScene() {
   gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);   // every pixel is about to be written
   gl.useProgram(scene.p);
   let u = scene.u;
-  gl.uniform1i(u.uHeight, 0); gl.uniform1i(u.uNormal, 1); gl.uniform1i(u.uAlbedo, 2); gl.uniform1i(u.uNoise, 3); gl.uniform1i(u.uMat, 11); gl.uniform1i(u.uTops, 12); gl.uniform1i(u.uRingTex, 16);
+  gl.uniform1i(u.uHeight, 0); gl.uniform1i(u.uNormal, 1); gl.uniform1i(u.uAlbedo, 2); gl.uniform1i(u.uNoise, 3); gl.uniform1i(u.uMat, 11); gl.uniform1i(u.uTops, 12); gl.uniform1i(u.uRingTex, 17);
   gl.uniform3fv(u.uPos, cam.pos); gl.uniform3fv(u.uFwd, cam.fwd); gl.uniform3fv(u.uRight, cam.right); gl.uniform3fv(u.uUp, up);
   gl.uniform2f(u.uFov, cam.fx, cam.fy);
   gl.uniform3fv(u.uSun, sunDir());
@@ -3520,13 +3710,16 @@ function drawScene() {
   gl.uniform4f(u.uCloud, p.cover, p.cloudAlt, p.cloudF, p.cover < 1 ? 1 : 0);
   gl.uniform3fv(u.uCloudCol, linear(hex(p.K.cloudCol)));
   const ring = p.ring;
-  gl.uniform4f(u.uRing, ring ? ring.inner : 0, ring ? ring.outer : 0, ring ? ring.alpha : 0, ring ? ring.seed : 0);
+  gl.uniform3f(u.uRing, ring ? ring.inner : 0, ring ? ring.outer : 0, ring ? ring.alpha : 0);
   gl.uniform3fv(u.uRingN, ring ? ring.n : [0, 1, 0]);
   gl.uniform4f(u.uMoon, ...(p.moon ? moonPos() : [0, 0, 0]), p.moon ? p.moon.r : 0);
   // an eclipse is worked out only while the moon is near enough the sun to hide some of it from somewhere
   const eclipse = p.moon && Math.acos(clamp(dot(norm(moonPos()), sunDir()), -1, 1)) < .25;
   gl.uniform1f(u.uEclipse, eclipse ? 1 : 0);
   gl.uniform1f(u.uSkyLit, eclipse ? sunShows(cam.pos) : 1);
+  const night = skyNow();
+  gl.uniform2f(u.uEye, night.eye, Math.sin(clamp(night.seen, -Math.PI / 2, Math.PI / 2)));
+  gl.uniform1f(u.uDusk, night.dusk);
   // the aurora, while some of the sky in view can be dark
   const au = p.aurora, dim = au && (alt > p.atmo * .5 || dot(norm(cam.pos), sunDir()) < .35);
   gl.uniform4f(u.uAurora, ...(au ? au.axis : [0, 1, 0]), dim ? auroraNow() : 0);
@@ -3623,7 +3816,13 @@ function drawScene() {
   gl.uniform3i(u.uFlakeChars, GLYPHS.indexOf("'"), GLYPHS.indexOf('*'), GLYPHS.indexOf(','));
   snowCells();
   gl.drawArrays(gl.TRIANGLES, 0, 3);
-  gl.activeTexture(gl.TEXTURE8);
+  // The glow, one texel a cell, stretched onto texels as tall as they are wide: their mip levels are the
+  // bloom's blur, and on cells, which are 1.6 times taller than wide, it spread as much further up and down
+  gl.bindFramebuffer(gl.READ_FRAMEBUFFER, cellFbo);
+  gl.readBuffer(gl.COLOR_ATTACHMENT2);
+  gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, glowFbo);
+  gl.blitFramebuffer(0, 0, cols, rows, 0, 0, view.glowW, view.glowH, gl.COLOR_BUFFER_BIT, gl.LINEAR);
+  gl.activeTexture(gl.TEXTURE16);
   gl.generateMipmap(gl.TEXTURE_2D);
 }
 
@@ -3634,7 +3833,7 @@ function drawScreen() {
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
   gl.useProgram(final.p);
-  gl.uniform1i(u.uScene, 4); gl.uniform1i(u.uC0, 6); gl.uniform1i(u.uC1, 7); gl.uniform1i(u.uGlow, 8); gl.uniform1i(u.uAtlas, 9); gl.uniform1i(u.uText, 13); gl.uniform1i(u.uFont, 15);
+  gl.uniform1i(u.uScene, 4); gl.uniform1i(u.uC0, 6); gl.uniform1i(u.uC1, 7); gl.uniform1i(u.uGlow, 16); gl.uniform1i(u.uAtlas, 9); gl.uniform1i(u.uText, 13); gl.uniform1i(u.uFont, 15);
   gl.uniform2f(u.uRes, gl.drawingBufferWidth, gl.drawingBufferHeight);
   gl.uniform2f(u.uTextCell, tgrid.cw, tgrid.ch);
   gl.uniform2f(u.uCell, cw, ch);

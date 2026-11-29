@@ -74,6 +74,12 @@ A seed that is a lowercase word of up to ten letters, alone or followed by a hyp
 to four digits (`glacier`, `kelp-412`), names its world; any other gets a word from rock, weather or the sea and a
 catalogue number, such as Haar 412.
 
+Night falls quickly on a world this small. After sunset the sky keeps a dim light of its own colour
+while the planet's shadow climbs it: under blue air, a band of orange and rose along the horizon where
+the sun went down and a blue that deepens overhead; under the dust of the arid worlds and the smoke of
+the molten ones, beige and rust going brown, with a pale glow where the sun went down. Within a minute
+it is dark enough for the stars.
+
 On some worlds the moon's path crosses the sun's, and every half hour or so it passes in front of it.
 Its shadow crosses the planet; where it is total the sky goes dark, the stars come out and the
 horizon glows all the way round. `?seed=coral` and `?seed=dust` are two of them.
