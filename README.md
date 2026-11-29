@@ -80,6 +80,13 @@ A seed that is a lowercase word of up to ten letters, alone or followed by a hyp
 to four digits (`glacier`, `kelp-412`), names its world; any other gets a word from rock, weather or the sea and a
 catalogue number, such as Haar 412.
 
+The sea moves. Long swells roll in from one side of the world, and every four or five seconds a wave
+stands up over the shallows and breaks on the shores that face them: a line of white water runs in, in
+stretches, and up the sand, and slides back, and the sand it wet stays dark for a few seconds. In the lee
+of the land the water only laps. With the sun low its path on the water is a broken column of light. With
+the sound on you hear the surf from the side the shore is on, each wave as it breaks, and on the tideline
+your steps splash when the wash reaches them. A lava sea heaves slowly instead, and roars.
+
 Night falls quickly on a world this small. After sunset the sky keeps a dim light of its own colour
 while the planet's shadow climbs it: under blue air, a band of orange and rose along the horizon where
 the sun went down and a blue that deepens overhead; under the dust of the arid worlds and the smoke of
@@ -172,13 +179,13 @@ Three things keep the picture steady.
   little about how far it can safely go. The march reads a small pyramid of maps of the highest
   and steepest ground in each block: long steps where the way is clear, short ones among steep
   things, so a spire or a tree near you is not stepped over whole.
-- Surface detail (the mottling of the ground, the tiers of a fir, the strata of a rock) is drawn
-  only where the picture can resolve it. Anything finer than about four characters fades out,
-  because the picture would show it only as static.
+- Surface detail (the mottling of the ground, the tiers of a fir, the strata of a rock, the swell
+  and the surf) is drawn only where the picture can resolve it. Anything finer than about four
+  characters fades out, because the picture would show it only as static.
 - Land is drawn with dots, commas and crosses. The characters that run together into long lines
-  across the screen (`-`, `~`, `=`) are kept off the land; water and lava get them. Far ground
-  gets lighter characters than near ground, and one character gives way to the next through a
-  stipple of the two.
+  across the screen (`-`, `~`, `=`) are kept off the land; water and lava get them, and the white
+  water of the surf has marks of its own (`.` `'` `:`). Far ground gets lighter characters than
+  near ground, and one character gives way to the next through a stipple of the two.
 
 The height map is too coarse for anything small. So the parked lander, the things to find and the
 dozen trees nearest you are drawn as real shapes, signed distance functions marched in the same shader. Each tree
