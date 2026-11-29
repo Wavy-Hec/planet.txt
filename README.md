@@ -100,7 +100,8 @@ it is dark enough for the stars.
 
 On some worlds the moon's path crosses the sun's, and every half hour or so it passes in front of it.
 Its shadow crosses the planet; where it is total the sky goes dark, the stars come out and the
-horizon glows all the way round. `?seed=coral` and `?seed=dust` are two of them.
+horizon glows all the way round. `?seed=coral` and `?seed=dust` are two of them. On others the moon
+passes through the planet's shadow instead and goes dark for a minute, a dull copper where the planet has air.
 
 Every frozen world and some others have an aurora: curtains of green light round both magnetic poles,
 red higher up, drawn in vertical strokes, that brighten and fade over a few minutes and, once the
