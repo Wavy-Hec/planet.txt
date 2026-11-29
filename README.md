@@ -2,7 +2,7 @@
 
 A small planet you can fly down to and walk around on. Everything on screen is text.
 
-![diving from orbit through the ring of a small ocean planet, down to its fir trees, everything drawn in text characters](shots/dive.gif)
+![diving from orbit through the gap in the ring of a small ocean planet and down to its sea, everything drawn in text characters](shots/dive.gif)
 
 One HTML file, no dependencies, no build step. Open `index.html` in a browser that has WebGL 2,
 or play it at <https://wavy-hec.github.io/planet.txt/>.
