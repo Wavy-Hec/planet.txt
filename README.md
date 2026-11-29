@@ -171,3 +171,5 @@ Matching glyphs by shape rather than brightness comes from Alex Harri's article
 ## License
 
 MIT
+
+The font embedded in the page is [DejaVu Sans Mono](https://dejavu-fonts.github.io/) Bold, cut down to ASCII and renamed: Bitstream Vera licence, with DejaVu's changes in the public domain.
