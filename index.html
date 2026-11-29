@@ -4128,7 +4128,7 @@ for (const b of [...pad.children, ...pad2.children]) {
 
 // ---- sound
 
-let ac, master, wind, windBand, hum, hiss, muted = false;
+let ac, master, drones, wind, windBand, hum, hiss, muted = false;
 const due = [0, 0, 0, 0, 0];   // when each signal calls next
 // The surf you hear: how loud it is for how near the shore is, the swell and fall of each wave on that, the side
 // it is on; when the shore was last looked for and where it was, the last wave that has been heard to break, and
@@ -4142,6 +4142,8 @@ function startAudio() {
   master.gain.value = 0;
   master.gain.setTargetAtTime(muted ? 0 : .6, ac.currentTime, 1.5);
   master.connect(ac.destination);
+  drones = ac.createGain();   // the drone's held notes go through here, so that a world's chord can be let go
+  drones.connect(master);
 
   hiss = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate);
   const data = hiss.getChannelData(0);
@@ -4208,8 +4210,18 @@ function hold(f, t, vol) {
   g.gain.setValueAtTime(0, t);
   g.gain.linearRampToValueAtTime(vol, t + 5);
   g.gain.linearRampToValueAtTime(0, t + 16);
-  o.connect(g).connect(master);
+  o.connect(g).connect(drones);
   o.start(t); o.stop(t + 16.5);
+}
+// The next world is in another key, and the notes held for this one would ring on into it for up to sixteen
+// seconds, two chords at once. They are let go over a couple of seconds, and the next world's are held afresh.
+function letGo() {
+  if (!ac) return;
+  const old = drones;
+  old.gain.setTargetAtTime(0, ac.currentTime, .6);
+  setTimeout(() => old.disconnect(), 5000);
+  drones = ac.createGain();
+  drones.connect(master);
 }
 // the note of signal i, the one it calls with
 const note = i => 220 * 2 ** ((planet.key + [10, 12, 15, 17, 19][i]) / 12);
@@ -4966,6 +4978,7 @@ async function newPlanet(seed, at) {
     ui.chart = ui.journal = false;
     if (document.pointerLockElement) document.exitPointerLock();
     Object.assign(snow, { now: 0, cold: 0, at: null });   // nothing of the last world's snow comes along
+    letGo();   // nor of its chord
     design(seed);
     ui.note = `charting ${planet.name}`;
     await nextFrame();
