@@ -1254,6 +1254,10 @@ float glow;   // how much of this pixel is a light source, 0..1
 vec3 icy;     // light the ice in the air throws round the sun: in front of the ring, behind the clouds
 vec3 mirrored;   // the aurora as the sea mirrors it: lost in a lit sky like the aurora itself, so kept apart from the sea's colour
 float mat;    // which set of characters it gets, an index into RAMPS
+// Which part of a thing it is, so that the cell pass can draw the lines between parts close by: 1 to 5 the lander's
+// pieces and 6 stone (thing()'s part, plus one), 7 to 102 a fir's trunk and tiers, 103 to 152 a spire's strata,
+// 153 to 158 a crystal's six faces and 159 its top. 0 for the ground, the air and a beam.
+float pid;
 
 uint ih(uint x) { x ^= x >> 16; x *= 0x7feb352dU; x ^= x >> 15; x *= 0x846ca68bU; x ^= x >> 16; return x; }
 float hash(vec3 p) {
@@ -1442,11 +1446,13 @@ float thing(vec3 q, float what, float more, out float part) {
 // outline, and only the tiers either side of a point's height are worked out, so more tiers cost nothing.
 // The middle is a little wider than the cone the terrain holds for the tree, so that cone never shows
 // between the tiers. At fade 0 the fir is a small cone hidden inside it, so what shows there is the
-// terrain's own tree, and a tree grows out of it as the fade rises.
+// terrain's own tree, and a tree grows out of it as the fade rises. part is which piece is nearest: 0 the trunk,
+// 1 + i tier i, the middle counted with the tier at its height.
 const float FIR_OUT = 1.2, FIR_PAD = .45;   // the widest the boughs reach: FIR_OUT r + FIR_PAD metres
 float firTiers(float h) { return clamp(floor(h / 1.25), 4., 7.); }
-float fir(vec3 q, float r, float h, float fade, float seed) {
+float fir(vec3 q, float r, float h, float fade, float seed, out float part) {
   float outline = r * FIR_OUT + FIR_PAD, rho = length(q.xz);
+  part = 0.;
   // outside the widest tier the distance to it is a safe step, so the exact shape is only worked out close by
   if (rho - outline > .6) return rho - outline;
   float n = firTiers(h), low = .3 + h * .06, gap = (h * .86 - low) / n, a = rho > 1e-4 ? atan(q.x, q.z) : 0., d = 1e3;
@@ -1458,12 +1464,19 @@ float fir(vec3 q, float r, float h, float fade, float seed) {
     float tip = .5 + .5 * cos(a * arms + i * 2.4 + seed);
     tip *= tip * tip;   // the branches reach out to points, with room between them
     float R = E * (.8 + .2 * tip), y = q.y - yb + .18 * tip * smoothstep(.5, 1., rho / E);
-    d = min(d, sdCappedCone(vec3(q.x, y - tall * .5, q.z), tall * .5, R, R * .05));
+    float dt = sdCappedCone(vec3(q.x, y - tall * .5, q.z), tall * .5, R, R * .05);
+    if (dt < d) { d = dt; part = 1. + i; }
   }
   // the middle and the trunk, where they can be nearer than the tiers
   float core = r * .95 + .25;
-  if (rho - core < d) d = min(d, sdCappedCone(q - vec3(0., h * .5, 0.), h * .5, core, .05));
-  if (rho - r * .08 < d) d = min(d, sdCapsule(q, vec3(0.), vec3(0., h * .8, 0.), r * .08));
+  if (rho - core < d) {
+    float dc = sdCappedCone(q - vec3(0., h * .5, 0.), h * .5, core, .05);
+    if (dc < d) { d = dc; part = 1. + i0; }
+  }
+  if (rho - r * .08 < d) {
+    float dk = sdCapsule(q, vec3(0.), vec3(0., h * .8, 0.), r * .08);
+    if (dk < d) { d = dk; part = 0.; }
+  }
   if (fade > .5) d += (n3(q * 2.6 + seed) - .5) * .08 * r;
   return mix(sdCappedCone(q - vec3(0., h * .3, 0.), h * .3, r * .7, 0.), d, fade);
 }
@@ -1859,6 +1872,27 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
   // Props get the structure the height map is too coarse to hold (it has about a metre per point).
   // Only their sides get it: the top of a spire and the ground round a foot are flat and stay plain.
   float side = 1. - smoothstep(.8, .97, dot(n, d)), alt = length(p) - uR, tips = .6;
+  // Which stratum of a spire and which facet of a crystal this is, for the lines the cell pass draws between them:
+  // the strata as they are drawn on its sides below, a whole light and dark band each (worked out where they are
+  // drawn, or where the cell pass wants them, within 70 m), and the facets as the normal snaps to them.
+  float strata = 0.;
+  if (mat == ${SPIRE}. && (t < 70. || F < 7. && side > 0.)) strata = alt * 2.4 + n3(p * .3) * 3.;
+  pid = mat == ${SPIRE}. ? 103. + mod(floor(strata / 6.2832), 50.) : 0.;
+  // A crystal has six sides: which one a point is on goes by which way round the crystal its normal leans, the nearest
+  // of six directions 60 degrees apart, so the faces meet in edges that run up to the point, and the normal snaps to
+  // the middle of its face. Its flat top, where the normal leans no way much, is a face of its own. (Worked out where
+  // the cell pass wants the faces, within 70 m, or where they are drawn.)
+  vec3 facet = n;
+  if (mat == ${CRYSTAL}. && (t < 70. || F < 7. && side > 0.)) {
+    vec3 e = normalize(cross(d, abs(d.y) < .9 ? vec3(0., 1., 0.) : vec3(1., 0., 0.))), g = cross(d, e);
+    vec3 across = n - d * dot(n, d), u = e, u1 = .5 * e + .866 * g, u2 = .866 * g - .5 * e;
+    float k = 0., most = dot(across, e), a1 = dot(across, u1), a2 = dot(across, u2);
+    if (abs(a1) > abs(most)) { most = a1; u = u1; k = 1.; }
+    if (abs(a2) > abs(most)) { most = a2; u = u2; k = 2.; }
+    if (most < 0.) { u = -u; k += 3.; }
+    facet = normalize(d * dot(n, d) + u * length(across));
+    pid = dot(n, d) > .9 ? 159. : 153. + k;
+  }
   if (!sea && F < 7. && side > 0.) {
     vec3 g = (vec3(n3(p * 2.4), n3(p * 2.4 + 17.), n3(p * 2.4 + 31.)) - .5) * fine(F, .42) * side;
     if (mat == ${TREE}.) {
@@ -1872,12 +1906,12 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
       alb *= mix(1., boughs, fine(F, 1.6) * side) * mix(1., .6 + .8 * n3(p * 3.1), fine(F, .32) * side) * (.8 + .4 * n3(p * .2));
     } else if (mat == ${SPIRE}.) {
       // thick rock strata, light and dark, with cracks
-      float layer = sin(alt * 2.4 + n3(p * .3) * 3.);
+      float layer = sin(strata);
       n = normalize(n + g * .8);
       alb *= mix(1., .72 + .32 * layer, fine(F, 2.6) * side) * mix(1., .75 + .5 * n3(p * 1.9), fine(F, .53) * side);
     } else if (mat == ${CRYSTAL}.) {
-      // facets: the normal snaps toward a few planes, so each face is flat and catches the light on its own
-      n = normalize(mix(n, floor(n * 2.5 + .5) / 2.5, .85 * fine(F, 1.5)));
+      // facets: the normal snaps toward its face's, so each face is flat and catches the light on its own
+      n = normalize(mix(n, facet, .85 * fine(F, 1.5)));
     }
   }
 
@@ -2150,21 +2184,23 @@ bool trees(vec3 ro, vec3 rd, inout float tEnd, out vec3 col) {
     vec3 lo = vec3(dot(o, ax), dot(o, up), dot(o, az)), ld = vec3(dot(rd, ax), dot(rd, up), dot(rd, az));
     // with the eye in among the boughs the tree melts back into its cone: every ray would hit it at
     // once and fill the screen with one colour
-    fade *= smoothstep(.1, .8, fir(lo, r, h, 1., seed));
+    float part, pp;
+    fade *= smoothstep(.1, .8, fir(lo, r, h, 1., seed, pp));
     if (fade <= 0.) continue;
     float ts = max(b.x, 0.);
     bool hit = false;
     for (int k = 0; k < 36; k++) {
-      float dd = fir(lo + ld * ts, r, h, fade, seed);
+      float dd = fir(lo + ld * ts, r, h, fade, seed, pp);
       if (dd < .004 * (1. + ts)) { hit = true; break; }
       ts += dd * .85;
       if (ts > b.y || ts > tEnd) break;
     }
     if (!hit || ts >= tEnd) continue;
     vec3 q = lo + ld * ts, p = ro + rd * ts;
+    // (the first of the looks for the normal also says which tier it is, 6 mm from where the ray stopped)
     const vec2 e = vec2(.006, -.006);
-    vec3 nl = normalize(e.xyy * fir(q + e.xyy, r, h, fade, seed) + e.yyx * fir(q + e.yyx, r, h, fade, seed)
-                      + e.yxy * fir(q + e.yxy, r, h, fade, seed) + e.xxx * fir(q + e.xxx, r, h, fade, seed));
+    vec3 nl = normalize(e.xyy * fir(q + e.xyy, r, h, fade, seed, part) + e.yyx * fir(q + e.yyx, r, h, fade, seed, pp)
+                      + e.yxy * fir(q + e.yxy, r, h, fade, seed, pp) + e.xxx * fir(q + e.xxx, r, h, fade, seed, pp));
     vec3 n = nl.x * ax + nl.y * up + nl.z * az;
     float mu = dot(up, uSun), day = smoothstep(-.25, .25, mu);
     // how far out on its tier the point is: 1 at the ends of the branches, 0 in the dark middle of the tree
@@ -2189,6 +2225,7 @@ bool trees(vec3 ro, vec3 rd, inout float tEnd, out vec3 col) {
     glow = uTreeGlow * (.25 + .75 * tips) * (uTreeNight > .5 ? smoothstep(-.05, -.3, mu) : 1.) * (1. - near);
     tEnd = ts;
     mat = ${TREE}.;
+    pid = 7. + float(i) * 8. + part;   // which tree, and which of its tiers
     found = true;
   }
 
@@ -2199,7 +2236,7 @@ void main() {
   vec3 ro = uPos, rd = normalize(uFwd + uRight * vUv.x * uFov.x + uUp * vUv.y * uFov.y);
   float t = march(ro, rd), tEnd = t > 0. ? t : 1e5;
   vec3 col, st = vec3(0.), mt = vec3(0.);   // st: starlight; mt: a meteor's
-  glow = 0.;
+  glow = pid = 0.;
   icy = mirrored = vec3(0.);
   mat = ${VOID}.;
   if (trees(ro, rd, tEnd, col)) {}
@@ -2296,6 +2333,7 @@ void main() {
         }
         tEnd = ts;
         mat = part > 4.5 ? (what < 1.5 ? ${SPIRE}. : ${ROCK}.) : ${SHIP}.;
+        pid = part + 1.;
         st = mt = icy = mirrored = vec3(0.);
       }
     }
@@ -2435,7 +2473,7 @@ void main() {
     float pulse = .75 + .25 * sin(uTime * 3. - sb * .08 + float(i) * (1. - uChorus));
     col += mix(vec3(.6), uBeaconCol, step(.5, b.w)) * b.w * g * pulse * 2.6 * (1. - smoothstep(reach * .35, reach, sb));
     glow = max(glow, g * b.w * (1. - near));
-    if (g * b.w > .45) { mat = ${SPIRE}.; seen = min(seen, tb); }
+    if (g * b.w > .45) { mat = ${SPIRE}.; seen = min(seen, tb); pid = 0.; }
   }
 
   col = 1. - exp(-col * 1.3);
@@ -2443,7 +2481,10 @@ void main() {
   // and how much of what is seen here is the ring, for the cell pass to add up over the cell: none where
   // something in front of the ring has taken the pixel
   float ringSeen = mat == ${RING}. || mat == behind || behind == ${VOID}. && mat == ${SKY}. ? ringA : 0.;
-  info = vec4(mat / 255., clamp(glow, 0., 1.), 1. - exp(-seen / 120.), ringSeen);
+  // Within 70 m the alpha of a thing's pixel holds which part of it is seen, in place of the ring's share: the ring is
+  // hundreds of metres up and never this side of anything so near, so that share is none there all the same.
+  bool close = (mat == ${TREE}. || mat == ${SPIRE}. || mat == ${CRYSTAL}. || mat == ${SHIP}. || mat == ${ROCK}.) && seen < 70.;
+  info = vec4(mat / 255., clamp(glow, 0., 1.), 1. - exp(-seen / 120.), close ? pid / 255. : ringSeen);
 }`;
 
 // pass 2: one pixel per character cell. picks the character and its two colours
@@ -2458,14 +2499,75 @@ uniform float uInk;
 uniform float uBack[${RAMPS.length}], uGain[${RAMPS.length}], uLift[${RAMPS.length}];
 uniform sampler2D uFlakes;   // a snowflake in the cell: how bright, how far (as the info buffer has it), how far up the cell, whether near
 uniform ivec3 uFlakeChars;   // the characters it is drawn with: a mark at the top of the cell, a star, a mark at the bottom
+uniform vec2 uTreeFade;      // where the firs drawn in full go over into the plain cones the land holds for them, metres
+uniform float uPix;          // the angle between two samples, as SCENE has it
+uniform int uLine[6];        // the characters outlines are drawn with, in this order: [ | ] _ / \\ (see outlined)
 const float DITHER = .06, FAR_TONE = .6, EDGE_FAR = .75;
 layout(location = 0) out vec4 o0;
 layout(location = 1) out vec4 o1;
 layout(location = 2) out vec4 o2;
 
+// What the outlines need of a sample of the info buffer: how far off it is, metres; which part of a thing it shows
+// (0 the ground, -1 what has no outline: air, cloud and mist, the ring, the aurora, a meteor, a beam); and the
+// distance as stored, to tell a real step from one of rounding. Nearer than 80 m a thing's alpha holds the part,
+// anything else's the ring's share, which this gives back in ring. (SCENE writes parts to 70 m only, and beyond
+// that the ring's share, none for anything so near, so how the distance rounds there makes no difference.)
+// A fir further off than those drawn in full is the plain cone the land holds for it, a tree with no part: it is
+// outlined as a fir all the same (CONE), so a tree keeps its outline as it goes over into its cone.
+const float CONE = 6.5;
+float metres(float z) { return -120. * log(max(1. - z, .002)); }
+// whether lines size metres apart, d metres off, are far enough apart on the screen to draw: three rows or so
+float wide(float size, float d) { return smoothstep(1.8, 3., size / (d * uPix * 3.)); }
+vec3 seen(vec4 info, out float ring) {
+  int m = int(info.r * 255. + .5);
+  bool thing = (m == ${TREE} || m == ${SPIRE} || m == ${CRYSTAL} || m == ${SHIP} || m == ${ROCK}) && info.b < 124.5 / 255.;
+  ring = thing ? 0. : info.a;
+  float part = thing ? floor(info.a * 255. + .5) : 0.;
+  // (a beam close by is drawn in the characters of a spire, and is the one spire with no part)
+  if (m == ${SKY} || m == ${VOID} || m == ${CLOUD} || m == ${RING} || m == ${AURORA} || m == ${METEOR}
+      || m == ${SPIRE} && thing && part == 0.) part = -1.;
+  if (m == ${TREE} && thing && part == 0.) part = CONE;
+  return vec3(metres(info.b), part, info.b);
+}
+// How much the line between two samples is an outline, 0 to 1: a step in distance of more than a quarter of the
+// nearer one, the edge of a thing against what is behind it, or a change from one part of a thing to another. Full
+// within 40 m and gone by 60 m; between the tiers of a fir it goes as the fir itself goes over into its plain cone, so
+// a tree's look never changes at a set distance. The land's own edge is drawn only where it is a crest against the
+// open sky, and only close by, full to 15 m and gone by 30: the folds of the land are drawn well enough by its own
+// characters, and the horizon of so small a planet, 44 m off for an eye on level ground, would be lined all round.
+// crowd: how much room the lines between parts of things have round the cell (main). down: whether b is the one below a
+// rather than beside it. front: whether b is the one in front, the nearer across a step and the higher part across a
+// change of part. rim: whether it is the edge of a thing rather than a line between two parts of one.
+float outline(vec3 a, vec3 b, float crowd, bool down, out bool front, out bool rim) {
+  front = b.x < a.x;
+  rim = true;
+  vec3 f = front ? b : a, k = front ? a : b;
+  if (f.y < 0. || f.y == 0. && k.y == 0.) return 0.;
+  float w = smoothstep(.2, .3, (k.x - f.x) / f.x) * step(1.5 / 255., k.z - f.z);
+  if (a.y != b.y && k.y >= 0.) {
+    if (w < .5) front = b.y > a.y;
+    bool fir = f.y >= CONE && f.y < 103. || k.y >= CONE && k.y < 103.;
+    float p = fir ? 1. - smoothstep(uTreeFade.x, uTreeFade.y, f.x) : 1.;
+    // Between two parts of one thing only while they are big enough to draw, three rows apart or so, or they
+    // would fill it with lines: the tiers of a fir are about a metre apart, a spire's strata 2.6 m, the lander's
+    // pieces a little less, and the faces of a crystal, narrowing as they turn away round it, half a metre or so
+    float lo = min(a.y, b.y), hi = max(a.y, b.y), size = hi < 6. ? .8 : hi < 103. ? 1.05 : hi < 153. ? 2.6 : .5;
+    bool one = lo > 0. && (hi < 6. || floor((lo - 7.) / 8.) == floor((hi - 7.) / 8.) && lo >= 7. || lo >= 103. && hi < 153. || lo >= 153.);
+    if (one) p *= wide(size, f.x) * crowd;
+    // The strata of a spire are level bands and the tiers of a fir level skirts, so the line between two of them is
+    // drawn only where it crosses a column of samples: where it crosses a row, at a kink of a wavy stratum or where a
+    // tier droops at its end, it would turn to | / or \\ for a frame or two as it moves. And only some strata have a
+    // line, as the cracks between layers of rock: a line under every one, evenly spaced, makes floors of a building.
+    if (one && lo >= 7. && hi < 153.) p *= down ? (hi < 103. ? 1. : step(fract(lo * .618034), .5)) : 0.;
+    rim = !one || w >= p;
+    w = max(w, p);
+  }
+  return w * (max(a.y, b.y) > 0. ? 1. - smoothstep(40., 60., f.x) : 1. - smoothstep(15., 30., f.x));
+}
+
 void main() {
   vec2 cell = floor(gl_FragCoord.xy);
-  vec3 c[6], avg = vec3(0.), dark;
+  vec3 c[6], avg = vec3(0.), dark, s[6];   // s: each sample as seen() gives it, for the outlines
   float d[6], top = 0., lo = 9., low = 9., em = 0., first = 0., nearest = 1.;
   float ring = 0., least = 2., behind = 0.;   // how much of the cell the ring covers; what the sample it covers least shows
   bool mixed = false;   // do the six samples see more than one material
@@ -2478,8 +2580,10 @@ void main() {
     vec4 info = texelFetch(uInfo, ivec2(cell) * per + ivec2(k & 1, 2 - (k >> 1)) * part + part / 2, 0);
     em += info.g / 6.;
     nearest = min(nearest, info.b);
-    ring += info.a / 6.;
-    if (info.a < least) { least = info.a; behind = info.r; }
+    float rs;
+    s[k] = seen(info, rs);
+    ring += rs / 6.;
+    if (rs < least) { least = rs; behind = info.r; }
     if (k == 0) first = info.r; else mixed = mixed || abs(info.r - first) > .002;
     float l = dot(c[k], vec3(.299, .587, .114));
     if (l < low) { low = l; dark = c[k]; }
@@ -2504,10 +2608,12 @@ void main() {
   // a cell with an edge in it takes whichever character has the closest shape
   vec4 centre = texelFetch(uInfo, ivec2(cell) * per + per / 2, 0);
   int m = int(centre.r * 255. + .5);
+  float centreRing;
+  seen(centre, centreRing);
   // The ring takes a cell by how much of the cell it covers, not by its middle sample, which would edge the
   // ring in steps and draw a gap narrower than a cell as a string of beads. Only from what it is in front
   // of, or the open sky beside its edge: a beam, a cloud or a hill in front of it keeps its own characters.
-  if (ring > .3 && (centre.a > 0. || m == ${VOID} || m == ${SKY})) m = ${RING};
+  if (ring > .3 && (centreRing > 0. || m == ${VOID} || m == ${SKY})) m = ${RING};
   else if (m == ${RING}) m = int(behind * 255. + .5);
   // A cell of open space at the edge of the ring, partly covered by it, is drawn as sky. The light in it is the
   // ring's, and the heavier of space's characters are its stars: at night they would line the ring's edges and
@@ -2525,6 +2631,8 @@ void main() {
   // left to the colour behind them, so what is near you is what has texture and hard edges.
   edge *= streak ? 1. : 1. - EDGE_FAR * nearest;
   float tone01 = pow(clamp(mean / uInk, 0., 1.), uLift[m]) * (sky ? 1. : mix(1., FAR_TONE, centre.b));
+  // the faces of a crystal, where the lines of its facets are drawn, in its lighter characters: it is clear
+  if (m == ${CRYSTAL}) tone01 *= mix(1., .6, wide(.5, metres(nearest)));
   // the noise spans a whole step between characters, so one character gives way to the next through a
   // stipple of the two, not along a line
   int level = int(clamp(tone01 + dither * (sky ? .08 : DITHER) * smoothstep(0., .05, tone01), 0., 1.) * 15. + .5);
@@ -2552,6 +2660,116 @@ void main() {
   fg = max(mix(vec3(dot(fg, vec3(.299, .587, .114))), fg, 1.2), 0.) * mix(uGain[m], 2., edge);
   fg /= max(1., max(fg.r, max(fg.g, fg.b)));
 
+  // Outlines. Within 40 m or so a cell draws the line where what it holds changes: the edge of a thing against what
+  // is behind it, or the line between two parts of it. Each such line between two samples is drawn by one cell only,
+  // so it never doubles and never goes missing where it falls between cells: one between two of a cell's own samples
+  // by that cell, one across the side of a cell by the cell that holds the front of it, one across the foot of a
+  // cell by the cell above. The cell takes the character that lies along what it draws: | for an upright line
+  // through its middle, [ and ] for one down either side, _ for a level one wherever it lies in the cell (so it keeps
+  // its character as it moves up or down through it), and / or \\ for a slant. Which way the line runs it judges
+  // from all the samples round it, 4 across (a column of the cell either side) and 5 down (a row of the cells above
+  // and below), so that the cells along one line agree, and a line keeps its character as it moves over them: win
+  // holds them, row r from -1 to 3 and column x from -1 to 2 at (r + 1) * 4 + x + 1.
+  ivec2 ic = ivec2(cell), last = ivec2(uGrid) - 1;
+  vec3 win[20];
+  float rs;
+  for (int r = -1; r < 4; r++) for (int x = -1; x < 3; x++) {
+    ivec2 n = ivec2(x < 0 ? -1 : x > 1 ? 1 : 0, r < 0 ? 1 : r > 2 ? -1 : 0), at = ic + n;
+    int i = (r + 1) * 4 + x + 1;
+    if (n == ivec2(0) || any(lessThan(at, ivec2(0))) || any(greaterThan(at, last))) win[i] = s[clamp(r, 0, 2) * 2 + clamp(x, 0, 1)];
+    else win[i] = seen(texelFetch(uInfo, at * per + ivec2((x + 2) % 2, 2 - (r + 3) % 3) * part + part / 2, 0), rs);
+  }
+  // Only a thing, or the land close by against open air, has an outline: most cells, in the sky or on the ground,
+  // have nothing round them to look at
+  bool things = false, land = false, open = false;
+  for (int i = 0; i < 20; i++) {
+    things = things || win[i].y > 0.;
+    land = land || win[i].y == 0. && win[i].x < 30.;
+    open = open || win[i].y < 0.;
+  }
+  // How crowded the lines of things are round the cell, in lines crossed per row of samples or per column: where
+  // the lines between parts come closer than two samples apart, to each other or to the edge of the thing, as on the
+  // side of a crystal turning away, they would be a tangle or a double line, and are drawn less
+  float rows = 0., cols = 0.;
+  for (int r = 0; r < 5 && things; r++) for (int x = 0; x < 4; x++) {
+    int i = r * 4 + x;
+    if (x < 3 && win[i].y != win[i + 1].y && max(win[i].y, win[i + 1].y) > 0.) rows += .2;
+    if (r < 4 && win[i].y != win[i + 4].y && max(win[i].y, win[i + 4].y) > 0.) cols += .25;
+  }
+  float crowd = 1. - smoothstep(1.2, 2., max(rows, cols));
+  // across, upright: how much of the outline round the cell runs level and up and down; hs, vs: each pair's weight, +
+  // where the right or the lower one is in front, - where the other is; fx, fy: the same, added up over what this
+  // cell draws. vw, vx, hw: how much of what this cell draws is upright (and where across the cell) and level; line:
+  // the colour of the front of what it draws; mine: how much of that outlines a thing in this cell.
+  float across = 0., upright = 0., fx = 0., fy = 0., vw = 0., vx = 0., hw = 0., most = 0., mine = 0., drawn = 0.;
+  float hs[15], vs[16];
+  vec3 line = vec3(0.);
+  bool front, rim;
+  for (int r = 0; r < 5 && (things || land && open); r++) for (int x = 0; x < 4; x++) {
+    int i = r * 4 + x;
+    // between two side by side: part of a line up and down (the edge of a thing takes [ or ] down a side of the
+    // cell, a line between its parts | wherever it lies, so the edges between a crystal's faces keep theirs as they move)
+    if (x < 3) {
+      float w = outline(win[i], win[i + 1], crowd, false, front, rim);
+      upright += w; hs[r * 3 + x] = front ? w : -w;
+      if (r > 0 && r < 4 && (x == 1 || x == 0 && front || x == 2 && !front)) {
+        int k = (r - 1) * 2 + (front ? x : x - 1);
+        vw += w; vx += w * (rim ? float(x) * .5 : .5); line += w * c[k]; mine += s[k].y > 0. ? w : 0.; most = max(most, w);
+        drawn += step(.5, w); fx += hs[r * 3 + x];
+      }
+    }
+    // between one above the other: part of a level line
+    if (r < 4) {
+      float w = outline(win[i], win[i + 4], crowd, true, front, rim);
+      across += w; vs[i] = front ? w : -w;
+      if (r > 0 && x > 0 && x < 3) {
+        int k = (r - 1 + (front ? 1 : 0)) * 2 + x - 1;
+        hw += w; most = max(most, w); drawn += step(.5, w); fy += vs[i];
+        if (r == 3 && front) line += w * textureLod(uScene, (cell + vec2((float(x) - .5) * .5, -1. / 6.)) / uGrid, 0.).rgb;
+        else { line += w * c[k]; mine += s[k].y > 0. ? w : 0.; }
+      }
+    }
+  }
+  // A line is drawn where it is at least half there, and it has faded to the fill's colours by then, so as it fades
+  // with distance the fill's character takes its place in the fill's own colours. The test goes by the line alone,
+  // never by a pattern fixed to the screen, or a line sliding over the pattern would blink on and off cell by cell.
+  // A cell with no more than a corner of a line, one pair of samples, leaves it to its neighbours.
+  bool outlined = most > .5 && drawn > 1.5;
+  float strength = smoothstep(.5, .9, most), drop = 0.;   // drop: how far the colour behind the line goes down (o1)
+  if (outlined) {
+    // Upright if steeper than 75 degrees, level if under 34, a slant between: the samples are about as far apart down
+    // as across, so a line at angle a from level crosses pairs one above the other 1.1 / tan(a) times as often as
+    // pairs side by side. (A gentle slope is drawn as a run of _ that steps down a row now and then, which holds still
+    // as it moves; as a slant it would turn from _ to / and back.)
+    float tilt = across / max(upright, 1e-3);
+    // Which way a slant leans goes by which side of it is in front, from the pairs round the cell whose front is on the
+    // same side as in what this cell draws: the others belong to another line, the far side of a strut or the other
+    // flank at a tip, and would cancel it out
+    float gx = 0., gy = 0.;
+    for (int j = 0; j < 15; j++) gx += hs[j] * fx >= 0. ? hs[j] : 0.;
+    for (int j = 0; j < 16; j++) gy += vs[j] * fy >= 0. ? vs[j] : 0.;
+    // An upright line that goes no higher than this cell, the point of a fir or the corner of a spire's top, is drawn
+    // leaning the way it turns, / or \\, not as a box of [ and ]
+    bool on = max(abs(hs[0]), max(abs(hs[1]), abs(hs[2]))) > .5;
+    glyph = tilt < .3 && on ? (vx < vw * .25 ? uLine[0] : vx > vw * .75 ? uLine[2] : uLine[1])
+          : tilt > 1.6 ? uLine[3]
+          : uLine[gx * gy > 0. ? 4 : 5];
+    // The line in the colour of what it outlines: on a pale lit surface darker than that, on a darker one as bright
+    // as the fill's characters at least and brighter as it gets darker, and brighter where it glows, so a spire black
+    // against the night still has its edge. (A crest of the land, with no drop in the colour behind it, as bright as
+    // the land's own characters.)
+    line /= vw + hw;
+    float l = dot(line, vec3(.299, .587, .114)), pale = smoothstep(.3, .5, l);
+    float k = mix(max(uGain[m], .14 / max(l, .01) + .55), .9, pale);
+    // (the edges of a crystal catch the light, as glass does: brighter than its faces)
+    if (m == ${CRYSTAL}) { k = 2.; pale = 0.; }
+    vec3 ink = line * mix(uGain[m], k, mine / (vw + hw)) * mix(1., 1.5, min(em * 3., 1.));
+    fg = mix(fg, ink / max(1., max(ink.r, max(ink.g, ink.b))), strength);
+    // Behind a line drawn lighter than the thing the colour drops, so the line shows. On a pale lit surface, where the
+    // line is the darker, it keeps the surface's colour, or the lit thing would turn into a dark wire drawing.
+    drop = strength * mine / (vw + hw) * (1. - pale);
+  }
+
   // A snowflake in front of everything in the cell: close by a star; further off a mark at the top of the
   // cell while it is in the top half and one at the bottom in the bottom half, so it is seen to fall
   // through it
@@ -2564,7 +2782,10 @@ void main() {
   o0 = vec4(fg, float(glyph) / 255.);
   // lighter characters carry less of the brightness, so far off the colour behind them carries more
   // (space behind a star stays black; behind the ring's thin edge it takes the ring's light as it falls off)
-  o1 = vec4((m == ${VOID} && ring == 0. ? dark : avg) * (sky ? uBack[m] : mix(uBack[m], max(uBack[m], .9), centre.b)), 1.);
+  float back = sky ? uBack[m] : mix(uBack[m], max(uBack[m], .9), centre.b);
+  // and behind the outline of a thing it drops, so the line shows (above; the edge of the land keeps its own)
+  back = mix(back, .55, drop);
+  o1 = vec4((m == ${VOID} && ring == 0. ? dark : avg) * back, 1.);
   o2 = vec4(avg * em, 1.);
 }`;
 
@@ -2677,7 +2898,10 @@ function uploadPlanet() {
 // No letters or digits, so nothing in the view reads as words. FONT adds the rest of ASCII
 // so the interface can write anything.
 const EDGES = '_/\\|()\'",.^-~';
-const GLYPHS = [...new Set(RAMPS.join('') + EDGES)].join('');
+// The characters outlines are drawn with (CELLS), in the order it takes them: two of them, strokes down one side
+// of the cell, only outlines may use, or every edge on the land could take a bracket.
+const LINES = '[|]_/\\';
+const GLYPHS = [...new Set(RAMPS.join('') + EDGES + LINES)].join('');
 const FONT = GLYPHS + Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i)).filter(c => !GLYPHS.includes(c)).join('');
 // The glyphs are chosen by how much ink they have, so the font decides the picture: it is drawn in the
 // one embedded in the page, the one it was made in, and in the system's own only if that will not load.
@@ -3814,6 +4038,9 @@ function drawScene() {
   gl.uniform1fv(u.uLift, LIFT);
   gl.uniform1i(u.uFlakes, 14);
   gl.uniform3i(u.uFlakeChars, GLYPHS.indexOf("'"), GLYPHS.indexOf('*'), GLYPHS.indexOf(','));
+  gl.uniform2f(u.uTreeFade, reach * .66, reach);
+  gl.uniform1f(u.uPix, 2 * cam.fy / (rows * 3));
+  gl.uniform1iv(u.uLine, [...LINES].map(c => GLYPHS.indexOf(c)));
   snowCells();
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   // The glow, one texel a cell, stretched onto texels as tall as they are wide: their mip levels are the

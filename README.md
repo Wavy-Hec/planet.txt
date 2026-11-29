@@ -150,6 +150,13 @@ Drawing is three passes on the GPU.
    in it, a line character (`_ / \ ( ) ' "`) can stand in, but only if its shape fits: every
    glyph is measured once for how much ink falls in each of six regions of its cell, and that is
    compared with the cell's six samples. There are no letters or digits in the picture.
+   Close by, a cell also draws the shapes of things. The first pass notes, for anything within
+   70 m, which part of it a pixel shows: which tier of a fir, which band of a rock spire, which of
+   a crystal's six faces, which piece of the lander. Where the distance steps between neighbouring
+   samples (the edge of a thing against what is behind it) or the part changes, the cell takes the
+   line character that runs that way, `| [ ] _ / \`. Behind a line drawn lighter than a dark or
+   glowing thing the colour darkens; on a pale lit one the line is the darker. Within 40 m things
+   are drawn in lines; past 60 m they are painted as before.
 3. Stamp the glyphs from an atlas at full resolution over a background colour that is blended
    between cells, add bloom, and write the status line on top.
 
