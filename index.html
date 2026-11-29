@@ -157,10 +157,10 @@ const RAMPS = [
 ];
 // how much of the surface colour fills the cell behind the character. high values read as
 // solid shapes with a light texture, low values as loose characters on black
-const BACKING = [.9, .92, .9, .75, .8, .8, .8, .78, .85, .82, .5, .8, .5, .6, .78, .9, .85, .9];
+const BACKING = [.9, .92, .9, .75, .8, .8, .8, .78, .85, .82, .5, .8, .5, .6, .78, .8, .85, .9];
 // how much brighter than the scene the characters are drawn on a flat surface. low on sky and
 // cloud, so their dots read as a fine grain over the colour rather than a pattern of their own
-const GAIN = [1.45, 1.12, 1.15, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.15, 1.25, 1.45];
+const GAIN = [1.45, 1.12, 1.15, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.3, 1.25, 1.45];
 // how far a material's middle tones are lifted toward its heavier characters (1 for none). Firs are
 // dark, and without it the lit ends of their branches would get the same dots as their shade
 const LIFT = [1, 1, 1, 1, 1, 1, 1, 1, 1, .72, 1, 1, 1, 1, 1, 1, 1, 1];
@@ -360,6 +360,34 @@ function design(seed) {
     moon: rnd() < .6 && { dist: R * rf(9, 11), r: R * rf(.2, .34), speed: rf(.006, .015), phase: rf(0, 6), incl: rf(-.4, .4) },
     craters: Array.from({ length: Math.round((K.craters || 0) * k) }, () => ({ d: onSphere(), r: rf(.03, .16) / Math.sqrt(k) })),
   });
+  // A ring is three to five ringlets parted by dark gaps, one gap wide and the others narrow: where each
+  // gap lies across the ring (0 at its inner edge, 1 at its outer) and half its width, as fractions of the
+  // ring's width, and how dense each ringlet is. The innermost is always thin; the others are dealt out
+  // of densities spread evenly from half to full, so no two are the same. Places for gaps it does not have
+  // lie past the outer edge. A random stream of its own.
+  if (planet.ring) {
+    const rg = mulberry(hashStr(seed + ' ring')), n = 3 + Math.floor(rg() * 3), wide = 1 + Math.floor(rg() * (n - 1));
+    const ring = planet.ring, deal = Array.from({ length: n - 1 }, (_, i) => .5 + .5 * (i + rg()) / (n - 1));
+    for (let i = deal.length - 1; i > 0; i--) { const j = Math.floor(rg() * (i + 1)); [deal[i], deal[j]] = [deal[j], deal[i]]; }
+    ring.dens = [.3, ...deal, 0, 0, 0].slice(0, 5);
+    ring.gaps = [9, 9, 9, 9]; ring.gapW = [0, 0, 0, 0];
+    for (let i = 0; i < n - 1; i++) {
+      ring.gaps[i] = .12 + (i + .25 + .5 * rg()) * .8 / (n - 1);
+      ring.gapW[i] = i + 1 === wide ? .035 + .02 * rg() : .012 + .008 * rg();
+    }
+    // All of it laid out across the ring's width in 512 steps, for the shader to look up: in alpha how much
+    // of the light it stops, with the gaps' edges a few metres soft, the inner edge thinning out, the outer
+    // one sharp and a slow grain along the ringlets; in colour the ring's, each ringlet a little warmer or
+    // cooler than the next
+    const grain = Array.from({ length: 10 }, rg), tint = ring.dens.map(() => rg() - .5);
+    ring.tex = new Uint8Array(512 * 4);
+    for (let i = 0; i < 512; i++) {
+      const x = (i + .5) / 512, k = ring.gaps.filter(g => x >= g).length, g = x * 9, j = Math.floor(g), f = smooth(0, 1, g - j);
+      const open = smooth(0, .01, Math.min(...ring.gaps.map((at, q) => Math.abs(x - at) - ring.gapW[q])));
+      ring.col.forEach((c, q) => ring.tex[i * 4 + q] = 255 * c * (1 + [.16, .02, -.14][q] * tint[k]));
+      ring.tex[i * 4 + 3] = 255 * ring.alpha * ring.dens[k] * open * smooth(0, .08, x) * (1 - smooth(.97, 1, x)) * (.75 + .25 * lerp(grain[j], grain[j + 1], f));
+    }
+  }
   // On half the worlds with a moon its path runs along the sun's: it passes in front of the sun every 25
   // to 35 minutes, and its shadow crosses the planet. A random stream of its own, so nothing else moves.
   const ec = mulberry(hashStr(seed + ' eclipse'));
@@ -1201,8 +1229,9 @@ uniform float uHalo;   // 1 where the air holds ice: a ring round the sun, and a
 uniform float uChorus;   // 1 once every signal is read: the beams burn again, all together
 uniform vec4 uGiant, uGiantB;   // a giant planet in the sky: which way and how big, radians (0: none); its axis and a seed
 uniform vec3 uGiantCol[3];   // the colours of its bands
-uniform vec3 uBeta, uShallow, uCloudCol, uRingN, uRingCol, uBeaconCol;
+uniform vec3 uBeta, uShallow, uCloudCol, uRingN, uBeaconCol;
 uniform vec4 uSea, uCloud, uRing, uMoon, uShip;
+uniform sampler2D uRingTex;   // the ring across its width, as design() lays it out
 uniform vec3 uShipFwd, uRock;
 uniform vec4 uFind[3], uFindB[3];   // the things to find: where and what (0 none, 1 stones, 2 wreck, 3 cairn); which way it faces and one number more
 uniform vec4 uTree[12], uTreeB[12];   // the nearest trees: base position and height; radius and a seed
@@ -1500,16 +1529,20 @@ float sunShows(vec3 p) {
   return clamp(1. - A / (3.14159265 * pS * pS), 0., 1.);
 }
 
+// how much of the sun the ring lets through to p
+float ringShade(vec3 p) {
+  if (uRing.z <= 0.) return 1.;
+  float k = -dot(p, uRingN) / dot(uSun, uRingN);
+  return k > 0. ? 1. - .8 * ringBand(length(p + uSun * k)) : 1.;
+}
+
 float skyShade(vec3 p) {
   float v = sunShows(p);
   if (uCloud.w > 0. && length(p) < uR + uCloud.y) {
     vec2 s = sphere(p, uSun, uR + uCloud.y);
     v *= 1. - .75 * uCloud.w * cloudAt(normalize(p + uSun * s.y));
   }
-  if (uRing.z > 0.) {
-    float k = -dot(p, uRingN) / dot(uSun, uRingN);
-    if (k > 0.) v *= 1. - .8 * ringBand(length(p + uSun * k));
-  }
+  v *= ringShade(p);
   if (uShip.w > 0.) {
     vec3 sc = uShip.xyz - p;
     float along = dot(sc, uSun);
@@ -1550,19 +1583,19 @@ vec3 needles(vec3 alb, vec3 n, vec3 up, float mu, vec3 sun, vec3 thru, float tip
   return alb * light + sqrt(alb) * thru * pow(max(dot(rd, uSun), 0.), 3.) * tips * .3;
 }
 
+// (the ring's shadow lies across the cloud tops as it does across the land)
 vec3 cloudLit(vec3 d) {
   float mu = dot(d, uSun);
   float thick = cloudAt(normalize(d + uSun * .025));
-  return uCloudCol * (uSunCol * sunTint(mu, .7) * smoothstep(-.12, .2, mu) * mix(1., .4, thick) * sunShows(d * (uR + uCloud.y))
+  vec3 p = d * (uR + uCloud.y);
+  return uCloudCol * (uSunCol * sunTint(mu, .7) * smoothstep(-.12, .2, mu) * mix(1., .4, thick) * sunShows(p) * ringShade(p)
                       + skyCol() * smoothstep(-.3, .2, mu) * .15 + .01);
 }
 
-float ringBand(float r) {
-  float x = (r - uRing.x) / (uRing.y - uRing.x);
-  if (x < 0. || x > 1.) return 0.;
-  float b = .3 + .7 * n3(vec3(x * 9. + uRing.w, .5, .5));
-  return b * smoothstep(0., .05, x) * (1. - smoothstep(.92, 1., x)) * smoothstep(.02, .05, abs(x - .58)) * uRing.z;
-}
+// The ring r metres from the planet's middle: its colour, and in alpha how much of the light it stops. Its
+// ringlets and gaps are laid out in a texture, one look-up, as its shadows are cast many times a pixel
+vec4 ringAt(float r) { return textureLod(uRingTex, vec2((r - uRing.x) / (uRing.y - uRing.x), .5), 0.); }
+float ringBand(float r) { return ringAt(r).a; }
 
 // The aurora. A curtain of it is a sheet hanging straight down round a magnetic pole: the points at one
 // angle from the pole, the angle wavering along the way round. Along the ray, while it is between the
@@ -2191,12 +2224,14 @@ void main() {
     float k = -dot(ro, uRingN) / dot(rd, uRingN);
     if (k > 0. && k < tEnd) {
       vec3 q = ro + rd * k;
-      ringA = ringBand(length(q));
-      ringC = uRingCol * uSunCol * (hits(sphere(q, uSun, uR)) ? .03 : 1.) * .5;
+      vec4 band = ringAt(length(q));
+      ringA = band.a;
+      ringC = band.rgb * uSunCol * (hits(sphere(q, uSun, uR)) ? .03 : 1.) * .5;
       vec2 shell = sphere(ro, rd, uR + airTop);
       ringFar = airTop > 0. && shell.y > 0. && k > max(shell.x, 0.);
     }
   }
+  float behind = mat;   // what the ring is in front of
   if (ringA > 0. && ringFar) {
     // From down in the air it has to be bright to show at all against a daytime sky, as the moon does.
     // From above the air it is drawn as it is, or it would change brightness where it passes behind
@@ -2271,6 +2306,7 @@ void main() {
 
   // the ring, when it is this side of the air
   if (ringA > 0. && !ringFar) {
+    behind = mat;
     col = mix(col, ringC, ringA);
     if (ringA > .3) mat = ${RING}.;
   }
@@ -2294,7 +2330,10 @@ void main() {
 
   col = 1. - exp(-col * 1.3);
   o = vec4(pow(max(col, 0.), vec3(.4545)), 1.);
-  info = vec4(mat / 255., clamp(glow, 0., 1.), 1. - exp(-seen / 120.), 1.);
+  // and how much of what is seen here is the ring, for the cell pass to add up over the cell: none where
+  // something in front of the ring has taken the pixel
+  float ringSeen = mat == ${RING}. || mat == behind || behind == ${VOID}. && mat == ${SKY}. ? ringA : 0.;
+  info = vec4(mat / 255., clamp(glow, 0., 1.), 1. - exp(-seen / 120.), ringSeen);
 }`;
 
 // pass 2: one pixel per character cell. picks the character and its two colours
@@ -2318,6 +2357,7 @@ void main() {
   vec2 cell = floor(gl_FragCoord.xy);
   vec3 c[6], avg = vec3(0.), dark;
   float d[6], top = 0., lo = 9., low = 9., em = 0., first = 0., nearest = 1.;
+  float ring = 0., least = 2., behind = 0.;   // how much of the cell the ring covers; what the sample it covers least shows
   bool mixed = false;   // do the six samples see more than one material
   // the info buffer holds ids, so read whole texels rather than sampling on the corners they share
   ivec2 per = textureSize(uInfo, 0) / ivec2(uGrid), part = per / ivec2(2, 3);
@@ -2328,6 +2368,8 @@ void main() {
     vec4 info = texelFetch(uInfo, ivec2(cell) * per + ivec2(k & 1, 2 - (k >> 1)) * part + part / 2, 0);
     em += info.g / 6.;
     nearest = min(nearest, info.b);
+    ring += info.a / 6.;
+    if (info.a < least) { least = info.a; behind = info.r; }
     if (k == 0) first = info.r; else mixed = mixed || abs(info.r - first) > .002;
     float l = dot(c[k], vec3(.299, .587, .114));
     if (l < low) { low = l; dark = c[k]; }
@@ -2352,11 +2394,17 @@ void main() {
   // a cell with an edge in it takes whichever character has the closest shape
   vec4 centre = texelFetch(uInfo, ivec2(cell) * per + per / 2, 0);
   int m = int(centre.r * 255. + .5);
+  // The ring takes a cell by how much of the cell it covers, not by its middle sample, which would edge the
+  // ring in steps and draw a gap narrower than a cell as a string of beads. Only from what it is in front
+  // of, or the open sky beside its edge: a beam, a cloud or a hill in front of it keeps its own characters.
+  if (ring > .3 && (centre.a > 0. || m == ${VOID} || m == ${SKY})) m = ${RING};
+  else if (m == ${RING}) m = int(behind * 255. + .5);
   // inside open sky, cloud or space a change in brightness is a glow, never an edge: the halo round
   // the sun, taken for one, would be a ring of blank cells
-  bool air = m == ${SKY} || m == ${CLOUD} || m == ${VOID} || m == ${RING};
-  // the aurora and a meteor are light in the sky too, but they are drawn in strokes and keep their edges
-  bool streak = m == ${AURORA} || m == ${METEOR}, sky = air || streak;
+  bool air = m == ${SKY} || m == ${CLOUD} || m == ${VOID};
+  // the aurora, a meteor and the ring are light in the sky too, but they are drawn in strokes and keep their
+  // edges: the ring's run along its bands
+  bool streak = m == ${AURORA} || m == ${METEOR} || m == ${RING}, sky = air || streak;
   if (air && !mixed) edge = 0.;
   // Distance thins the picture out: far ground is drawn with lighter characters and far outlines are
   // left to the colour behind them, so what is near you is what has texture and hard edges.
@@ -2400,7 +2448,8 @@ void main() {
 
   o0 = vec4(fg, float(glyph) / 255.);
   // lighter characters carry less of the brightness, so far off the colour behind them carries more
-  o1 = vec4((m == ${VOID} ? dark : avg) * (sky ? uBack[m] : mix(uBack[m], max(uBack[m], .9), centre.b)), 1.);
+  // (space behind a star stays black; behind the ring's thin edge it takes the ring's light as it falls off)
+  o1 = vec4((m == ${VOID} && ring == 0. ? dark : avg) * (sky ? uBack[m] : mix(uBack[m], max(uBack[m], .9), centre.b)), 1.);
   o2 = vec4(avg * em, 1.);
 }`;
 
@@ -2463,6 +2512,7 @@ texture(13, gl.TEXTURE_2D, gl.NEAREST);                      // interface text
 texture(14, gl.TEXTURE_2D, gl.NEAREST);                      // snowflakes, by cell
 snow.tex = new Uint8Array(4);                                // so it is filled in again at the size of the grid
 texture(15, gl.TEXTURE_2D, gl.NEAREST);                      // interface font
+texture(16, gl.TEXTURE_2D, gl.LINEAR);                       // the ring across its width
 gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
 {
   const n = new Uint8Array(32 * 32 * 32), r = mulberry(7);
@@ -2490,6 +2540,8 @@ function uploadPlanet() {
   cube(1, planet.normal, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, true);
   cube(2, planet.albedo, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, true);
   cube(11, planet.mat, gl.R8, gl.RED, gl.UNSIGNED_BYTE, false);
+  gl.activeTexture(gl.TEXTURE16);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, planet.ring ? 512 : 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, planet.ring ? planet.ring.tex : new Uint8Array(4));
   gl.activeTexture(gl.TEXTURE12);
   planet.tops.forEach((faces, level) => {
     for (let f = 0; f < 6; f++) gl.texImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X + f, level, gl.RG16F, SB >> level, SB >> level, 0, gl.RG, gl.FLOAT, faces[f]);
@@ -2575,7 +2627,9 @@ function buildAtlas() {
       }
       data[row + level * 4] = best;
     }
-    for (let i = 0; i < n; i++) data[row + i * 4 + 1] = chars.includes(GLYPHS[i]) || EDGES.includes(GLYPHS[i]) ? 255 : 0;
+    // (the ring has no upright stroke: across a ringlet's border, which runs level, it would stand as a bar)
+    const edges = m === RING ? EDGES.replace('|', '') : EDGES;
+    for (let i = 0; i < n; i++) data[row + i * 4 + 1] = chars.includes(GLYPHS[i]) || edges.includes(GLYPHS[i]) ? 255 : 0;
   });
   gl.activeTexture(gl.TEXTURE5);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, tw, 2 + RAMPS.length, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
@@ -2672,8 +2726,8 @@ function say(msg, secs = 5, minor = false) {
   ui.minor = minor;
 }
 
-function sunDir() {
-  const a = time / planet.dayLen * Math.PI * 2 + 1, c = Math.cos(planet.tilt);
+function sunDir(t = time) {
+  const a = t / planet.dayLen * Math.PI * 2 + 1, c = Math.cos(planet.tilt);
   return [Math.cos(a) * c, Math.sin(planet.tilt), Math.sin(a) * c];
 }
 // How much of the sun's disc the moon leaves showing from p, as the shader works it out (sunShows there)
@@ -2808,9 +2862,21 @@ function meteorsNow() {
   return out;
 }
 
+// The view from orbit keeps the sun off to one side, so the world is about two-thirds lit, with the line
+// between day and night across it and its night side in view, where whatever glows shows. The eye goes round
+// with the sun (a world after the first opens at any time of day), some 70 degrees ahead of it, on the side it
+// is coming round to, so a dive straight down lands in the morning: further ahead while the sun is high over
+// the ring's plane and less far while it is low, so as much is lit either way. It is held 11 to 23 degrees
+// over that plane (the equator's, on a world without a ring), so a ring is always seen from above and open,
+// and it rises and sinks there over two minutes, so the view keeps moving and never stops in its way round.
+function orbitAt(t) {
+  const n = planet.ring ? planet.ring.n : [0, 1, 0], s = sunDir(t), high = dot(s, n);
+  const along = norm(sub(s, mul(n, high))), ahead = cross(along, n);   // the sun along the plane, and the way it is going
+  const round = 1.2 + .5 * high, up = .3 + .1 * Math.sin(t * .05);
+  return mul(add(mul(add(mul(along, Math.cos(round)), mul(ahead, Math.sin(round))), Math.cos(up)), mul(n, Math.sin(up))), planet.R * 3);
+}
 function orbit() {
-  const a = time * .05;
-  cam.pos = mul(norm([Math.sin(a), .28, Math.cos(a)]), planet.R * 3);
+  cam.pos = orbitAt(time);
   cam.fwd = norm(mul(cam.pos, -1));
   cam.up = [0, 1, 0];
 }
@@ -3430,7 +3496,7 @@ function drawScene() {
   gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);   // every pixel is about to be written
   gl.useProgram(scene.p);
   let u = scene.u;
-  gl.uniform1i(u.uHeight, 0); gl.uniform1i(u.uNormal, 1); gl.uniform1i(u.uAlbedo, 2); gl.uniform1i(u.uNoise, 3); gl.uniform1i(u.uMat, 11); gl.uniform1i(u.uTops, 12);
+  gl.uniform1i(u.uHeight, 0); gl.uniform1i(u.uNormal, 1); gl.uniform1i(u.uAlbedo, 2); gl.uniform1i(u.uNoise, 3); gl.uniform1i(u.uMat, 11); gl.uniform1i(u.uTops, 12); gl.uniform1i(u.uRingTex, 16);
   gl.uniform3fv(u.uPos, cam.pos); gl.uniform3fv(u.uFwd, cam.fwd); gl.uniform3fv(u.uRight, cam.right); gl.uniform3fv(u.uUp, up);
   gl.uniform2f(u.uFov, cam.fx, cam.fy);
   gl.uniform3fv(u.uSun, sunDir());
@@ -3456,7 +3522,6 @@ function drawScene() {
   const ring = p.ring;
   gl.uniform4f(u.uRing, ring ? ring.inner : 0, ring ? ring.outer : 0, ring ? ring.alpha : 0, ring ? ring.seed : 0);
   gl.uniform3fv(u.uRingN, ring ? ring.n : [0, 1, 0]);
-  gl.uniform3fv(u.uRingCol, ring ? ring.col : [0, 0, 0]);
   gl.uniform4f(u.uMoon, ...(p.moon ? moonPos() : [0, 0, 0]), p.moon ? p.moon.r : 0);
   // an eclipse is worked out only while the moon is near enough the sun to hide some of it from somewhere
   const eclipse = p.moon && Math.acos(clamp(dot(norm(moonPos()), sunDir()), -1, 1)) < .25;
@@ -3892,7 +3957,7 @@ async function newPlanet(seed) {
 
 function start() {
   // the click carries the orbit's own motion on, into a drift toward the planet
-  ship.pos = cam.pos; ship.fwd = cam.fwd; ship.up = cam.up; ship.vel = add(mul(cross([0, 1, 0], cam.pos), .05), mul(cam.fwd, 50));
+  ship.pos = cam.pos; ship.fwd = cam.fwd; ship.up = cam.up; ship.vel = add(sub(orbitAt(time + .5), orbitAt(time - .5)), mul(cam.fwd, 50));
   ship.setting = 0;
   mode = 'fly';
   startAudio();
