@@ -16,13 +16,15 @@ it takes itself down through the wide gap in the ring and in under it, until you
 The status line at the bottom says how far the next signal is and which way to turn, and names
 the key that does something where you are, such as `f land` once you are low enough. With the
 sound on, the signals you have not read call out from a few hundred metres, louder as you come
-closer and in the ear on their side; each one read rings its note and then holds it in the planet's
-drone, so the chord fills out as you go and the fifth completes it.
+closer and in the ear on their side. Each call is a pulse of the beam's light, heard as much later
+as sound takes to come that far, so a beam across a valley is seen to pulse and then heard. Each one
+read rings its note and then holds it in the planet's drone, so the chord fills out as you go and the
+fifth completes it; inside a beam you have read, its note swells with each pulse.
 
 A world with every signal read lets you go. Board the ship from beside it (`f lift off`) and it climbs
 by itself, in ten seconds or so, back to the orbit you started in, through the ring again where the ring
-is in the way; the five beams stand round the world there, burning together. Steer or thrust on the way
-up and the ship is yours again.
+is in the way; the five beams stand round the world there, burning together, and the chord swells and
+sinks with them. Steer or thrust on the way up and the ship is yours again.
 
 Every planet also has one landform of its own kind: an atoll in the open sea, a lake in a ring of
 hills, a canyon through the desert, a rift in the ice that glows from inside, a volcano with a lake
@@ -91,6 +93,16 @@ stretches, and up the sand, and slides back, and the sand it wet stays dark for 
 of the land the water only laps. With the sun low its path on the water is a broken column of light. With
 the sound on you hear the surf from the side the shore is on, each wave as it breaks, and on the tideline
 your steps splash when the wash reaches them. A lava sea heaves slowly instead, and roars.
+
+The air has a sound too. In orbit there is none. A dive meets it as a thin hiss where the sky takes its
+colour, and it thickens into a steady rush over the land. Straight down it is loudest on the way, where
+the air is thick and the ship still fast; the slanting way in under a ring is slower, and there it
+hardly rises over that rush. The climb back out ends in silence. On foot it is the wind of the place:
+it swells and dies away, a ridge catches more of it than a hollow, a snow spell brings more, and among
+firs a softer, higher sound joins it. From inside the ship all that is outside is duller and half as
+loud, until you step out. A vein of lava roars low as you come up to it. On a frozen world the ice
+sings at night as it cools, a falling note now and then, more of them near the rift. An airless moon
+has none of this: only your steps, through your boots.
 
 Night falls quickly on a world this small. After sunset the sky keeps a dim light of its own colour
 while the planet's shadow climbs it: under blue air, a band of orange and rose along the horizon where

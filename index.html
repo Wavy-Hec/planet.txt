@@ -4042,7 +4042,7 @@ addEventListener('keydown', e => {
 addEventListener('keyup', e => keys.delete(keyOf(e)));
 addEventListener('blur', () => {
   keys.clear();
-  if (ac) for (const g of [hum, wind, surf.level]) g.gain.setTargetAtTime(0, ac.currentTime, .3);
+  lull(true);
 });
 // Size changes are applied at the start of the next frame, which then draws at the new size;
 // resizing straight from these events would clear a frame already drawn and flash black.
@@ -4129,11 +4129,31 @@ for (const b of [...pad.children, ...pad2.children]) {
 // ---- sound
 
 let ac, master, drones, wind, windBand, hum, hiss, muted = false;
-const due = [0, 0, 0, 0, 0];   // when each signal calls next
+// What is outside the ship is heard from inside it through the hull. `outside` is a filter that takes the highs
+// off it and `hull` a gain that takes half of the rest; on foot they take nothing (soundTick sets both). The
+// calls, the surf, a step's sound in the air and the voices of the place below all go through them. The hum,
+// the wind (in the ship it is the air on the hull), the drone and the thud of a step through your boots do not.
+let outside, hull;
+// How loud the sounds a place has of its own are, each by its one number here: at 0 it is never heard.
+//   BEAM_NOTE    the note of a signal that has been read, inside its beam
+//   CHORD_SWING  how far the finished chord swells and sinks with the five beams, as a share of its loudness
+//   FIR_SOUGH    the firs in the wind
+//   ICE_SONG     the ice of a frozen world singing as it cools at night
+//   VEIN_ROAR    lava that is no sea: a vein, a volcano's stream
+//   INSECT_SONG  the insects of a night in the grass
+//   SNOW_HUSH    the pitch, in Hz, that falling snow dulls everything outside down to in the thick of a spell
+//                (at 0 it dulls nothing)
+const BEAM_NOTE = .012, CHORD_SWING = .15, FIR_SOUGH = .016, ICE_SONG = .04, VEIN_ROAR = .11, INSECT_SONG = 0, SNOW_HUSH = 5000;
+const pulsed = [0, 0, 0, 0, 0];   // the last pulse of each signal's beam that was seen to leave its foot
 // The surf you hear: how loud it is for how near the shore is, the swell and fall of each wave on that, the side
 // it is on; when the shore was last looked for and where it was, the last wave that has been heard to break, and
 // when a lava sea spits next
 const surf = { level: null, swell: null, band: null, src: null, pan: null, looked: -1, near: null, last: -1, sea: -1, spit: 0 };
+// The steady voices of the place: the note in a read signal's beam, the firs' band of the wind, the roar of a
+// vein and the side it is on. And what is known of the place for them and for the wind: the world's own wind,
+// when and where the ground round the eye was last looked at, how far the eye stands over it, how much lava is
+// near and where, the second the ice was last asked whether it sings, and the insects in earshot.
+const place = { note: null, pitch: null, firs: null, firsBand: null, veins: null, veinsPan: null, wind: null, looked: -1, at: [0, 0, 0], lift: 0, lava: 0, lavaSide: [0, 0, 0], second: -1, insects: new Map() };
 
 function startAudio() {
   if (ac) return;
@@ -4144,6 +4164,10 @@ function startAudio() {
   master.connect(ac.destination);
   drones = ac.createGain();   // the drone's held notes go through here, so that a world's chord can be let go
   drones.connect(master);
+  outside = ac.createBiquadFilter();
+  outside.type = 'lowpass'; outside.frequency.value = 18000; outside.Q.value = -3;   // (as level below its pitch as such a filter gets)
+  hull = ac.createGain();
+  outside.connect(hull).connect(master);
 
   hiss = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate);
   const data = hiss.getChannelData(0);
@@ -4155,6 +4179,11 @@ function startAudio() {
   wind = ac.createGain();
   wind.gain.value = 0;
   src.connect(windBand).connect(wind).connect(master);
+  // the firs in the wind: the same noise through a higher band (soundTick)
+  place.firsBand = ac.createBiquadFilter();
+  place.firsBand.type = 'bandpass'; place.firsBand.frequency.value = 1700; place.firsBand.Q.value = 1.2;
+  place.firs = ac.createGain(); place.firs.gain.value = 0;
+  src.connect(place.firsBand).connect(place.firs).connect(outside);
   src.start();
 
   const lp = ac.createBiquadFilter();
@@ -4177,8 +4206,17 @@ function startAudio() {
   surf.level = ac.createGain(); surf.level.gain.value = 0;
   surf.swell = ac.createGain(); surf.swell.gain.value = .35;
   surf.pan = ac.createStereoPanner();
-  surf.src.connect(surf.band).connect(surf.swell).connect(surf.level).connect(surf.pan).connect(master);
+  surf.src.connect(surf.band).connect(surf.swell).connect(surf.level).connect(surf.pan).connect(outside);
   surf.src.start();
+  // a vein of lava roars as a lava sea does: the same dull noise, as loud as there is lava near (soundTick)
+  place.veins = ac.createGain(); place.veins.gain.value = 0;
+  place.veinsPan = ac.createStereoPanner();
+  surf.band.connect(place.veins).connect(place.veinsPan).connect(outside);
+  // the note heard inside the beam of a signal that has been read
+  place.pitch = ac.createOscillator();
+  place.note = ac.createGain(); place.note.gain.value = 0;
+  place.pitch.connect(place.note).connect(master);
+  place.pitch.start();
   drone();
 }
 
@@ -4251,9 +4289,10 @@ function found() {
   }
 }
 
-// the loudness of one struck sound: from nothing up to vol in `rise` seconds, then dying away, gone by `secs`
-function swell(vol, rise, secs) {
-  const t = ac.currentTime, g = ac.createGain();
+// the loudness of one struck sound: from nothing up to vol in `rise` seconds, then dying away, gone by `secs`;
+// struck now, or at the time t of the sound's own clock
+function swell(vol, rise, secs, t = ac.currentTime) {
+  const g = ac.createGain();
   g.gain.setValueAtTime(0, t);
   g.gain.linearRampToValueAtTime(vol, t + rise);
   g.gain.setTargetAtTime(0, t + rise, (secs - rise) / 7);
@@ -4264,25 +4303,27 @@ function swell(vol, rise, secs) {
 // planet's key, between a seventh and a twelfth above 220 Hz in it: higher than anything the drone
 // plays, and no two of the five a semitone apart, so signals heard together are in tune. A higher note
 // is played more quietly, which makes all five as loud to the ear. Over the note sits its octave, gone
-// in a third of the time; `lit` is how much of it there is.
-function ping(i, vol, pan, lit) {
-  const f = note(i), p = ac.createStereoPanner();
-  p.pan.value = pan;
-  p.connect(master);
-  for (const [k, part, secs] of [[1, 1, 1.6], [2, lit * .3, .5]]) {
-    const o = ac.createOscillator();
+// in a third of the time; `lit` is how much of it there is. It sounds at the time t of the sound's clock.
+// Through air it is one of the sounds outside, but its octave goes round the hull's filter, since that is
+// what tells a signal ahead from one behind; with no air it can only be radio, and the hull is nothing to it.
+function ping(i, vol, pan, lit, t = ac.currentTime) {
+  const f = note(i);
+  for (const [k, part, secs, to] of [[1, 1, 1.6, outside], [2, lit * .3, .5, hull]]) {
+    const o = ac.createOscillator(), p = ac.createStereoPanner();
     o.frequency.value = f * k;
-    o.connect(swell(vol * part * .075 * Math.sqrt(440 / f), .01, secs)).connect(p);
-    o.start(); o.stop(ac.currentTime + secs);
+    p.pan.value = pan;
+    o.connect(swell(vol * part * .075 * Math.sqrt(440 / f), .01, secs, t)).connect(p).connect(planet.atmo ? to : master);
+    o.start(t); o.stop(t + secs);
   }
 }
 
-// one puff of the wind's noise, played at a fifth of its speed so there is nothing sharp in it, through a band
-function puff(hz, q, vol, rise, secs) {
+// One puff of the wind's noise, played at a fifth of its speed so there is nothing sharp in it, through a band.
+// It is heard outside, or through the boots (`to`).
+function puff(hz, q, vol, rise, secs, to = outside) {
   const s = ac.createBufferSource(), f = ac.createBiquadFilter();
   s.buffer = hiss; s.playbackRate.value = .2;
   f.type = 'bandpass'; f.frequency.value = hz; f.Q.value = q;
-  s.connect(f).connect(swell(vol, rise, secs)).connect(master);
+  s.connect(f).connect(swell(vol, rise, secs)).connect(to);
   s.start(0, Math.random() * 1.9); s.stop(ac.currentTime + secs);
 }
 
@@ -4325,7 +4366,7 @@ function tread(walked, dt, fell) {
   }
   // the thud comes up through your boots: under a landing, and with no air it is all there is of a step
   const thud = (planet.atmo ? hard : hard + weight * .35) * .3;
-  if (thud) puff(170 * (1 + foot * .04), .7, thud * any(), .004, .15);
+  if (thud) puff(170 * (1 + foot * .04), .7, thud * any(), .004, .15, master);
 }
 
 // Where the nearest shore is: along twelve ways out from under the eye, the first place within 70 m where land
@@ -4375,7 +4416,7 @@ function spit(vol, pan) {
   s.buffer = hiss;
   f.type = 'bandpass'; f.frequency.value = 2400 + Math.random() * 1500; f.Q.value = 2;
   p.pan.value = pan;
-  s.connect(f).connect(swell(vol, .002, .03)).connect(p).connect(master);
+  s.connect(f).connect(swell(vol, .002, .03)).connect(p).connect(outside);
   s.start(0, Math.random() * 1.9); s.stop(ac.currentTime + .04);
 }
 
@@ -4385,25 +4426,278 @@ function mute() {
   say(muted ? 'sound off' : 'sound on', 2, true);
 }
 
+// Eases a setting of the sound toward v, in about k seconds from the time t of the sound's clock. Asked for
+// what it was last asked for, it does nothing: most of the steady voices want the same frame after frame.
+function ease(p, v, t, k) {
+  if (p.aim === v) return;
+  p.aim = v;
+  p.setTargetAtTime(v, t, k);
+}
+// The steady voices die away: those of the place when its world is left for the next, and the ship's and the
+// wind's with them when the page is no longer the one looked at, or its picture is lost.
+function lull(all) {
+  if (!ac) return;
+  for (const g of [place.note, place.firs, place.veins]) ease(g.gain, 0, ac.currentTime, .3);
+  for (const g of [surf.level, ...(all ? [hum, wind] : [])]) g.gain.setTargetAtTime(0, ac.currentTime, .3);
+}
+
+// How thick the air is h metres over the datum, as the sky is drawn with it: 1 at the datum, less by a factor e
+// for every quarter of the air's height, and thinned away to nothing at its top. None on a world without air.
+const airAt = h => planet.atmo ? Math.exp(-Math.max(h, 0) / (planet.atmo * .25)) * smooth(planet.atmo, planet.atmo * .8, h) : 0;
+
+// The night where the eye is: how high the sun stands (the sine of it: under 0, it is down), and how far through
+// the night it is, from 0 at sunset to 1 at sunrise (0 by day)
+function nightNow() {
+  const up = norm(cam.pos), sun = dot(up, sunDir()), across = Math.hypot(up[0], up[2]) * Math.cos(planet.tilt);
+  const k = -up[1] * Math.sin(planet.tilt) / (across || 1e-9);
+  if (sun >= 0 || Math.abs(k) >= 1) return { sun, gone: sun < 0 ? .5 : 0 };
+  // (the sun is up for the part of its turn within `day` of where it stands highest here)
+  const day = Math.acos(k), turn = time / planet.dayLen * Math.PI * 2 + 1 - Math.atan2(up[2], up[0]);
+  return { sun, gone: clamp(((turn % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - day) / (2 * Math.PI - 2 * day), 0, 1) };
+}
+
+// What lies round the eye, for the sounds of the place: looked at twice a second, and again once the eye has
+// gone 3 m. Nothing is looked for from high up.
+function lookRound(t, alt, night) {
+  if (t - place.looked < .5 && t >= place.looked && len(sub(cam.pos, place.at)) < 3) return;
+  place.looked = t; place.at = cam.pos.slice();
+  place.lift = place.lava = 0; place.lavaSide = [0, 0, 0];
+  const heard = new Map(), old = place.insects;
+  place.insects = heard;
+  if (alt > 80) return;
+  const d = norm(cam.pos), [e, g] = levelAt(d), out = (a, m) => outFrom(d, add(mul(e, Math.cos(a)), mul(g, Math.sin(a))), m);
+  // How far the ground under the eye stands over the ground 30 m round it. Trees and rocks there count as
+  // ground, so a wood is a sheltered place.
+  for (let k = 0; k < 8; k++) place.lift -= groundAt(out(k * Math.PI / 4, 30)) / 8;
+  place.lift += groundAt(d);
+  // How much lava that is no sea can be heard from here, and the side most of it is on. It is looked for under
+  // the eye and on seven rings round it, each half as far out again as the one before, to 34 m. Lava is the
+  // fainter the further off, but there is the more ground on a ring the wider it is, so each ring counts for as
+  // much as the next: for the share of it that is lava. All of them lava would be 1; what is heard is the root
+  // of the whole, about .45 standing on a vein, a third of that 10 m from it and a sixth 30 m from it.
+  if (planet.K.veins && VEIN_ROAR) {
+    const lava = q => matAt(q) === LAVA && heightAt(q) > 0;
+    let some = lava(d) ? 1 : 0, side = [0, 0, 0];
+    for (const m of [3, 4.5, 7, 10, 15, 23, 34]) {
+      const n = m < 12 ? 12 : 24;
+      for (let k = 0; k < n; k++) {
+        const a = k * 2 * Math.PI / n + m;
+        if (lava(out(a, m))) { some += 1 / n; side = add(side, mul(add(mul(e, Math.cos(a)), mul(g, Math.sin(a))), 1 / n)); }
+      }
+    }
+    place.lava = Math.sqrt(some / 8);
+    if (some) place.lavaSide = mul(side, 1 / some);
+  }
+  // The insects in earshot, on the worlds that have grass, once the sun is down. They live where the seed puts
+  // them: one to each cube of 20 m of the world's space, wherever that comes out by the ground and on grass.
+  // Each has its own pitch and its own pace, sings in rasps of two to four, starts at its own depth of dusk
+  // and is more or less shy. One that was heard a moment ago is the same one now.
+  if (INSECT_SONG && night.sun < -.04 && alt < 40 && (planet.K.label === 'temperate' || planet.K.label === 'overgrown')) {
+    const seed = hashStr(planet.seed + ' insects'), c = cam.pos.map(v => Math.floor(v / 20));
+    for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) for (let k = -2; k <= 2; k++) {
+      const x = c[0] + i, y = c[1] + j, z = c[2] + k, key = seed + ' ' + x + ' ' + y + ' ' + z;
+      let h = mix32((Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791) ^ seed) >>> 0);
+      const r = () => (h = mix32(h + 0x9e3779b9 >>> 0)) / 4294967296;
+      const p = [(x + r()) * 20, (y + r()) * 20, (z + r()) * 20], q = norm(p), high = len(p) - planet.R;
+      if (Math.abs(high) > 90) continue;
+      const ground = heightAt(q), at = mul(q, planet.R + ground);
+      if (Math.abs(high - ground) > 10 || ground < .5 || matAt(q) !== GRASS || len(sub(at, cam.pos)) > 30) continue;
+      heard.set(key, old.get(key) || { at, hz: 2600 + 700 * r(), every: .9 + .6 * r(), rasps: 2 + Math.floor(r() * 3), gap: .03 + .012 * r(), shy: r(), dusk: -.04 - .1 * r(), next: time + Math.random(), hush: 0 });
+    }
+  }
+}
+
+// The weather's wind where the eye is, in metres a second, 11 at the most. Every world with air has its own,
+// from its seed. It swells and dies away over tens of seconds: the wave the falling snow is blown along by
+// (snowStep), with a quicker one and two slower ones across it that never fall into step with it, so no two
+// gusts are alike; all four go by the clock alone, so that a moment sounds the same whenever it is come back
+// to. A snow spell brings more of it, by the gust the spell has. And it is the wind of the place: a ridge
+// catches more of it and a hollow is still, by how far the ground under the eye stands over the ground round
+// it (lookRound).
+function breeze() {
+  if (!place.wind || place.wind.seed !== planet.seed) {
+    const r = mulberry(hashStr(planet.seed + ' wind'));
+    place.wind = { seed: planet.seed, base: 6 + 2 * r(), a: r() * 6.283, b: r() * 6.283, c: r() * 6.283 };
+  }
+  const w = place.wind, spell = planet.snow ? snow.now * (2 + planet.snow.gust) : 0;
+  const swell = (.6 + .4 * Math.sin(time * .3)) * clamp(.6 + .2 * Math.sin(time * .047 + w.a) + .15 * Math.sin(time * .113 + w.b) + .15 * Math.sin(time * .47 + w.c), .15, 1);
+  return Math.min((w.base + spell) * swell * clamp(.85 + place.lift / 10, .3, 1.4), 11);
+}
+
+// The wind you hear is the air going past: in flight the ship's own speed through it, on foot the weather's
+// wind, which an ear in the open hears as the hull would hear four times the speed. How hard the air pushes is
+// how thick it is times the square of that speed, and comes to 1 for the ship skimming the datum at 24 m/s. The
+// voice is as loud as the root of that, a little less of it the more there is; higher the faster the air goes
+// past, and a narrower band, more of a whistle, where the air is thin. So there is none above the air, a thin
+// hiss where a dive first meets it, the most where the air is thick and the ship still fast, and a steady rush
+// skimming; a climb out of the air ends in silence, and a world without air has no wind at all. A dive straight
+// down has its loudest moment 50 or 60 m up, one and a half times to twice as loud as the skim. The way in under
+// a ring (guide) has hardly any: it comes in on a slant, and has lost most of its speed by the time the air is
+// thick. A ship stopped short has not stopped the air it was driving through: pulled out of a dive a few metres
+// over the land it loses most of its speed in a moment and gathers it again, and the rush it made dies away
+// over a second, down to the skim's, where it would else be cut off and fall through it. `rush` is the speed
+// the wind still has: the ship's own, or what is left of a greater one it had.
+let rush = 0, rushAt = 0;
+function windNow(t = ac.currentTime) {
+  const thick = airAt(len(cam.pos) - planet.R), gust = thick ? breeze() : 0;
+  rush = mode === 'fly' ? Math.max(len(ship.vel), rush * Math.exp(-Math.max(t - rushAt, 0))) : 0, rushAt = t;
+  const past = mode === 'fly' ? Math.hypot(rush, gust) : mode === 'walk' ? gust * 4 : 0, push = Math.sqrt(thick) * past / 24;
+  return { gust, level: .05 * push / (1 + .15 * push), hz: 350 + 9 * past, q: lerp(1.6, .7, thick) };
+}
+
+// The ice sings. A crack somewhere in it is heard through the ice itself, which carries a wave the faster the
+// higher its pitch: the highs of the crack come first and the rest after them, lower and lower, the pitch falling
+// as one over the square of the time since. The further off the crack was (far: 0 near, 1 a long way), the longer
+// that takes, the lower it begins and the fainter it is. It is the wind's noise through a narrow band that falls
+// so, and a thread of pure tone with it. It is heard at the time t of the sound's clock.
+function creak(t, far, vol, pan) {
+  const secs = .3 + .6 * far, hi = 2600 - 900 * Math.min(far, 1), lo = 170, lag = secs / (Math.sqrt(hi / lo) - 1);
+  const fall = Float32Array.from({ length: 24 }, (_, i) => hi / (1 + i / 23 * secs / lag) ** 2);
+  const s = ac.createBufferSource(), f = ac.createBiquadFilter(), o = ac.createOscillator(), thread = ac.createGain(), g = ac.createGain(), p = ac.createStereoPanner();
+  s.buffer = hiss;
+  f.type = 'bandpass'; f.Q.value = 14;
+  f.frequency.setValueCurveAtTime(fall, t, secs); o.frequency.setValueCurveAtTime(fall, t, secs);
+  thread.gain.value = .04;
+  // (it comes up in a fiftieth of a second, has sunk to an eighth by the time the pitch is at its lowest, and is let go)
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(vol * 6, t + .02);
+  g.gain.setTargetAtTime(0, t + .02, secs / 2);
+  g.gain.setTargetAtTime(0, t + secs, .06);
+  p.pan.value = pan;
+  s.connect(f).connect(g).connect(p).connect(outside);
+  o.connect(thread).connect(g);
+  // (the noise is taken from anywhere in its two seconds that leaves the crack its whole length)
+  s.start(t, Math.random() * (1.6 - secs)); o.start(t);
+  s.stop(t + secs + .4); o.stop(t + secs + .4);
+}
+// and now and then the crack itself, come through the air long after the ice has brought its song: a far boom
+function boom(t, vol, pan) {
+  const s = ac.createBufferSource(), f = ac.createBiquadFilter(), p = ac.createStereoPanner();
+  s.buffer = hiss; s.playbackRate.value = .1;
+  f.type = 'lowpass'; f.frequency.value = 110;
+  p.pan.value = pan;
+  s.connect(f).connect(swell(vol, .05, 1.8, t)).connect(p).connect(outside);
+  s.start(t, Math.random() * 1.7); s.stop(t + 1.8);
+}
+
+// One chirp of the insect v: its few short rasps, each the wind's noise through a very narrow band at its own
+// pitch, so that no two are alike. `slow` is how much longer the cold has made the wait between two rasps.
+function chirr(v, vol, pan, slow) {
+  const t = ac.currentTime, s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain(), p = ac.createStereoPanner();
+  s.buffer = hiss;
+  f.type = 'bandpass'; f.frequency.value = v.hz; f.Q.value = 30;
+  g.gain.setValueAtTime(0, t);
+  for (let k = 0; k < v.rasps; k++) {
+    const at = t + k * v.gap * slow;
+    g.gain.setValueAtTime(0, at);
+    g.gain.linearRampToValueAtTime(vol, at + .006);
+    g.gain.linearRampToValueAtTime(0, at + .02);
+  }
+  p.pan.value = pan;
+  s.connect(f).connect(g).connect(p).connect(outside);
+  // (a chirp is over in three tenths of a second: taken from the first 1.7 s of the noise, it never outlasts it)
+  s.start(t, Math.random() * 1.7); s.stop(t + v.rasps * v.gap * slow + .03);
+}
+
 function soundTick() {
   if (!ac) return;
   const alt = len(cam.pos) - planet.R - groundAt(norm(cam.pos)), speed = mode === 'fly' ? len(ship.vel) : 0;
   const quiet = document.hasFocus() ? 1 : 0;   // nothing roars in the background while you are in another app
-  const air = planet.atmo ? Math.exp(-Math.max(alt, 0) / (planet.atmo * .3)) * quiet : 0, t = ac.currentTime;
-  wind.gain.setTargetAtTime(air * (.03 + Math.min(speed / 150, 1) * .3), t, .3);
-  windBand.frequency.setTargetAtTime(350 + speed * 9, t, .3);
+  // (and nothing struck is kept for later by a sound context that is held up: tread() has the same care)
+  const t = ac.currentTime, live = quiet && ac.state === 'running', night = nightNow();
+  lookRound(t, alt, night);
+  // In the ship the wind keeps close to the air and the speed, an eighth of a second behind them: a dive is
+  // heard to meet the air where it does. On foot it goes by the lie of the ground too, which is looked at twice
+  // a second, and a walker is out of a hollow and onto a ridge in a few looks: what each look finds comes in
+  // over the time to the next and a little more, so the wind of a place swells as you walk and does not step.
+  // (It falls silent as quickly as ever when the window is no longer in front.)
+  const blow = windNow(t), lag = mode === 'walk' && quiet ? .6 : .12;
+  wind.gain.setTargetAtTime(blow.level * quiet, t, lag);
+  windBand.frequency.setTargetAtTime(blow.hz, t, lag);
+  ease(windBand.Q, blow.q, t, lag);
   hum.gain.setTargetAtTime(mode === 'fly' ? (.1 + Math.min(speed / 200, 1) * .25) * quiet : 0, t, .4);
-  // Signals not yet found call out, from 400 m: the nearer, the louder and the sooner again. A call is
-  // placed by where its signal lies, and one behind you is fainter and duller than one ahead, so you can
-  // turn to face it by ear. The ship's hull takes half of it.
+  // From inside the ship what is outside comes through the hull, dull and half as loud: the hatch opens and
+  // shuts it in a tenth of a second. On foot nothing is in the way, but falling snow dulls it a little, by
+  // how thickly it falls.
+  const inside = mode !== 'walk';
+  ease(outside.frequency, inside ? 1500 : SNOW_HUSH ? 18000 * (SNOW_HUSH / 18000) ** snow.now : 18000, t, .1);
+  ease(hull.gain, inside ? .5 : 1, t, .1);
+  // Signals not yet read call out, from 400 m: the nearer, the louder. Each call is a pulse of the beam's own
+  // light, the bright band the scene draws leaving the beam's foot every 2.1 s (uTime * 3 there, a radian
+  // apart from beam to beam): every pulse within 180 m, every other one from further off, so two beams in
+  // earshot keep one figure between them. Where there is air the call comes through it, later by the way it
+  // has come at 343 m/s: a beam across a valley is seen to pulse and then heard. With no air it is radio and
+  // comes on the pulse. A call is placed by where its signal lies, and one behind you is fainter and duller
+  // than one ahead, so you can turn to face it by ear.
   for (let i = 0; i < planet.beacons.length; i++) {
-    const b = planet.beacons[i];
-    if (b.got || t < due[i]) continue;
-    const near = 1 - len(sub(cam.pos, b.base)) / 400;
-    due[i] = t + (near > 0 ? 3.8 - near * 1.6 : 1);
-    if (near <= 0 || !quiet) continue;
+    const b = planet.beacons[i], n = Math.floor((time * 3 + i - Math.PI / 2) / (2 * Math.PI));
+    if (n === pulsed[i]) continue;
+    pulsed[i] = n;
+    // (how long ago it left: a frame at most, unless the clock was moved, and then it is no pulse of this moment)
+    const ago = time - (Math.PI / 2 + 2 * Math.PI * n - i) / 3, far = len(sub(cam.pos, b.base)), near = 1 - far / 400;
+    if (b.got || !live || ago > .1 || near <= 0 || (near <= .55 && n % 2)) continue;
     const a = bearing(b.base), ahead = .5 + .5 * Math.cos(a);
-    ping(i, near ** 1.5 * lerp(.6, 1, ahead) * (mode === 'fly' ? .5 : 1), Math.sin(a) * .8, near * ahead);
+    ping(i, near ** 1.5 * lerp(.6, 1, ahead), Math.sin(a) * .8, near * ahead, t + Math.max(0, (planet.atmo ? far / 343 : 0) - ago));
+  }
+  // Inside the beam of a signal that has been read, on foot, its note is heard an octave down, the one the drone
+  // holds for it. It swells as each pulse of the beam's light goes up past you and sinks between them, and it
+  // fades toward the edge, 8 m from the middle of the beam.
+  const done = surveyed();
+  let within = 0;
+  if (mode === 'walk') planet.beacons.forEach((b, i) => {
+    const v = sub(cam.pos, b.base), off = len(sub(v, mul(b.dir, dot(v, b.dir))));
+    if (!b.got || off >= 8 || len(v) > 30) return;
+    within = (1 - off / 8) * (.5 + .5 * Math.sin(time * 3 + (done ? 0 : i)));
+    ease(place.pitch.frequency, note(i) / 2, t, .02);
+  });
+  ease(place.note.gain, BEAM_NOTE * within * quiet, t, .08);
+  // Once every signal is read the beams pulse together, and the chord the drone holds swells and sinks a little with them
+  ease(drones.gain, done ? 1 + CHORD_SWING * Math.sin(time * 3) : 1, t, .05);
+
+  // The firs in the wind: a softer, higher band of the wind's own noise, by how many of the firs drawn in full
+  // stand within 15 m and how hard it blows, coming up a little after the gust has
+  let among = 0;
+  for (const f of firs) among += smooth(15, 4, len(sub(f.pos, cam.pos)));
+  ease(place.firs.gain, FIR_SOUGH * Math.min(among / 3, 1) * Math.min(blow.gust / 6, 1) * quiet, t, .8);
+  if (among) place.firsBand.frequency.setTargetAtTime(1500 + 90 * blow.gust, t, .8);
+  // Lava that is no sea, a vein or a volcano's stream, roars low as the lava sea does, by how much of it lies
+  // near (lookRound), from the side most of it is on. From the ship it is heard only low down.
+  const low = mode === 'walk' ? 1 : smooth(60, 10, alt);
+  ease(place.veins.gain, VEIN_ROAR * place.lava * low * quiet, t, .6);
+  if (place.lava) place.veinsPan.pan.setTargetAtTime(Math.sin(bearing(add(cam.pos, place.lavaSide))) * .8 * Math.min(len(place.lavaSide), 1), t, .6);
+  // The ice of a frozen world sings at night as it cools, heard from on the ice or the snow. Now and then: by
+  // a chance each second that comes of the clock and the seed, so there is no beat to it and a moment come
+  // back to sounds the same. More often early in the night, when it cools fastest, and near the world's rift,
+  // where the ice is cracked already and the nearest cracks are close: those come from the rift's side. Each
+  // is heard twice over, the second time fainter and longer, come round by another way through the ice; one
+  // in five is followed by its boom.
+  const second = Math.floor(time);
+  if (second !== place.second) {
+    place.second = second;
+    const up = norm(cam.pos), m = matAt(up);
+    if (ICE_SONG && live && low && planet.K.label === 'frozen' && night.sun < 0 && (m === ICE || m === SNOW)) {
+      const r = mulberry(hashStr(planet.seed + ' ice ' + second)), M = planet.mark, [e, g] = levelAt(up);
+      const along = clamp(Math.atan2(dot(up, M.e), dot(up, M.d)), -M.r / planet.R, M.r / planet.R), crack = add(mul(M.d, Math.cos(along)), mul(M.e, Math.sin(along)));
+      const rift = M.what === 'rift' ? smooth(220, 40, len(sub(crack, up)) * planet.R) : 0;
+      if (r() < (.035 + .07 * rift) * (1.5 - night.gone)) {
+        const at = t + Math.max(0, second + r() - time), far = r() * (1 - .6 * rift), a = r() * 6.283;
+        const pan = Math.sin(bearing(r() < rift ? mul(crack, planet.R) : add(cam.pos, add(mul(e, Math.cos(a)), mul(g, Math.sin(a)))))) * .8;
+        const vol = ICE_SONG * (1 - .6 * far) * low;
+        creak(at, far, vol, pan);
+        creak(at + .06 + .2 * r(), far + .25, vol * .4, -pan * .5);
+        if (r() < .2) boom(at + .3 + 1.2 * far, vol * 2, pan);
+      }
+    }
+  }
+  // The insects of a night in the grass (lookRound finds them). Each sings at its own pace, slower as the
+  // night cools, down to half as often by dawn. One goes quiet when you come within 6 m of it, or the ship
+  // within 30 m, and stays so for four to eight seconds after: they stop round you and start again behind you.
+  for (const v of place.insects.values()) {
+    const far = len(sub(v.at, cam.pos));
+    if (far < (mode === 'walk' ? 6 : 30)) v.hush = time + 4 + 4 * v.shy;
+    if (time < v.next) continue;
+    v.next = time + v.every * (1 + night.gone) * (.85 + .3 * Math.random());
+    if (live && time >= v.hush && night.sun < v.dusk) chirr(v, INSECT_SONG * smooth(30, 18, far) / (1 + far / 8), Math.sin(bearing(v.at)) * .8, 1 + .5 * night.gone);
   }
   // The surf, from the side the nearest shore is on, louder as you come down to it and gone 60 to 80 m away (the
   // shore is looked for twice a second). Each wave swells to a crash as it breaks and falls away over two seconds,
@@ -4971,8 +5265,9 @@ async function newPlanet(seed, at) {
   charting = true;
   try {
     mode = 'loading';
-    // (the surf heard is the shore just left: it is silent while the next world is built, as it is on the title)
-    if (ac) surf.level.gain.setTargetAtTime(0, ac.currentTime, .3);
+    // (the surf heard is the shore just left, and so with the other voices of the place: they are silent while
+    // the next world is built, as they are on the title)
+    lull();
     ui.until = 0;
     ui.leave = -1;
     ui.chart = ui.journal = false;
@@ -5111,7 +5406,7 @@ const stuck = () => {
 canvas.addEventListener('webglcontextlost', e => {
   e.preventDefault();
   lost = true;
-  if (ac) for (const g of [hum, wind, surf.level]) g.gain.setTargetAtTime(0, ac.currentTime, .3);
+  lull(true);
   notice.textContent = 'graphics reset, restoring';
   notice.hidden = false;
   clearTimeout(lostTimer);
