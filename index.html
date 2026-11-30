@@ -3521,6 +3521,14 @@ function steer(o, v, to, rate, dt, firm = 3) {
 }
 // the keys that turn the nose, and with them all those that fly the ship
 const TURNS = ['arrowleft', 'arrowright', 'arrowup', 'arrowdown'], HANDS = ['w', 'a', 's', 'd', ' ', 'c', 'q', 'e', 'shift', ...TURNS];
+// Whether a hand has turned the nose of a ship that is flying itself (o is its dive or its climb). A hand
+// resting on the mouse, a knock against it or a thumb laid on the look side moves it a few pixels, and
+// back: that is not steering. Steering is forty pixels one way, five degrees of turn, inside a second or
+// so; how far the hand has moved is forgotten at that rate.
+function steered(o, dt) {
+  o.moved = add(mul(o.moved, Math.exp(-dt)), [look.x, look.y, 0]);
+  return len(o.moved) > 40;
+}
 
 // Where a dive through the ring comes down, as a direction: a little under the ring's plane, so the ring
 // stands over the land there, and half a radian round from p toward the sun, so the ship comes in low
@@ -3547,22 +3555,26 @@ function landfall(p) {
 // the ship takes itself down: to the wide gap on its own side of the planet, and once through, to the land
 // under the ring. Its drive pushes along that way whichever way the nose has got to, so W takes it through
 // the gap at any speed, and the nose follows as a hand would bring it round. Nothing else turns it, so the
-// way is a straight line to the gap and another to the land. Thrust is the player's all the way. It lets
-// go 120 m over the land, where the swoop takes the dive.
+// way is a straight line to the gap and another to the land. How hard it drives, forward or back, is the
+// player's all the way; thrust to the side, or up and down, counts for nothing until the ship lets go, so
+// no thumb a little off straight takes it into a ringlet, or back up through the ring from under it. It
+// lets go 120 m over the land, where the swoop takes the dive.
 function guide(dt, alt) {
   const s = ship, g = s.guide;
-  // A hand resting on the mouse, or the finger that tapped, moves a few pixels: that is not steering yet.
-  // Nor is the jump some browsers report in the moment they catch the mouse.
+  // (the jump some browsers report in the moment they catch the mouse is not steering either)
   if (!g.caught && document.pointerLockElement === canvas) g.caught = time;
-  if (!g.caught || time - g.caught > .25) g.moved += Math.hypot(look.x, look.y);
-  if (g.moved > 12 || TURNS.some(held) || alt < 120) return s.guide = null;
+  if ((!g.caught || time - g.caught > .25) && steered(g, dt) || TURNS.some(held) || alt < 120) return s.guide = null;
   if (dot(s.pos, planet.ring.n) < 0) g.under = true;
   const land = mul(g.to, planet.R), gap = g.under ? land : gapAt(s.pos), to = sub(gap, s.pos), far = len(to);
   // (the last 150 m to the gap are flown straight: a line to a point that close swings about)
   if (g.under || !g.aim || far > 150) g.aim = norm(to);
-  // the nose is brought round to the way it is going, or as near it as keeps the planet's edge in the picture
-  const out = norm(s.pos), wide = Math.acos(clamp(-dot(g.aim, out), -1, 1)) - Math.asin(planet.R / len(s.pos)) - .45;
-  s.fwd = steer(s, s.fwd, lean(g.aim, mul(out, -1), Math.max(0, wide)), .5, dt);
+  // The nose is brought round to the way the ship is going, or as near it as keeps the planet's edge in the
+  // picture. It looks ahead of the ring: from a second and a half before the ship is through to half a second
+  // before, the way it looks goes over from the gap to the land beyond, so the planet is coming into the
+  // picture as the ringlets go by, and the ship does not come out under the ring looking at empty sky.
+  const soon = far / Math.max(dot(s.vel, g.aim), 1e-6), eye = g.under ? g.aim : norm(mix3(g.aim, norm(sub(land, s.pos)), smooth(1.5, .5, soon)));
+  const out = norm(s.pos), wide = Math.acos(clamp(-dot(eye, out), -1, 1)) - Math.asin(planet.R / len(s.pos)) - .45;
+  s.fwd = steer(s, s.fwd, lean(eye, mul(out, -1), Math.max(0, wide)), .5, dt);
 }
 
 // A surveyed world lets the ship go. Boarded from beside it, the ship climbs by itself to the orbit the
@@ -3597,8 +3609,9 @@ function liftOff() {
   const n = ring ? ring.n : [0, 1, 0], end = norm(orbitAt(time + T)), a = norm(sub(end, mul(n, dot(end, n)))), b = cross(n, a);
   const L = s.leaving = {
     t: 0, T, t0: time, r0, high, n, a, b, round: Math.atan2(dot(from, b), dot(from, a)), over: Math.asin(clamp(dot(from, n), -1, 1)),
-    // keys that are down as it leaves count for nothing until they are let go
-    stale: new Set(keys), stick: true, moved: 0, turn: 0, sung: false,
+    // keys that are down as it leaves count for nothing until they are let go, and a look that is under way
+    // counts for nothing until the hand has been still for a moment
+    stale: new Set(keys), stick: true, looking: true, still: 0, moved: [0, 0, 0], roll: 0, from: null, sung: false,
   };
   // The swing starts a second in, three and a half where it has half the planet to go round and would be
   // racing over the land, or as much later as it takes to pass no lower over any ground on the way than
@@ -3631,6 +3644,29 @@ function liftOff() {
   s.turn = 0;
   say('climbing to orbit. steer to take the ship', 5);
 }
+// The climb's look a moment on: where the nose is dt after it was fwd, t seconds into the climb L, with the
+// ship r from the planet's middle in the direction d. The nose keeps its heading and tips down as the ship
+// rises: from the horizon, which sinks as the land falls away, to the middle of the planet, where the title
+// looks.
+function tipped(L, o, fwd, d, r, t, dt) {
+  const tip = lerp(Math.acos(Math.min(1, planet.R / r)), Math.PI / 2, smooth(0, L.T, t)), level = norm(sub(fwd, mul(d, dot(fwd, d))));
+  return steer(o, fwd, norm(sub(mul(level, Math.cos(tip)), mul(d, Math.sin(tip)))), .7, dt, Math.max(3, 2 / (L.T - t)));
+}
+// How far round the nose the ship's up would be from the title's at the top of the climb if it rolled no
+// more on the way. The rest of the climb's look is flown ahead, a tenth of a second at a time and then on
+// to the title's own look, and the up is carried along with it.
+function rollLeft(L, fwd, up, turn) {
+  const o = { turn }, carried = () => sub(up, mul(fwd, dot(up, fwd)));
+  for (let t = L.t + .1; t < L.T; t += .1) {
+    const at = climbAt(L, t);
+    fwd = tipped(L, o, fwd, norm(at), len(at), t, .1);
+    up = carried();
+  }
+  fwd = norm(mul(orbitAt(L.t0 + L.T), -1));
+  up = carried();
+  const to = sub([0, 1, 0], mul(fwd, fwd[1]));
+  return Math.atan2(dot(cross(up, to), fwd), dot(up, to));
+}
 // the ship taken back from the climb: what it said about climbing goes
 function handBack() {
   ship.leaving = null;
@@ -3642,8 +3678,8 @@ function climb(dt) {
   const s = ship, L = s.leaving, push = Math.hypot(stick.x, stick.y) > .15;
   for (const k of L.stale) if (!keys.has(k)) L.stale.delete(k);
   if (!push) L.stick = false;
-  L.moved += Math.hypot(look.x, look.y);
-  if (L.moved > 12 || push && !L.stick || HANDS.some(k => keys.has(k) && !L.stale.has(k))) return handBack();
+  if (L.looking && (L.still = look.x || look.y ? 0 : L.still + dt) > .15) L.looking = false;
+  if (!L.looking && steered(L, dt) || push && !L.stick || HANDS.some(k => keys.has(k) && !L.stale.has(k))) return handBack();
   L.t += dt;
   if (L.t >= L.T) {
     // there: the game is on its title again, in the orbit it opens on, and the mouse is let go
@@ -3659,20 +3695,24 @@ function climb(dt) {
     L.sung = true;
     if (ac && document.hasFocus()) planet.beacons.forEach((b, i) => hold(note(i) / 2, ac.currentTime, .03));
   }
-  const w = smooth(0, L.T, L.t), firm = Math.max(3, 2 / (L.T - L.t));
   let at = climbAt(L, L.t);
   // (a spire or a tree the way was not seen to pass over: no lower over it either)
   const d = norm(at), floor = planet.R + groundAt(d) + L.high;
   if (len(at) < floor) at = mul(d, floor);
   if (dt > 0) s.vel = mul(sub(at, s.pos), 1 / dt);
   s.pos = at;
-  // The nose keeps its heading and tips down as the ship rises: from the horizon, which sinks as the land
-  // falls away, to the middle of the planet, where the title looks. The ship's up goes from the sky
-  // overhead to the title's.
-  const tip = lerp(Math.acos(Math.min(1, planet.R / len(at))), Math.PI / 2, w), level = norm(sub(s.fwd, mul(d, dot(s.fwd, d))));
-  s.fwd = steer(s, s.fwd, norm(sub(mul(level, Math.cos(tip)), mul(d, Math.sin(tip)))), .7, dt, firm);
-  const flat = v => norm(sub(v, mul(s.fwd, dot(v, s.fwd))));
-  s.up = steer(L, flat(s.up), flat(mix3(d, [0, 1, 0], w)), .5, dt, firm);
+  s.fwd = tipped(L, s, s.fwd, d, len(at), L.t, dt);
+  // The ship's up goes from the sky overhead to the title's, by rolling round the nose. It stays level
+  // while the land is near: the roll begins a quarter of the way up, or sooner where there is so much of it
+  // that it would have to go faster than six tenths of a radian a second, and from then on as much of what
+  // would be left at the top comes off each moment as leaves none there. Where that is a half turn, which
+  // could be made either way round, it keeps on the way it was going.
+  const up = norm(sub(s.up, mul(s.fwd, dot(s.up, s.fwd))));
+  let roll = rollLeft(L, s.fwd, up, s.turn);
+  if (roll * L.roll < 0 && Math.abs(roll) > 2.4) roll -= 2 * Math.PI * Math.sign(roll);
+  if (L.from === null) L.from = clamp(L.T - 2.5 * Math.abs(roll), 0, .25 * L.T);
+  L.roll = roll * (1 - smooth(L.from, L.T, L.t)) / Math.max(1 - smooth(L.from, L.T, L.t - dt), 1e-9);
+  s.up = add(mul(up, Math.cos(roll - L.roll)), mul(cross(s.fwd, up), Math.sin(roll - L.roll)));
   cam.pos = s.pos; cam.fwd = s.fwd; cam.up = s.up;
   return true;
 }
@@ -3712,8 +3752,9 @@ function fly(dt) {
   // Top speed goes by the height in metres up to 420 m, the same on any size of planet; above that it
   // grows with the planet, so the trip down from orbit takes about as long on a big one as on a small one.
   const top = (lerp(24, 190, smooth(6, 420, alt)) + Math.max(0, planet.R * .7 - 190) * smooth(420, planet.R * 1.4, alt)) * (held('shift') ? 2.2 : 1);
-  const drive = s.guide ? s.guide.aim : s.fwd;
-  const push = s.setting > 0 ? [0, 0, 0] : add(add(mul(drive, held('w') - held('s') - stick.y), mul(right, held('d') - held('a') + stick.x)), mul(s.up, held(' ') - held('c')));
+  // (a guided dive holds its line: thrust across it has no say until the ship lets go)
+  const drive = s.guide ? s.guide.aim : s.fwd, ahead = mul(drive, held('w') - held('s') - stick.y);
+  const push = s.setting > 0 ? [0, 0, 0] : s.guide ? ahead : add(add(ahead, mul(right, held('d') - held('a') + stick.x)), mul(s.up, held(' ') - held('c')));
   s.vel = add(mul(s.vel, Math.exp(-dt * 1.3)), mul(push, top * 1.3 * dt));
   // setting down, it sheds its speed over the ground and sinks, slower the lower it is
   if (s.setting > 0) s.vel = mix3(s.vel, mul(out, -clamp(alt * 2, 2, 30)), 1 - Math.exp(-dt * 6));
@@ -5068,7 +5109,7 @@ function drawText() {
   put(0, bar, tag, 4);
   // next to it, the one key that does something here and now
   const hint = !playing ? '' : !touched && document.pointerLockElement !== canvas ? 'click to steer'
-             : mode === 'fly' ? (ship.setting > 0 ? 'setting down' : ship.leaving ? 'lifting off' : landing() ? '' : 'f land')
+             : mode === 'fly' ? (ship.setting > 0 ? 'setting down' : ship.leaving ? 'lifting off' : ship.guide && !touched ? 'w dive' : landing() ? '' : 'f land')
              : len(sub(cam.pos, ship.pos)) < 15 ? (surveyed() ? 'f lift off' : 'f board') : 'f call ship';
   // [text, side, importance]: on a narrow screen the least important parts are left out
   let parts = [[ui.note, 0, 9]];
@@ -5309,7 +5350,7 @@ async function newPlanet(seed, at) {
 
 function start() {
   // the click carries the orbit's own motion on, into a drift toward the planet, or toward the gap in its ring
-  ship.guide = planet.ring ? { to: landfall(cam.pos), under: false, moved: 0, caught: 0 } : null;
+  ship.guide = planet.ring ? { to: landfall(cam.pos), under: false, moved: [0, 0, 0], caught: 0 } : null;
   const way = ship.guide ? norm(sub(gapAt(cam.pos), cam.pos)) : cam.fwd;
   ship.pos = cam.pos; ship.fwd = cam.fwd; ship.up = cam.up; ship.vel = add(sub(orbitAt(time + .5), orbitAt(time - .5)), mul(way, 50));
   ship.setting = 0; ship.turn = 0; ship.leaving = null;
