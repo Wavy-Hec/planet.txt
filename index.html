@@ -160,14 +160,17 @@ const RAMPS = [
   ' .:;',         // ring
   " .':!|",       // aurora: its rays are strokes
   ' .-+*',        // meteor
-  " .':",         // foam: the white water of the surf, in marks of its own and never in the sea's - ~ =
+  "':",           // foam: the white water of the surf, in flecks of its own and never in the sea's - ~ =, nor a blank
 ];
 // how much of the surface colour fills the cell behind the character. high values read as
-// solid shapes with a light texture, low values as loose characters on black
-const BACKING = [.9, .92, .9, .75, .8, .8, .8, .78, .85, .82, .5, .8, .5, .6, .78, .8, .85, .9, .8];
+// solid shapes with a light texture, low values as loose characters on black. The white water's
+// marks lie on the sea, and what is behind them is the sea's colour, at the sea's share (CELLS)
+const BACKING = [.9, .92, .9, .75, .8, .8, .8, .78, .85, .82, .5, .8, .5, .6, .78, .8, .85, .9, .75];
 // how much brighter than the scene the characters are drawn on a flat surface. low on sky and
-// cloud, so their dots read as a fine grain over the colour rather than a pattern of their own
-const GAIN = [1.45, 1.12, 1.15, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.3, 1.25, 1.45, 1.45];
+// cloud, so their dots read as a fine grain over the colour rather than a pattern of their own;
+// highest on the white water, whose marks carry all of its light with only the sea behind them:
+// by day they are white at any gain, and at dusk and at night it keeps them lighter than the sea
+const GAIN = [1.45, 1.12, 1.15, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.3, 1.25, 1.45, 2.2];
 // how far a material's middle tones are lifted toward its heavier characters (1 for none). Firs are
 // dark, and without it the lit ends of their branches would get the same dots as their shade
 const LIFT = [1, 1, 1, 1, 1, 1, 1, 1, 1, .72, 1, 1, 1, 1, 1, 1, 1, 1, 1];
@@ -1349,6 +1352,7 @@ vec3 icy;     // light the ice in the air throws round the sun: in front of the 
 vec3 mirrored;   // the aurora as the sea mirrors it: lost in a lit sky like the aurora itself, so kept apart from the sea's colour
 vec3 skyM;    // how much of the sky the sea mirrors here: main() knows the sky's light, from the air along the ray
 float mat;    // which set of characters it gets, an index into RAMPS
+float spray = 0.;   // how much of the water here the surf's white covers (surface()), so the cell pass can leave it out behind the marks
 // Which part of a thing it is, so that the cell pass can draw the lines between parts close by: 1 to 6 a standing
 // stone, each its own, 7 to 102 a fir's trunk and tiers, 103 to 152 a spire's strata, 153 to 158 a crystal's six
 // faces and 159 its top, 160 to 191 the lander's big pieces and 192 to 255 its small ones and a cairn's stones
@@ -2448,6 +2452,7 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
   }
   // where it is thick it is drawn in characters of its own; thin, it only whitens the water
   float cover = min(white, 1.);
+  spray = cover;
   if (cover > .35) mat = ${FOAM}.;
   // The sun's glint goes by the swell's slope too, held under .16 so that no single facet flashes alone: it breaks
   // the sun's path into dashes that come and go as the swell runs. The sky the sea mirrors, and the sun's broad sheen
@@ -3028,6 +3033,7 @@ void main() {
 
   col = 1. - exp(-col * 1.3);
   o = vec4(pow(max(col, 0.), vec3(.4545)), 1.);
+  o.a = mat == ${WATER}. || mat == ${FOAM}. ? 1. - spray : 1.;   // how much of it is the sea's own colour, without the surf's white
   // and how much of what is seen here is the ring, for the cell pass to add up over the cell: none where
   // something in front of the ring has taken the pixel
   float ringSeen = mat == ${RING}. || mat == behind || behind == ${VOID}. && mat == ${SKY}. ? ringA : 0.;
@@ -3122,12 +3128,15 @@ void main() {
   vec3 c[6], avg = vec3(0.), dark, s[6];   // s: each sample as seen() gives it, for the outlines
   float d[6], top = 0., lo = 9., low = 9., em = 0., first = 0., nearest = 1.;
   float ring = 0., least = 2., behind = 0.;   // how much of the cell the ring covers; what the sample it covers least shows
+  vec4 rest = vec4(0.);   // the colour of the samples with none of the surf's white in them, added up, and how many (o1)
+  float spray = 0.;       // how much of the cell the surf's white covers, in samples
   bool mixed = false;   // do the six samples see more than one material
   // the info buffer holds ids, so read whole texels rather than sampling on the corners they share
   ivec2 per = textureSize(uInfo, 0) / ivec2(uGrid), part = per / ivec2(2, 3);
   for (int k = 0; k < 6; k++) {
     vec2 uv = (cell + vec2((float(k & 1) + .5) * .5, 1. - (float(k >> 1) + .5) / 3.)) / uGrid;
-    c[k] = textureLod(uScene, uv, 0.).rgb;
+    vec4 sc = textureLod(uScene, uv, 0.);
+    c[k] = sc.rgb;
     avg += c[k] / 6.;
     vec4 info = texelFetch(uInfo, ivec2(cell) * per + ivec2(k & 1, 2 - (k >> 1)) * part + part / 2, 0);
     em += info.g / 6.;
@@ -3137,6 +3146,8 @@ void main() {
     ring += rs / 6.;
     if (rs < least) { least = rs; behind = info.r; }
     if (k == 0) first = info.r; else mixed = mixed || abs(info.r - first) > .002;
+    if (sc.a > .99) rest += vec4(c[k], 1.);
+    spray += 1. - sc.a;
     float l = dot(c[k], vec3(.299, .587, .114));
     if (l < low) { low = l; dark = c[k]; }
     d[k] = min(1., pow(l, 1.5) * 1.15) * uInk;
@@ -3172,6 +3183,11 @@ void main() {
   // the sides of its gaps with crosses. (Within the thin inner ringlet, where all six samples see space through
   // it, its faint light keeps space's lighter characters.)
   if (m == ${VOID} && ring > 0. && mixed) m = ${SKY};
+  // Far off, a cell of the sea that the surf's white covers as much as a point the scene draws as white water is drawn
+  // as white water, whatever its middle shows: there the white is a sliver across the cell, the rim of the wash, and
+  // it would be drawn in the sea's own characters wherever the middle missed it. Close by, where the line is rows deep,
+  // a cell it only partly covers keeps the sea's characters, its stroke brighter for it.
+  if (m == ${WATER} && spray > mix(6.1, 2.1, smoothstep(40., 90., metres(centre.b)))) m = ${FOAM};
   // inside open sky, cloud or space a change in brightness is a glow, never an edge: the halo round
   // the sun, taken for one, would be a ring of blank cells
   bool air = m == ${SKY} || m == ${CLOUD} || m == ${VOID};
@@ -3182,7 +3198,13 @@ void main() {
   // Distance thins the picture out: far ground is drawn with lighter characters and far outlines are
   // left to the colour behind them, so what is near you is what has texture and hard edges.
   edge *= streak ? 1. : 1. - EDGE_FAR * nearest;
-  float tone01 = pow(clamp(mean / uInk, 0., 1.), uLift[m]) * (sky ? 1. : mix(1., FAR_TONE, centre.b));
+  // (not the surf's white, which has no colour behind its marks to carry its light: below)
+  float tone01 = pow(clamp(mean / uInk, 0., 1.), uLift[m]) * (sky || m == ${FOAM} ? 1. : mix(1., FAR_TONE, centre.b));
+  // Where the surf's white fills the cell, as white all over as at its whitest, it takes its heavier mark however dim it
+  // is: by brightness alone, in low light it was all ticks, in rows, and the whole of a line was drawn as its thin ends
+  // are. (Only where it is that even: a line runs through a cell in a few frames, and a looser rule turns its marks over
+  // and back as it passes.)
+  if (m == ${FOAM}) tone01 = max(tone01, pow(mean / max(top, 1e-4), 5.));
   // the faces of a crystal, where the lines of its facets are drawn, in its lighter characters: it is clear
   if (m == ${CRYSTAL}) tone01 *= mix(1., .6, wide(.5, metres(nearest)));
   // the noise spans a whole step between characters, so one character gives way to the next through a
@@ -3335,9 +3357,57 @@ void main() {
   // lighter characters carry less of the brightness, so far off the colour behind them carries more
   // (space behind a star stays black; behind the ring's thin edge it takes the ring's light as it falls off)
   float back = sky ? uBack[m] : mix(uBack[m], max(uBack[m], .9), centre.b);
+  vec3 under = m == ${VOID} && ring == 0. ? dark : avg;
+  // The surf's white is its marks alone, over the colour of what it lies on. Behind the character of a cell it only
+  // partly covers is the colour of the cell's samples it leaves clear. Behind a mark of the white itself is the mean of
+  // what the cells of sea or beach beside it have behind their own characters, each with its own share (for one with
+  // white in every sample, the least white of them): so the sea, or the wet sand under the wash, runs on under the
+  // marks, and neither the trough just before the crest, the darkest water at the edge of the white, nor the sand
+  // beside the rim of the wash lays a dark band under them. With a share of the white's own colour, blended from cell
+  // to cell, each length of white lay on a soft pale band with rounded ends, its marks faint in it. Where there is
+  // white on every side, the clear middles of the cells further round stand in; failing those, what of the cell is
+  // clear, and last the least white of its samples.
+  if (rest.a < 6.) {
+    vec4 by = vec4(0.);   // what the cells round it have behind their characters, added up, and how much of them
+    if (m == ${FOAM} || rest.a == 0.) {
+      for (int j = 0; j < 4; j++) {
+        ivec2 at = ic + (j < 2 ? ivec2(j * 2 - 1, 0) : ivec2(0, j * 2 - 5));
+        if (any(lessThan(at, ivec2(0))) || any(greaterThan(at, last))) continue;
+        int mk = int(texelFetch(uInfo, at * per + per / 2, 0).r * 255. + .5);
+        if (mk != ${WATER} && (mk < ${SAND} || mk > ${SNOW}) && mk != ${ICE}) continue;
+        vec4 clear = vec4(0.);
+        vec3 least = vec3(0.);
+        float lo = 9.;
+        for (int k = 0; k < 6; k++) {
+          vec4 sc = textureLod(uScene, (vec2(at) + vec2((float(k & 1) + .5) * .5, 1. - (float(k >> 1) + .5) / 3.)) / uGrid, 0.);
+          if (sc.a > .99) clear += vec4(sc.rgb, 1.);
+          float l = dot(sc.rgb, vec3(.299, .587, .114));
+          if (l < lo) { lo = l; least = sc.rgb; }
+        }
+        by += vec4((clear.a > 0. ? clear.rgb / clear.a : least) * mix(uBack[mk], max(uBack[mk], .9), centre.b), 1.);
+      }
+      if (by.a == 0.) for (int y = -2; y < 3; y++) for (int x = -1; x < 2; x++) {
+        ivec2 at = ic + ivec2(x, y);
+        if (x == 0 && y == 0 || any(lessThan(at, ivec2(0))) || any(greaterThan(at, last))) continue;
+        int mk = int(texelFetch(uInfo, at * per + per / 2, 0).r * 255. + .5);
+        vec4 sc = textureLod(uScene, (vec2(at) + .5) / uGrid, 0.);
+        if (sc.a > .99 && (mk == ${WATER} || mk >= ${SAND} && mk <= ${SNOW} || mk == ${ICE}))
+          by += vec4(sc.rgb * mix(uBack[mk], max(uBack[mk], .9), centre.b), 1.) / float(x * x + y * y);
+      }
+    }
+    // (the shares are in what was taken from round it; what is taken from the cell itself has its own, the white's
+    // being the sea's)
+    if (m != ${FOAM} && rest.a > 0.) under = rest.rgb / rest.a;
+    else if (by.a > 0.) { under = by.rgb / by.a; back = 1.; }
+    else under = rest.a > 0. ? rest.rgb / rest.a : dark;
+  }
   // and behind the outline of a thing it drops, so the line shows (above; the edge of the land keeps its own)
   back = mix(back, .55, drop);
-  o1 = vec4((m == ${VOID} && ring == 0. ? dark : avg) * back, 1.);
+  // In alpha, what FINAL divides the character's ink by: 1, but .62 for the surf's own white marks, which are drawn
+  // in full ink. At the smaller sizes their thin upright strokes fall across two columns of pixels at little more than
+  // half strength each, and on the sea, with nothing pale behind them, a white tick came out grey, no lighter than the
+  // sea's own = beside it.
+  o1 = vec4(under * back, m == ${FOAM} && !outlined && !(fl.r > 0. && fl.g < nearest) ? .62 : 1.);
   o2 = vec4(avg * em, 1.);
 }`;
 
@@ -3371,8 +3441,9 @@ void main() {
   }
   if (uRaw > .5) { o = vec4(textureLod(uScene, uv, 0.).rgb, 1.); return; }
   vec4 a = texelFetch(uC0, ci, 0);
-  // the colour behind the characters is blended between cell centres, so it has no steps
-  vec3 col = mix(textureLod(uC1, uv, 0.).rgb, a.rgb, ink(uAtlas, int(a.a * 255. + .5), f));
+  // the colour behind the characters is blended between cell centres, so it has no steps (and its alpha, the cell's own,
+  // is what the ink is divided by: CELLS. It is never under .5 there, and before the first cells are drawn it is 0)
+  vec3 col = mix(textureLod(uC1, uv, 0.).rgb, a.rgb, min(ink(uAtlas, int(a.a * 255. + .5), f) / max(texelFetch(uC1, ci, 0).a, .5), 1.));
   // light spilling from what glows. It levels off, so it cannot push a cell to plain white and hide its character.
   // The glow is held on square texels smaller than a cell, so each level is read as much further up as keeps
   // the bloom the size it had when it was blurred on cells; it is now as wide as it is tall
@@ -3520,12 +3591,12 @@ function buildAtlas() {
     // water brighter than a third of the scale was =, and the sea one field of it. It is scaled so that = takes
     // the top half of the scale, from halfway between its ink and the next lighter one's, and the sea's light
     // and shade show as - ~ =. Its white water, which is all light, is scaled against its own heaviest mark, so it
-    // is drawn in flecks, ' mostly and : where it is brightest, rather than as a field of :.
+    // is drawn in flecks, ' mostly and : where it is brightest (or fills the cell: CELLS), rather than as a field of :.
     const heavy = [...chars].map(c => mean[GLYPHS.indexOf(c)]).sort((a, b) => b - a);
     const top = m === WATER ? heavy[0] + heavy[1] : m === FOAM ? heavy[0] : view.ink;
     for (let level = 0; level < 16; level++) {
       const want = level / 15 * top;
-      let best = 0;
+      let best = GLYPHS.indexOf(chars[0]);   // (the lightest a material has: the white water has no blank)
       for (const ch of chars) {
         const i = GLYPHS.indexOf(ch);
         if (Math.abs(mean[i] - want) < Math.abs(mean[best] - want)) best = i;
