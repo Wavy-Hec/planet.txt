@@ -174,7 +174,8 @@ const LIFT = [1, 1, 1, 1, 1, 1, 1, 1, 1, .72, 1, 1, 1, 1, 1, 1, 1, 1, 1];
 
 // heights are metres, colour stops run from the shore (0) to the highest peak (1),
 // tau is how much red/green/blue light the air scatters straight overhead,
-// ground is the material of the shore, the wetter land and the drier land
+// ground is the material of the shore, the wetter land and the drier land;
+// g is how hard the ground pulls a walker down and jump how fast a jump leaves it, where they are not 7 and 4.6
 const KINDS = [
   {
     label: 'temperate', cf: 1.2, bias: [-.08, .1], low: 8, mount: 34, deep: 15, rough: 1.5,
@@ -239,7 +240,8 @@ const KINDS = [
     signal: '#ffd23f',
   },
   {
-    label: 'airless', cf: 1.6, bias: [.3, .5], low: 5, mount: 22, deep: 0, rough: 1, craters: 90,
+    // a small moon: you weigh a third there, and a jump is 2.7 m high and three seconds long
+    label: 'airless', cf: 1.6, bias: [.3, .5], low: 5, mount: 22, deep: 0, rough: 1, craters: 90, g: 2.4, jump: 3.6,
     ramp: [[0, '#6f6b66'], [.3, '#8a8680'], [.7, '#a39e97'], [1, '#b8b3ab']],
     dry: [[0, '#625c55'], [.3, '#7d766d'], [.7, '#99938a'], [1, '#b8b3ab']],
     rock: '#4f4c48', ice: '#ffffff', snow: 2, polar: 0, bed: '#6f6b66', ground: [DRY, ROCK, DRY],
@@ -642,6 +644,33 @@ function placeFinds() {
     return true;
   };
   const add1 = (what, d, near, says, more) => list.push({ what, dir: d, pos: mul(d, R + heightAt(d)), face: sub(beside(d, 1, r()), d), near, says, got: false, ...more });
+  // Where on the skyline the sun first shows from d, as a level direction, and what to call it. The sun goes
+  // the same way round every day, and the skyline is the land's as nightfall() takes it, with the trees and
+  // rocks on it left out. The day is looked at in 720 steps; sunrise is the first of them with the sun in
+  // sight after the longest run without. Near a pole the sun never sets, or never rises: then it is where the
+  // sun stands lowest, or highest.
+  const sunrise = d => {
+    const eye = R + heightAt(d) + EYE, N = 720, day = [];
+    for (let k = 0; k < N; k++) {
+      const s = sunDir(k / N * planet.dayLen), el = Math.asin(clamp(dot(d, s), -1, 1)), way = norm(sub(s, mul(d, dot(d, s))));
+      let rise = -Math.PI / 2;
+      for (let x = 8; x < 520; x *= 1.08) {
+        const a = x / R, at = add(mul(d, Math.cos(a)), mul(way, Math.sin(a))), m = matAt(at);
+        if (m === TREE || m === SPIRE || m === CRYSTAL) continue;
+        const h = groundAt(at);
+        rise = Math.max(rise, Math.atan2((R + h) * Math.cos(a) - eye, (R + h) * Math.sin(a)));
+      }
+      day.push({ el, way, up: el > rise });
+    }
+    let best = 0, at = -1;
+    for (let k = 0, run = 0; k < 2 * N; k++) {
+      if (!day[k % N].up) run++;
+      else { if (run > best) { best = run; at = k % N; } run = 0; }
+    }
+    if (at >= 0 && best < N) return { way: day[at].way, what: 'the sunrise' };
+    const by = (a, b) => a.el - b.el;
+    return day[0].up ? { way: [...day].sort(by)[0].way, what: 'the low sun' } : { way: [...day].sort(by)[N - 1].way, what: 'the noon glow' };
+  };
 
   // stones: of the open, level places tried, the one that stands highest over the ground 45 m round it
   let best = null;
@@ -655,14 +684,31 @@ function placeFinds() {
     if ((!best || rise > best.rise) && apart(d, 0) && whole(d, HENGE + 1.5, .8)) best = { d, rise };
   }
   if (best) {
-    const n = 5 + Math.floor(r() * 4), skip = Math.floor(r() * n);
-    add1('stones', best.d, HENGE + 3, `standing stones: ${n - 1} in a ring ${Math.round(HENGE * 2)} m across, and a gap where one stood`, { n, skip });
+    // (n places, 6 to 8: one is the gap, and across the ring from it a stone has fallen. No more than 8: a
+    // ship set down inside a ring of 9 finds no place clear of every stone.)
+    const n = 6 + Math.floor(r() * 3), skip = Math.floor(r() * n);
+    add1('stones', best.d, HENGE + 3, '', { n, skip });
+    // The ring is turned so that its gap faces the place where the sun comes up there (the way it faces was
+    // drawn at random all the same, so nothing that comes after has changed).
+    const f = list[list.length - 1], d = best.d, to = sunrise(d), a = skip / n * Math.PI * 2;
+    f.face = sub(mul(to.way, Math.cos(a)), mul(cross(d, to.way), Math.sin(a)));
+    f.says = `standing stones: ${n - 2} in a ring ${Math.round(HENGE * 2)} m across, one fallen. the gap faces ${to.what}`;
+    // The stones are measured from the ground at the ring's middle, and a slab laid level with that would hang
+    // in the air wherever the ground falls away under it. So the fallen stone lies on the lowest of the ground
+    // it covers (lie: how far that is over the ring's middle; fallen: its place).
+    f.fallen = (skip + Math.floor(n / 2)) % n;
+    const fell = stoneAt(f, f.fallen), out = norm(sub(fell, f.pos)), along = cross(d, out);
+    f.lie = Math.min(...[-1.2, -.6, 0, .6, 1.2].flatMap(x => [-.5, 0, .5].map(z => heightAt(norm(add(fell, add(mul(along, x), mul(out, .25 * x + z)))))))) - heightAt(d);
   }
   // wreck: the first flat, open place well away from the stones
   for (let i = 0; i < 4000; i++) {
     const d = any();
     if (heightAt(d) < 1.5 || slopeAt(d) > .25 || !clear(d, 4, .6) || !apart(d, 150)) continue;
     add1('wreck', d, 6, 'the wreck of a lander');
+    // (the tank torn from it lies on the lowest of the ground under it, as the fallen stone does: lie is how far
+    // that is over the ground at the wreck's middle)
+    const f = list[list.length - 1], fw = norm(sub(f.face, mul(d, dot(f.face, d)))), rt = cross(d, fw);
+    f.lie = Math.min(...[0, .25, .5, .75, 1].flatMap(t => [-.25, 0, .25].map(s => heightAt(norm(add(f.pos, add(mul(rt, 1.25 + .53 * t - .82 * s), mul(fw, 1.5 - .78 * t - .56 * s)))))))) - heightAt(d);
     break;
   }
   // cairn: on the highest texel that is ground
@@ -1279,14 +1325,15 @@ uniform float uChorus;   // 1 once every signal is read: the beams burn again, a
 uniform vec4 uGiant, uGiantB;   // a giant planet in the sky: which way and how big, radians (0: none); its axis and a seed
 uniform vec3 uGiantCol[3];   // the colours of its bands
 uniform vec3 uBeta, uShallow, uCloudCol, uRingN, uBeaconCol;
-uniform vec4 uSea, uCloud, uMoon, uShip;
+uniform vec4 uSea, uCloud, uMoon;
+uniform vec4 uShip;   // where the ship is, and how it is seen: 0 not at all, 1 standing on its legs (up to 1.4 as its bell cools), 2 from inside (its shadow only), 3 in the air by itself
 uniform vec3 uRing;   // the ring's inner and outer radius, metres, and its alpha (0: no ring)
 uniform vec4 uSwell[3];   // the sea's swells: each one's way times 2 pi over its length, and how far through its cycle it is now
 uniform vec2 uSurf;       // the surf's clock: how many waves have come in (from 0 again after 255), and the seconds between two
 uniform vec3 uAlong[2];   // two long waves along the coast, which make a wave break a little later here than there
 uniform sampler2D uRingTex;   // the ring across its width, as design() lays it out
 uniform vec3 uShipFwd, uRock;
-uniform vec4 uFind[3], uFindB[3];   // the things to find: where and what (0 none, 1 stones, 2 wreck, 3 cairn); which way it faces and one number more
+uniform vec4 uFind[3], uFindB[3];   // the things to find, the stones first, then the wreck, then the cairn: where and what (0 none, 1 stones, 2 wreck, 3 cairn); which way it faces and one number more
 uniform vec4 uTree[12], uTreeB[12];   // the nearest trees: base position and height; radius and a seed
 uniform int uTreeN;
 uniform vec2 uTreeFade;
@@ -1302,9 +1349,10 @@ vec3 icy;     // light the ice in the air throws round the sun: in front of the 
 vec3 mirrored;   // the aurora as the sea mirrors it: lost in a lit sky like the aurora itself, so kept apart from the sea's colour
 vec3 skyM;    // how much of the sky the sea mirrors here: main() knows the sky's light, from the air along the ray
 float mat;    // which set of characters it gets, an index into RAMPS
-// Which part of a thing it is, so that the cell pass can draw the lines between parts close by: 1 to 5 the lander's
-// pieces and 6 stone (thing()'s part, plus one), 7 to 102 a fir's trunk and tiers, 103 to 152 a spire's strata,
-// 153 to 158 a crystal's six faces and 159 its top. 0 for the ground, the air and a beam.
+// Which part of a thing it is, so that the cell pass can draw the lines between parts close by: 1 to 6 a standing
+// stone, each its own, 7 to 102 a fir's trunk and tiers, 103 to 152 a spire's strata, 153 to 158 a crystal's six
+// faces and 159 its top, 160 to 191 the lander's big pieces and 192 to 255 its small ones and a cairn's stones
+// (lander() and cairn() say which). 0 for the ground, the air and a beam, and for the lander's legs.
 float pid;
 
 uint ih(uint x) { x ^= x >> 16; x *= 0x7feb352dU; x ^= x >> 15; x *= 0x846ca68bU; x ^= x >> 16; return x; }
@@ -1414,10 +1462,19 @@ float march(vec3 ro, vec3 rd) {
   return a < 0. && ap > 0. ? mix(tp, t, ap / (ap - a)) : t;
 }
 
-// The parked lander, in its own frame: y away from the planet, z forward, origin at ship.pos (about
-// 1.4 m above the ground). part says which piece is nearest: 0 hull, 1 canopy, 2 engine ring, 3 legs and
-// the other bare metal (braces, the engine's bell, the ladder, the mast), 4 lamps.
-float sdEllipsoid(vec3 p, vec3 r) { float k0 = length(p / r), k1 = length(p / (r * r)); return k0 * (k0 - 1.) / max(k1, 1e-6); }
+// The lander, in its own frame: y away from the planet, z forward, origin at ship.pos, 1.4 m over the ground
+// its pads stand on. A descent stage, eight-sided with a flat deck, its lower half sloping in to the engine's
+// bell. On the deck a cabin, set forward: the hatch in its flat front, the window in the slant above that, a
+// porthole in its back. A tank lies along the deck either side of the cabin, with a red lamp on the left one
+// and a green on the right, and behind the cabin stands a mast with a dish and the beacon. Four legs, to the
+// front, the back and either side, each a strut braced from under the stage, on a wide pad; the front one
+// carries the ladder, under a porch at the hatch's sill. The pads reach 1.7 m from the middle.
+// part says which piece is nearest, as the cell pass wants it (pid, above): 160 the stage's upper band, 161
+// its sloping lower half, 162 the deck, 163 the cabin, 164 a tank, 165 the torn end of a wreck's tank, 166
+// the bell, 168 to 171 the legs; and the small pieces, 192 the window and the porthole, 193 the hatch, 194
+// the ladder, 195 the porch, 196 the mast, 197 the dish, 198 the beacon, 199 the red lamp and the green.
+// wreck: the same machine after it came down hard (thing(), below), with its roof stove in on one side, one
+// tank torn off, the mast snapped short, and no dish or lamps.
 float sdCapsule(vec3 p, vec3 a, vec3 b, float r) {
   vec3 pa = p - a, ba = b - a;
   return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0., 1.)) - r;
@@ -1430,62 +1487,177 @@ float sdCappedCone(vec3 p, float h, float r1, float r2) {
   float s = cb.x < 0. && ca.y < 0. ? -1. : 1.;
   return s * sqrt(min(dot(ca, ca), dot(cb, cb)));
 }
-float lander(vec3 q, out float part) {
-  float hull = min(sdEllipsoid(q - vec3(0., .05, 0.), vec3(1.35, .45, 1.35)), sdEllipsoid(q - vec3(0., .38, -.12), vec3(.85, .38, .85)));
-  float canopy = length(q - vec3(0., .5, .45)) - .4;
-  float ring = length(vec2(length(q.xz) - 1.27, q.y + .02)) - .085;
-  vec3 a = vec3(abs(q.x), q.y, abs(q.z));   // four legs by symmetry, each braced from the hull to its knee
-  float legs = min(min(sdCapsule(a, vec3(.68, -.15, .68), vec3(1.08, -1.24, 1.08), .065),
-                       sdCapsule(a, vec3(.34, -.3, .34), vec3(.93, -.83, .93), .035)),
-                   sdEllipsoid(a - vec3(1.08, -1.3, 1.08), vec3(.24, .05, .24)));
-  // the descent engine's bell under the middle
-  legs = min(legs, sdCappedCone(q - vec3(0., -.5, 0.), .14, .3, .2));
-  // a ladder from the hatch at the front to the ground: two rails and a rung every 23 cm
-  vec3 l = vec3(abs(q.x) - .16, q.y + .8, q.z - 1.16);
-  float rungs = max(length(vec2(mod(q.y + 1.37, .23) - .115, l.z)) - .018, abs(q.x) - .16);
-  legs = min(legs, max(min(length(l.xz) - .022, rungs), abs(l.y) - .58));
-  // the mast
-  legs = min(legs, sdCapsule(q, vec3(.36, .55, -.42), vec3(.42, 1.08, -.48), .018));
-  // the lamps: a beacon on top, and a red and a green at the rim
-  float lamp = min(length(q - vec3(0., .78, -.22)) - .07, length(vec3(abs(q.x) - 1.37, q.y - .04, q.z)) - .05);
-  float d = hull; part = 0.;
-  if (canopy < d) { d = canopy; part = 1.; }
-  if (ring < d) { d = ring; part = 2.; }
-  if (legs < d) { d = legs; part = 3.; }
-  if (lamp < d) { d = lamp; part = 4.; }
-  return d;
-}
-
-// Standing stones, in their own frame (y up, origin on the ground at the middle of the ring): n places
-// evenly round a ring, one of them (skip) empty. Each stone is a slab that narrows upward, its height by
-// its place in the ring. The nearest stone is the one in this slice of the ring or the next on either side.
-float stones(vec3 q, float n, float skip) {
-  float slice = 6.2832 / n, here = floor(atan(q.x, q.z) / slice + .5), d = 1e3;
-  for (int j = -1; j <= 1; j++) {
-    float i = mod(here + float(j) + n, n);
-    if (abs(i - skip) < .5) continue;
-    float turn = i * slice, c = cos(turn), s = sin(turn), tall = 2.4 + 1.2 * fract(i * .618 + .37);
-    vec3 p = vec3(q.x * c - q.z * s, q.y, q.x * s + q.z * c - ${HENGE.toFixed(1)});
-    vec3 e = abs(p - vec3(0., tall * .5 - .5, 0.)) - vec3(.5 - .12 * clamp(p.y / tall, 0., 1.), tall * .5 + .5, .2);
-    d = min(d, length(max(e, 0.)) + min(max(e.x, max(e.y, e.z)), 0.) - .1);
+float sdBox(vec3 p, vec3 b) { vec3 e = abs(p) - b; return length(max(e, 0.)) + min(max(e.x, max(e.y, e.z)), 0.); }
+// how far out from its axis a point of an eight-sided column lies, measured square to the nearest flat
+// (the flats face front, back and the sides)
+float oct(vec2 p) { p = abs(p); return max(max(p.x, p.y), (p.x + p.y) * .70711); }
+// Half the width of a sample of the picture at the thing being marched, metres. No rod or lamp of it is
+// drawn thinner: one thinner than a sample is hit by one ray and missed by the next, and crawls.
+float wire;
+float lander(vec3 q, float wreck, out float part) {
+  float oc = oct(q.xz);
+  float d = max(max(oc - 1.1, (oc - 1.1 - (q.y + .4) * 1.45) * .568), abs(q.y + .32) - .3);
+  part = q.y > -.024 ? 162. : q.y > -.4 ? 160. : 161.;
+  // what stands on the deck: no nearer than the stage to a point further below the deck than the stage is off
+  if (q.y > -.06 - d) {
+    vec3 c = q - vec3(0., .4, .41);
+    // (a wreck's roof is pushed down toward one side)
+    if (wreck > .5) c.y += max(c.x + .2, 0.) * .6;
+    vec3 e = abs(c) - vec3(.58, .42, .51);
+    float cab = max(length(max(e, 0.)) + min(max(e.x, max(e.y, e.z)), 0.), max(c.y + c.z - .63, c.y + abs(c.x) - .78) * .7071) * (1. - .15 * wreck);
+    if (cab < d) {
+      d = cab;
+      part = c.y + c.z > .62 && abs(c.x) < .44 || c.z < -.5 && length(c.xy - vec2(0., .1)) < .15 ? 192. : c.z > .5 && abs(c.x) < .24 && c.y < .06 ? 193. : 163.;
+    }
+    float tank = sdCapsule(vec3(wreck > .5 ? -q.x : abs(q.x), q.yz), vec3(.92, .26, -.6), vec3(.92, .26, .4), .3);
+    if (tank < d) { d = tank; part = 164.; }
+    float mast = sdCapsule(q, vec3(.3, -.02, -.82), wreck > .5 ? vec3(.5, .5, -.86) : vec3(.34, 1.22, -.88), max(.02, wire));
+    if (mast < d) { d = mast; part = 196.; }
+    if (wreck < .5) {
+      vec3 w = q - vec3(.33, .98, -.93);
+      float along = dot(w, vec3(0., .6, -.8)), dish = max(abs(along) - .025, length(w - vec3(0., .6, -.8) * along) - .2);
+      if (dish < d) { d = dish; part = 197.; }
+      float lamp = length(q - vec3(.34, 1.28, -.88)) - max(.06, wire);
+      if (lamp < d) { d = lamp; part = 198.; }
+      lamp = length(vec3(abs(q.x) - 1.215, q.y - .26, q.z + .1)) - max(.06, wire);
+      if (lamp < d) { d = lamp; part = 199.; }
+    }
+  }
+  // and what hangs under it
+  if (q.y < d + .02) {
+    vec2 a = abs(q.xz);
+    bool side = a.x > a.y;
+    vec3 l = side ? vec3(a.x, q.y, a.y) : vec3(a.y, q.y, a.x);   // out along the nearest leg, up, across it
+    float leg = min(sdCapsule(l, vec3(1.06, -.3, 0.), vec3(1.48, -1.27, 0.), max(.09, wire)),
+                    sdCapsule(l, vec3(.8, -.62, 0.), vec3(1.35, -.98, 0.), max(.065, wire)));
+    leg = min(leg, max(length(l.xz - vec2(1.48, 0.)) - .22, abs(l.y + 1.32) - .06));
+    if (leg < d) { d = leg; part = side ? (q.x > 0. ? 170. : 171.) : (q.z > 0. ? 168. : 169.); }
+    float bell = sdCappedCone(q - vec3(0., -.81, 0.), .19, .36, .18);
+    if (bell < d) { d = bell; part = 166.; }
+    // the ladder lies along the front leg's strut, on its outer side
+    vec2 w = vec2(q.z - 1.06, q.y + .3);
+    float lad = sdBox(vec3(q.x, dot(w, vec2(.3874, -.9219)) - .5, dot(w, vec2(.9219, .3874)) - .1), vec3(.14, .5, .02));
+    if (lad < d) { d = lad; part = 194.; }
+    float porch = sdBox(q - vec3(0., -.05, 1.24), vec3(.3, .025, .14));
+    if (porch < d) { d = porch; part = 195.; }
   }
   return d;
 }
-// a cairn: a waist-high pile of rounded stones, origin on the ground under it
-float cairn(vec3 q) {
-  float d = sdEllipsoid(q - vec3(0., .98, 0.), vec3(.3, .2, .28));
-  d = min(d, sdEllipsoid(vec3(abs(q.x), q.y, abs(q.z)) - vec3(.36, .2, .36), vec3(.42, .3, .42)));
-  return min(d, sdEllipsoid(vec3(abs(q.x), q.y, q.z) - vec3(.24, .62, .04), vec3(.34, .24, .32)));
+
+// The angle of a level direction round from the z axis toward the x axis, as atan(v.x, v.y) has it, good to a
+// thousandth of a radian or so and at a small part of its cost. It is only asked which stone of a ring, or of
+// a course of a cairn, a point is by.
+float turn(vec2 v) {
+  vec2 a = abs(v);
+  float t = min(a.x, a.y) / max(max(a.x, a.y), 1e-6), s = t * t, r = ((-.0464964749 * s + .15931422) * s - .327622764) * s * t + t;
+  if (a.x > a.y) r = 1.5707963 - r;
+  if (v.y < 0.) r = 3.1415927 - r;
+  return v.x < 0. ? -r : r;
 }
-// The shape of thing number what: 0 the ship, 1 standing stones (more holds how many and which is missing),
-// 2 a wreck, which is the ship lying over on its side and half in the ground, 3 a cairn. part is the
-// piece of the ship that is nearest, or 5 for stone.
+// Standing stones, in their own frame (y up, origin on the ground at the middle of the ring): n places
+// evenly round a ring. One of them (skip) is empty, and in the one across the ring from it the stone has
+// fallen and lies in the grass along the ring, where it stood. Each stone is its own: how tall, how wide and
+// how thick it is go by its place (stone() gives them, for its shadow as well), it leans a few degrees its
+// own way, its top is broken off at a slant, and some have lost a corner. The nearest stone is the one in
+// this slice of the ring or the next on either side. part is the stone's own, 1 to 6, so the cell pass draws
+// each stone's outline and nothing on its faces. lie: how high the fallen stone lies, over the ring's middle.
+vec3 stone(float i, float n, float skip) {
+  return vec3(2. + 1.7 * fract(i * .618 + skip * .37 + .37), .36 + .26 * fract(i * .381 + n * .29 + .1), .16 + .1 * fract(i * .755 + skip * .13 + .5));
+}
+float fallen(float n, float skip) { return mod(skip + floor(n * .5), n); }
+float stones(vec3 q, float n, float skip, float lie, out float part) {
+  float slice = 6.2832 / n, here = floor(turn(q.xz) / slice + .5), down = fallen(n, skip), d = 1e3;
+  // (the cosine and sine of the angle round to the first of the three, and of the step on to the next)
+  vec2 cs = vec2(cos((here - 1.) * slice), sin((here - 1.) * slice)), by = vec2(cos(slice), sin(slice));
+  part = 1.;
+  for (int j = -1; j <= 1; j++) {
+    float i = mod(here + float(j) + n, n), ds;
+    vec3 sz = stone(i, n, skip), p = vec3(q.x * cs.x - q.z * cs.y, q.y, q.x * cs.y + q.z * cs.x - ${HENGE.toFixed(1)});
+    cs = vec2(cs.x * by.x - cs.y * by.y, cs.y * by.x + cs.x * by.y);
+    if (abs(i - skip) < .5) continue;
+    if (abs(i - down) < .5) {
+      // lying on its face, a little askew, one end sunk deeper in the turf; no longer than 2.4 m, the part
+      // of it that broke off long gone
+      vec3 e = abs(vec3(p.x + p.z * .25, p.y - lie - sz.z + .09 + p.x * .05, p.z - p.x * .25)) - vec3(min(sz.x, 2.4) * .5, sz.z, sz.y);
+      ds = length(max(e, 0.)) + min(max(e.x, max(e.y, e.z)), 0.) - .07;
+    } else {
+      float lean = fract(sz.x * 7.3) - .5, tip = fract(sz.y * 13.7) - .5;
+      p.x += p.y * lean * .17; p.z += p.y * tip * .2;
+      vec3 e = abs(p - vec3(0., sz.x * .5 - .5, 0.)) - vec3(sz.y - .1 * clamp(p.y / sz.x, 0., 1.), sz.x * .5 + .5, sz.z);
+      ds = length(max(e, 0.)) + min(max(e.x, max(e.y, e.z)), 0.) - .07;
+      // the top broken off at a slant, and from some a corner
+      ds = max(ds, (p.y - sz.x + .2 + p.x * tip * 1.3) * .8);
+      if (lean > .1) ds = max(ds, (p.y - sz.x + .55 + (tip > 0. ? p.x : -p.x) * 1.1 - sz.y * .5) * .65);
+    }
+    if (ds < d) { d = ds; part = 1. + mod(i, 6.); }
+  }
+  return d * .9;
+}
+// A cairn on a summit: flat stones laid in courses round a middle, each course smaller than the one under
+// it, the pile rounding in toward the top, with one stone set upright on it; waist high, origin on the ground
+// under it. Nothing in it is level or square: the beds the stones lie on rise and dip round the pile (bed()),
+// no course sits true on the one below, and the stones of a course are not all as deep, so its edge steps in
+// and out from one to the next (jut()). Below its foot the pile widens on downward, so that on a sharp peak
+// it sits over the tip like a skirt and nothing of it hangs in the air. part is 241 for the stones that
+// stand out furthest, one in three or so, and 240 for the rest, so the cell pass draws the edge of a stone
+// here and there and not every joint of the pile; 242 for the top stone.
+float bed(vec3 q) {
+  // (a wave twice round the pile: the sine of twice the angle and a bit, from x and z as they are)
+  float r2 = dot(q.xz, q.xz);
+  return q.y + .03 * (.535 * q.x * q.z + .9636 * (q.z * q.z - q.x * q.x)) / max(r2, 1e-4) * min(sqrt(r2) * 3., 1.);
+}
+float jut(float i, float k) { return hash(vec3(i, k, 5.)) - .5; }
+// how many stones of course k go to a radian round the pile, and which of them lies at angle a round it
+float perTurn(float k) { return .8 + .15 * mod(k, 3.); }
+float laid(float a, float k) { return a * perTurn(k) + k * 2.1; }
+float cairn(vec3 q, out float part) {
+  float y = bed(q), k0 = clamp(floor(y / .2), -4., 4.), about = turn(q.xz), d = 1e3;
+  part = 240.;
+  for (int j = -1; j <= 1; j++) {
+    float k = k0 + float(j);
+    if (k < -4. || k > 4.) continue;
+    // (the course's middle lies a little off the pile's, its own way; far: how far the point is from it)
+    float per = perTurn(k), at = laid(about, k), far = length(q.xz - .12 * (fract(vec2(.37, .61) * k + .2) - .5));
+    float wide = .72 - (k < 0. ? .08 * k : .012 * k + .0195 * k * k);
+    // the stone the point is in and the one on either side of it: how far the point is outside each, out
+    // from the middle (off) and round the pile (past). (Not one whose place would lie beyond where the count
+    // round the course begins and ends.)
+    for (int n = -1; n <= 1; n++) {
+      float i = floor(at) + float(n), s = jut(i, k), off = far - wide - .14 * s;
+      if (abs(i + .5 - k * 2.1) > 3.1416 * per + .5) continue;
+      float past = max(max(i - at, at - i - 1.), 0.) / per * far;
+      float ds = max(past > 0. ? length(vec2(max(off, 0.), past)) : off, abs(y - .1 - .2 * k) - .078) - .022;
+      if (ds < d) { d = ds; part = s > .17 ? 241. : 240.; }
+    }
+  }
+  vec3 e = abs(vec3(q.x * .8 + q.z * .6, q.y - 1.15, q.z * .8 - q.x * .6)) - vec3(.12, .15, .07);
+  float top = length(max(e, 0.)) + min(max(e.x, max(e.y, e.z)), 0.) - .03;
+  if (top < d) { d = top; part = 242.; }
+  return d * .9;
+}
+// The shape of thing number what: 0 the ship, 1 standing stones (more holds how many places, which is empty
+// and, after the point, how high the fallen one lies: drawScene() says how), 2 a wreck (more: how high the
+// tank torn from it lies), 3 a cairn. part is the piece that is nearest (pid, above). (what is a number
+// written out where this is asked, aThing() below: so each of its four kinds is worked out only where that
+// kind is drawn.)
+// The wreck is the lander come down hard: heeled over with one side of its stage dug into the ground and
+// the leg on the other side lifted clear, sunk to the knees of the other two, the cabin's roof stove in, and
+// the tank from its high side torn off and lying beside it, a third of it in the ground and the end it was
+// held by ripped open. wrecked() is where a point of the wreck's own frame is on that lander.
+vec3 wrecked(vec3 q) {
+  vec3 w = q - vec3(-.25, .5, 0.);
+  w = vec3(w.x * .94 - w.z * .342, w.y, w.x * .342 + w.z * .94);
+  return vec3(w.x * .819 + w.y * .574, w.y * .819 - w.x * .574, w.z);
+}
 float thing(vec3 q, float what, float more, out float part) {
-  part = 5.;
-  if (what > 2.5) return cairn(q);
-  if (what > .5 && what < 1.5) return stones(q, floor(more / 16.), mod(more, 16.));
-  if (what > 1.5) q = vec3(q.x * .82 + (q.y - .5) * .57, (q.y - .5) * .82 - q.x * .57, q.z);
-  return lander(q, part);
+  if (what > 2.5) return cairn(q, part);
+  if (what > .5 && what < 1.5) return stones(q, floor(more / 16.), floor(mod(more, 16.)), fract(more) * 2. - 1., part);
+  if (what < .5) return lander(q, 0., part);
+  float d = lander(wrecked(q), 1., part);
+  vec3 t = q - vec3(0., fract(more) * 2. - 1., 0.);
+  float tank = sdCapsule(t, vec3(1.25, -.03, 1.5), vec3(1.78, .06, .72), .3), torn = dot(t - vec3(1.31, 0., 1.4), vec3(-.47, .33, .82));
+  if (max(tank, torn) < d) { d = max(tank, torn); part = torn > tank ? 165. : 164.; }
+  return d;
 }
 
 // A fir in its own frame (y up, origin at the base): a trunk, a dense middle, and tiers of boughs from a
@@ -1580,7 +1752,7 @@ float shadow(vec3 p, vec3 dir) {
 float cloudAt(vec3 d);
 float ringBand(float r);
 vec3 atmosphere(vec3 ro, vec3 rd, float tMax, out vec3 trans);
-// what dims the sun at p besides the terrain: cloud, the ring's shadow, the parked ship
+// what dims the sun at p besides the terrain: cloud, the ring's shadow, the ship, the things to find
 // How much of the sun's disc the moon leaves showing from p. The two discs are taken as flat circles in the
 // sky; the part of the sun's that the moon's covers is the area where they overlap.
 const float SUN_R = .02;   // the sun's radius in the sky, radians
@@ -1610,10 +1782,13 @@ float skyShade(vec3 p) {
     v *= 1. - .75 * uCloud.w * cloudAt(normalize(p + uSun * s.y));
   }
   v *= ringShade(p);
+  // The ship's shadow, where it stands and under it as it flies: a soft patch three metres across. The sun is
+  // no point of light, and from 25 to 75 m behind a hull this size, along the light, its width closes the
+  // shadow up: there is none under a ship flying higher than that, and it comes up to meet one setting down.
   if (uShip.w > 0.) {
     vec3 sc = uShip.xyz - p;
     float along = dot(sc, uSun);
-    if (along > 0.) v *= mix(.35, 1., smoothstep(1.1, 1.8, length(sc - uSun * along)));
+    if (along > 0. && along < 75.) v *= mix(.35, 1., max(smoothstep(1.1, 1.8, length(sc - uSun * along)), smoothstep(25., 75., along)));
   }
   // a wreck and a cairn throw a soft patch of shade the same way
   for (int k = 0; k < 3; k++) {
@@ -1621,6 +1796,36 @@ float skyShade(vec3 p) {
     vec3 sc = uFind[k].xyz + normalize(uFind[k].xyz) * .6 - p;
     float along = dot(sc, uSun), wide = uFind[k].w < 2.5 ? 1.2 : .5;
     if (along > 0.) v *= mix(.4, 1., smoothstep(wide, wide + .7, length(sc - uSun * along)));
+  }
+  return v;
+}
+// Standing stones throw bars of shade on the ground, long at the ends of the day. Each stone that stands is an
+// upright slab, as tall, wide and thick as stones() has it and as wide to the sun as it is turned to it; where
+// the light to p passes it lower than its top and nearer than its side, p is in its shade, and no sun comes
+// through a slab: on an airless world, where the ground has little light but the sun's, the bars are black.
+// The edge of a bar is as soft as the sun is wide, more the further the bar has run, until it has thinned
+// away. (The ring is the first of the things to find.)
+float stoneShade(vec3 p) {
+  vec3 c = uFind[0].xyz, o = p - c;
+  float v = 1.;
+  if (uFind[0].w > .5 && dot(o, o) < 2025.) {
+    vec3 up = normalize(c), fw = normalize(uFindB[0].xyz - up * dot(uFindB[0].xyz, up)), rt = cross(up, fw);
+    vec3 P = vec3(dot(o, rt), dot(o, up), dot(o, fw)), S = vec3(dot(uSun, rt), dot(uSun, up), dot(uSun, fw));
+    float level = length(S.xz), n = floor(uFindB[0].w / 16.), skip = floor(mod(uFindB[0].w, 16.)), down = fallen(n, skip), cs = cos(6.2832 / n), sn = sin(6.2832 / n);
+    vec2 at = vec2(0., ${HENGE.toFixed(1)}), sh = S.xz / max(level, .01);
+    for (int i = 0; i < 9; i++) {
+      float fi = float(i);
+      if (fi >= n || S.y <= 0. || level < .01) break;
+      vec2 Q = P.xz - at;
+      float t = -dot(Q, sh) / level;
+      if (t > 0. && abs(fi - skip) > .5 && abs(fi - down) > .5) {
+        vec3 sz = stone(fi, n, skip);
+        float wide = (sz.y * abs(dot(sh, at)) + sz.z * abs(sh.x * at.y - sh.y * at.x)) / ${HENGE.toFixed(1)} + .03, soft = .04 + .02 * t;
+        v *= 1. - (1. - smoothstep(wide - soft, wide + soft, abs(Q.x * sh.y - Q.y * sh.x)))
+                * (1. - smoothstep(sz.x - .25 - soft, sz.x - .25 + soft, P.y + t * S.y)) * min(1., wide / soft);
+      }
+      at = vec2(at.x * cs + at.y * sn, at.y * cs - at.x * sn);
+    }
   }
   return v;
 }
@@ -2034,9 +2239,17 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
   vec3 amb = skyLit * .1 + vec3(.03, .035, .05) + (auroraGlow(d) + flash(n)) * (1. - day);
   float ndl = max(dot(n, uSun), 0.), vis = 1.;
   if (ndl > 0.) vis = shadow(p + n * .3, uSun);
-  if (ndl > 0. || sea) vis *= skyShade(p);   // a face turned from the sun has no use for it
+  if (ndl > 0. || sea) vis *= skyShade(p) * stoneShade(p);   // a face turned from the sun has no use for it
   vec3 sun = uSunCol * sunTint(mu, 1.5) * vis;
   vec3 light = sun * ndl + amb;
+  // The ship's engine, burning while it is in the air by itself, lights the ground under it once it gets dark,
+  // as the headlamp does: by day the sun drowns it. It is a throttled engine and no searchlight, so what it
+  // lights is the ground within a few metres of its bell.
+  if (uShip.w > 2.5 && day < 1.) {
+    vec3 v = uShip.xyz - d * 1.1 - p;
+    float r2 = dot(v, v);
+    if (r2 < 64.) light += vec3(1., .55, .22) * 3. * (1. - day) * max(dot(n, v), 0.) / (r2 * sqrt(r2) + .5) * (1. - r2 / 64.);
+  }
   // headlamp, only once it gets dark
   light += vec3(1.5, 1.4, 1.15) * (1. - day) * max(dot(n, -rd), 0.) / (1. + t * t / 250.);
   for (int i = 0; i < 5; i++) {
@@ -2060,6 +2273,10 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
     // (not on a crystal within ten metres, where its glow is drawn darker and no longer drowns it: a crystal is
     // clear, and the mottling's grain would crawl over its faces as you walk)
     alb *= mix(1., .55 + .9 * det, (1. - smoothstep(3., 6., l)) * fine(F, 1.5 * Fd) * (mat == ${CRYSTAL}. ? smoothstep(3., 11., t) : 1.));
+    // round the wreck (the second of the things to find) the ground is scorched: black under it, dying away
+    // raggedly over a few metres
+    float burnt = length(p - uFind[1].xyz);
+    if (uFind[1].w > .5 && burnt < 8.) alb *= 1. - .72 * (1. - smoothstep(1.6, 6., burnt + (n3(p * .9) - .5) * 2.4));
     // ground the surf's wash has wet is darker, and mirrors a little of the sky until it dries
     if (wet > 0. && !solid(mat)) {
       alb *= 1. - .4 * wet;
@@ -2520,6 +2737,136 @@ bool trees(vec3 ro, vec3 rd, inout float tEnd, out vec3 col) {
   return found;
 }
 
+// One of the things that are marched as real shapes, drawn if it is nearer than what the ray has met so far:
+// the ship (what 0) or a thing to find (1 the standing stones, 2 the wreck, 3 the cairn). It is marched in its
+// own frame (y away from the planet, z the way it faces) inside a sphere that holds it. what is written out
+// as a number where this is called, once for each kind, and not read from the planet: so each call carries
+// the shape and the shading of its own kind only. Left to choose as it went, every pixel of the picture
+// would work out all four of them, four times over.
+void aThing(float what, vec4 at, vec3 face, float more, vec3 ro, vec3 rd, inout float tEnd, inout vec3 col, inout vec3 st, inout vec3 mt) {
+  if (at.w <= 0.) return;
+  vec3 up = normalize(at.xyz), fw = normalize(face - up * dot(face, up)), rt = cross(up, fw);
+  vec3 o = ro - at.xyz, lo = vec3(dot(o, rt), dot(o, up), dot(o, fw)), ld = vec3(dot(rd, rt), dot(rd, up), dot(rd, fw));
+  // the sphere: 2.2 m round the ship's hull; round the others it is centred a little above the ground
+  vec2 b = what < .5 ? sphere(lo, ld, 2.2) : sphere(lo - vec3(0., what < 1.5 ? 1.4 : what < 2.5 ? .7 : .2, 0.), ld, what < 1.5 ? ${(HENGE + 1.8).toFixed(1)} : what < 2.5 ? 2.7 : 1.6);
+  wire = .55 * uPix * length(lo);
+  if (b.y > 0. && b.x < tEnd) {
+    float ts = max(b.x, 0.), part = 0.;
+    bool hit = false, within = false, henge = what > .5 && what < 1.5;
+    for (int i = 0; i < 64; i++) {
+      float dd = thing(lo + ld * ts, what, more, part);
+      // With the eye inside the shape every ray would hit it at once and fill the screen: it is left out then.
+      // Not the standing stones: they are wide and they lean, a walker who goes right up to one can have an
+      // eye in its corner, and the whole ring would be gone. There the ray is walked on through that stone,
+      // and goes on from where it comes out into the open.
+      if (i == 0 && b.x <= 0. && dd <= (henge ? .01 : .05)) { if (!henge) break; within = true; }
+      if (within) {
+        if (dd > .01) within = false;
+        else { ts += .1 - min(dd, 0.); if (ts > b.y || ts > tEnd) break; continue; }
+      }
+      if (dd < .002 * (1. + ts)) { hit = true; break; }
+      ts += dd;
+      if (ts > b.y || ts > tEnd) break;
+    }
+    if (hit && ts < tEnd) {
+      vec3 q = lo + ld * ts;
+      const vec2 e = vec2(.004, -.004);
+      float pp;
+      vec3 nl = normalize(e.xyy * thing(q + e.xyy, what, more, pp) + e.yyx * thing(q + e.yyx, what, more, pp) + e.yxy * thing(q + e.yxy, what, more, pp) + e.xxx * thing(q + e.xxx, what, more, pp));
+      bool rock = what > .5 && what < 1.5 || what > 2.5;
+      float F = ts * uPix * 8.;   // the finest patch the picture shows here, as the ground has it
+      // a standing stone is weathered rough, close enough to see it
+      if (what > .5 && what < 1.5) nl = normalize(nl + (vec3(n3(q * 3.4), n3(q * 3.4 + 17.), n3(q * 3.4 + 31.)) - .5) * .5 * fine(F, .45));
+      vec3 n = nl.x * rt + nl.y * up + nl.z * fw;
+      float ndl = max(dot(n, uSun), 0.), spec = pow(max(dot(n, normalize(uSun - rd)), 0.), part == 192. ? 120. : 40.);
+      // a wreck is the ship's shape gone dull: dust on the hull, no light in the window; a point of it,
+      // as the lander itself has it
+      float dead = what > 1.5 && what < 2.5 ? 1. : 0., high = q.y;   // (high: how far over the ground)
+      // (the tank torn from a wreck, out to one side of it, has its own ground under it)
+      if (dead > .5 && q.x > .9 && part > 163.5 && part < 165.5) high -= fract(more) * 2. - 1.;
+      if (dead > .5) q = wrecked(q);
+      // The stage shades what is under it, by where the sun stands: the legs and the bell are in its shade at
+      // noon and lit from the side when the sun is low
+      vec3 sl = vec3(dot(uSun, rt), dot(uSun, up), dot(uSun, fw));
+      float under = what < .5 && q.y < -.6 && sl.y > 0. ? 1. - smoothstep(.85, 1.1, oct(q.xz + sl.xz * ((-.55 - q.y) / sl.y))) : 0.;
+      // a hill, a cloud or the ring shades it too (a wreck or a cairn is asked 3 m up, clear of the patch
+      // of shade it throws itself; and the hill's shade on a cairn at its top: it stands on the tip of a
+      // peak, which may reach up into it)
+      vec3 sunL = uSunCol * sunTint(dot(up, uSun), 1.) * (1. - .8 * under) * smoothstep(-.1, .1, dot(up, uSun))
+                * shadow(at.xyz + up * (what > 2.5 ? 1.4 : .6), uSun) * skyShade(at.xyz + up * (what > 1.5 ? 3. : 0.));
+      float day = smoothstep(-.25, .25, dot(up, uSun)), facing = dot(n, up) * .5 + .5;
+      vec3 amb = skyCol() * (rock ? .12 : .2) * day + vec3(.04, .045, .055);
+      // What metal and glass mirror: the sky above the horizon, in its colour; below it the ground round
+      // the ship, lit by the sun. The sky fills the tops of things and the lit ground their undersides.
+      vec3 ground = pow(textureLod(uAlbedo, up, 5.).rgb, vec3(2.2)) * uSunCol * sunTint(dot(up, uSun), 1.5) * max(dot(up, uSun), 0.);
+      vec3 skyL = skyCol() * uSunCol * day * .7 + vec3(.008, .01, .016);
+      vec3 env = mix(ground * .6, skyL, smoothstep(-.2, .25, dot(reflect(rd, n), up)));
+      float fres = pow(1. - max(dot(n, -rd), 0.), 4.);
+      amb += skyL * (rock ? .3 : .42) * facing * facing + ground * .35 * (1. - facing);
+      // The headlamp lights them once it is dark, like the ground. The ship takes no more of it than it would
+      // from twenty metres off: nearer, its pale paint would stand as one white shape, with the lit window and
+      // the lamps lost in it.
+      amb += vec3(1.5, 1.4, 1.15) * (1. - day) * max(dot(n, -rd), 0.) * min(1. / (1. + ts * ts / 250.), what < .5 ? .4 : 1.);
+      // In the air by itself the ship's engine burns: its light is on the underside and the legs. Just set down on
+      // its pads (at.w a little over 1, sinking back to 1) the engine is out and the bell is still hot from it.
+      float burn = what < .5 && at.w > 2.5 ? 1. : 0., heat = what < .5 ? max(burn, clamp((at.w - 1.) * 2.5, 0., 1.) * step(at.w, 1.5)) : 0.;
+      if (burn > 0. && q.y < -.3) { vec3 v = vec3(0., -1.1, 0.) - q; amb += vec3(1., .55, .22) * 2.5 * max(dot(nl, normalize(v)), 0.) / (1. + dot(v, v) * 2.); }
+      glow = 0.;
+      if (what > 2.5) {
+        // a cairn: the planet's own rock, each flat stone its own tone, dark where one lies on the next
+        float y = bed(q), k = clamp(floor(y / .2), -4., 4.), gap = smoothstep(.36, .5, abs(fract(y / .2) - .5)) * step(y, .98);
+        col = uRock * (1.45 + .5 * jut(floor(laid(turn(q.xz), k)), k)) * (.8 + .4 * n3(q * 3.1)) * mix(1., .55, gap * fine(F, .2)) * (sunL * ndl + amb);
+      } else if (rock) {
+        // a standing stone: the same rock, streaked down its faces, bleached toward its top and dark at its foot
+        col = uRock * (1.1 + .9 * n3(vec3(q.x * 2.5, q.y * .5, q.z * 2.5))) * mix(.9, 1.7, smoothstep(0., 2.6, q.y)) * (sunL * ndl + amb);
+      } else if (part == 192.) {
+        // the window: dark glass that mirrors the sky and the ground, lit from inside once it gets dark
+        col = vec3(.02, .03, .04) * (sunL * ndl + amb) + (env * (.15 + .8 * fres) + sunL * spec * 1.6) * (1. - .8 * dead)
+            + vec3(1., .66, .36) * 1.4 * (1. - day) * (1. - dead);
+        glow = (1. - day) * (1. - dead) * .45;
+      } else if (part == 198.) {
+        // the beacon on the mast blinks
+        float on = step(.5, fract(uTime * .8));
+        col = vec3(4., .3, .2) * on + vec3(.15, .02, .02);
+        glow = on;
+      } else if (part == 199.) {
+        // a red lamp on the left, a green one on the right
+        col = q.x > 0. ? vec3(3., .25, .15) : vec3(.3, 2.6, .8);
+        glow = .8;
+      } else {
+        // Paint and metal. The stage's upper band, the cabin, the tanks and the dish are painted pale, with a
+        // band of colour round the stage and the hatch in the same colour; the deck, the stage's sloping
+        // underside, the bell, the legs and the rest are bare metal, the legs the lightest of it.
+        vec3 base = vec3(.2, .21, .23);
+        float shine = .4, glint = .2;
+        if (part == 160.) base = mix(vec3(.7, .69, .65), vec3(.46, .2, .13), smoothstep(-.33, -.32, q.y) * (1. - smoothstep(-.23, -.22, q.y)));
+        else if (part == 163. || part == 197. || part == 164.) base = vec3(.7, .69, .65);
+        else if (part == 193.) base = vec3(.46, .2, .13);
+        else if (part == 162.) base = vec3(.36, .37, .39);
+        else if (part > 167.5 && part < 171.5) base = vec3(.45, .45, .47);
+        else if (part == 166.) base = vec3(.3, .3, .32);
+        // the ladder's rungs, while the picture can show them: lighter treads a hand apart, dark between
+        else if (part == 194.) base = vec3(.45, .45, .47) * mix(1., step(.55, fract(dot(vec2(q.z - 1.06, q.y + .3), vec2(.3874, -.9219)) * 4. + .2)) * 1.3 + .25, fine(F, .25));
+        if (part < 164.5 || part > 191.5) { shine *= 1.25; glint = max(glint, .35); }
+        // (the wreck's paint is dusted over, and burnt dark toward its underside; the torn end of its tank
+        // is a dark hole)
+        if (dead > .5) base = part == 165. ? vec3(.05, .05, .055) : mix(base, uRock * 1.6 + .05, .6) * mix(.4, 1., smoothstep(0., .5, high));
+        col = base * (sunL * ndl + amb) + env * (.05 + shine * fres) * (1. - dead) + sunL * spec * glint * (1. - .6 * dead);
+        // (the bell's lip glows dull orange while the engine burns, and fades through red as it cools)
+        if (part == 166.) { float hot = heat * smoothstep(-.7, -1., q.y); col += vec3(1.6, .5 * heat, .12 * heat) * hot; glow = .5 * hot; }
+      }
+      tEnd = ts;
+      mat = what > 2.5 ? ${ROCK}. : rock ? ${SPIRE}. : ${SHIP}.;
+      // (The bell is drawn as one with the underside it hangs from. The legs, their pads and the ladder have
+      // no part: a strut is no wider than a character from a few steps off, and a line down either side of
+      // each one leaves nothing of the strut itself, only a hatching of dim lines under the body. Without,
+      // they are drawn as the light metal they are, in the ship's own characters.)
+      pid = part == 166. ? 161. : part == 194. || part > 167.5 && part < 171.5 ? 0. : part;
+      st = mt = icy = mirrored = skyM = vec3(0.);
+    }
+  }
+}
+
 void main() {
   vec3 ro = uPos, rd = normalize(uFwd + uRight * vUv.x * uFov.x + uUp * vUv.y * uFov.y);
   float t = march(ro, rd), tEnd = t > 0. ? t : 1e5;
@@ -2531,101 +2878,12 @@ void main() {
   else if (t > 0.) col = surface(ro, rd, t);
   else { col = lights(ro, rd); st = mat != ${VOID}. ? vec3(0.) : stars(rd); mt = meteors(rd); }   // no stars in front of the moon or the giant
 
-  // The parked ship and the things to find. Each is marched in its own frame (y away from the planet, z
-  // the way it faces) inside a sphere that holds it.
-  for (int k = 0; k < 4; k++) {
-    int j = max(k - 1, 0);
-    vec4 at = k == 0 ? uShip : uFind[j];
-    if (at.w <= 0.) continue;
-    float what = k == 0 ? 0. : at.w, more = k == 0 ? 0. : uFindB[j].w;
-    vec3 face = k == 0 ? uShipFwd : uFindB[j].xyz;
-    vec3 up = normalize(at.xyz), fw = normalize(face - up * dot(face, up)), rt = cross(up, fw);
-    vec3 o = ro - at.xyz, lo = vec3(dot(o, rt), dot(o, up), dot(o, fw)), ld = vec3(dot(rd, rt), dot(rd, up), dot(rd, fw));
-    // the sphere: 2.2 m round the ship's hull; round the others it is centred a little above the ground
-    vec2 b = what < .5 ? sphere(lo, ld, 2.2) : sphere(lo - vec3(0., what < 1.5 ? 1.4 : .7, 0.), ld, what < 1.5 ? ${(HENGE + 1.8).toFixed(1)} : what < 2.5 ? 2.7 : 1.6);
-    float inside;
-    // with the eye inside the shape every ray would hit it at once and fill the screen: leave it out then
-    if (b.y > 0. && b.x < tEnd && (b.x > 0. || thing(lo, what, more, inside) > .05)) {
-      float ts = max(b.x, 0.), part = 0.;
-      bool hit = false;
-      for (int i = 0; i < 64; i++) {
-        float dd = thing(lo + ld * ts, what, more, part);
-        if (dd < .002 * (1. + ts)) { hit = true; break; }
-        ts += dd;
-        if (ts > b.y || ts > tEnd) break;
-      }
-      if (hit && ts < tEnd) {
-        vec3 q = lo + ld * ts;
-        const vec2 e = vec2(.004, -.004);
-        float pp;
-        vec3 nl = normalize(e.xyy * thing(q + e.xyy, what, more, pp) + e.yyx * thing(q + e.yyx, what, more, pp) + e.yxy * thing(q + e.yxy, what, more, pp) + e.xxx * thing(q + e.xxx, what, more, pp));
-        vec3 n = nl.x * rt + nl.y * up + nl.z * fw;
-        float ndl = max(dot(n, uSun), 0.), spec = pow(max(dot(n, normalize(uSun - rd)), 0.), part == 1. ? 120. : 40.);
-        // the ship's hull shades what is under its rim
-        float under = what < .5 ? (1. - smoothstep(-.5, -.1, q.y)) * step(length(q.xz), 1.3) : 0.;
-        // a hill, a cloud or the ring shades it too (a wreck or a cairn is asked 3 m up, clear of the patch
-        // of shade it throws itself)
-        vec3 sunL = uSunCol * sunTint(dot(up, uSun), 1.) * (1. - .75 * under) * smoothstep(-.1, .1, dot(up, uSun))
-                  * shadow(at.xyz + up * .6, uSun) * skyShade(at.xyz + up * (what > 1.5 ? 3. : 0.));
-        float day = smoothstep(-.25, .25, dot(up, uSun)), facing = dot(n, up) * .5 + .5;
-        vec3 amb = skyCol() * .12 * day + vec3(.04, .045, .055);
-        // What metal and glass mirror: the sky above the horizon, in its colour; below it the ground round
-        // the ship, lit by the sun. The sky fills the tops of things and the lit ground their undersides.
-        vec3 ground = pow(textureLod(uAlbedo, up, 5.).rgb, vec3(2.2)) * uSunCol * sunTint(dot(up, uSun), 1.5) * max(dot(up, uSun), 0.);
-        vec3 skyL = skyCol() * uSunCol * day * .7 + vec3(.008, .01, .016);
-        vec3 env = mix(ground * .6, skyL, smoothstep(-.2, .25, dot(reflect(rd, n), up)));
-        float fres = pow(1. - max(dot(n, -rd), 0.), 4.);
-        amb += skyL * .3 * facing * facing + ground * .35 * (1. - facing);
-        // the things to find are lit by the headlamp once it is dark, like the ground; the ship has lights of its own
-        if (what > .5) amb += vec3(1.5, 1.4, 1.15) * (1. - smoothstep(-.25, .25, dot(up, uSun))) * max(dot(n, -rd), 0.) / (1. + ts * ts / 250.);
-        // a wreck is the ship's shape gone dull: dust on the hull, no light in the ring or the lamp
-        float dead = what > 1.5 ? 1. : 0.;
-        glow = 0.;
-        if (part > 4.5) {
-          // stone: the planet's own rock, streaked down its faces
-          col = uRock * (1.1 + .9 * n3(vec3(q.x * 2.5, q.y * .5, q.z * 2.5))) * (sunL * ndl + amb);
-        } else if (part < .5) {
-          // Hull: painted panels with darker seams, a band of colour round the saucer and a seam where the
-          // dome sits on it; the underside is bare metal. Round the dome, a row of portholes: dark glass by
-          // day, lit from inside once it gets dark.
-          float f = fract(atan(q.z, q.x) * 1.2732), seam = 1. - smoothstep(0., .03, min(f, 1. - f));
-          seam = max(seam * .7, 1. - smoothstep(.008, .025, abs(q.y - .27)));
-          float band = smoothstep(.12, .13, q.y) * (1. - smoothstep(.17, .18, q.y));
-          vec3 base = mix(vec3(.3, .31, .33), mix(vec3(.7, .69, .65), vec3(.46, .2, .13), band), smoothstep(-.08, -.04, q.y));
-          base = mix(base * (1. - .55 * seam), uRock * 1.6 + .05, dead * .6);
-          float arc = (fract(atan(q.z + .12, q.x) * 1.5915) - .5) * .53;
-          float port = (1. - smoothstep(.045, .06, length(vec2(arc, q.y - .46)))) * step(.3, q.y);
-          col = mix(base * (sunL * ndl + amb) + env * (.06 + .5 * fres) * (1. - dead) + sunL * spec * .35 * (1. - dead),
-                    vec3(.02, .025, .03) * amb + env * (.2 + .7 * fres) + vec3(1., .66, .36) * 1.4 * (1. - day) * (1. - dead), port);
-          glow = port * (1. - day) * (1. - dead) * .6;
-        } else if (part < 1.5) {
-          // canopy: dark glass that mirrors the sky and the ground
-          col = vec3(.02, .03, .04) * (sunL * ndl + amb) + (env * (.15 + .8 * fres) + sunL * spec * 1.6) * (1. - .8 * dead);
-        } else if (part < 2.5 && dead < .5) {
-          // the engine ring: a row of small lamps that stay lit while the ship waits, bright once it is dark
-          float f = fract(atan(q.z, q.x) * 3.8197), lit = mix(.7, 2.2, 1. - day);
-          float on = 1. - smoothstep(.035, .05, length(vec2((f - .5) * .33, q.y + .02)));
-          col = mix(vec3(.12, .12, .13) * (sunL * ndl + amb) + env * .3 * fres, vec3(1., .64, .32) * lit, on);
-          glow = on * mix(.25, .7, 1. - day);
-        } else if (part < 3.5 || dead > .5) {
-          col = vec3(.2, .21, .23) * (sunL * ndl + amb) + env * (.05 + .4 * fres) * (1. - dead) + sunL * spec * .2;
-        } else if (q.y > .5) {
-          // the beacon on top blinks
-          float on = step(.5, fract(uTime * .8));
-          col = vec3(4., .3, .2) * on + vec3(.15, .02, .02);
-          glow = on;
-        } else {
-          // a red lamp on the left, a green one on the right
-          col = q.x > 0. ? vec3(3., .25, .15) : vec3(.3, 2.6, .8);
-          glow = .8;
-        }
-        tEnd = ts;
-        mat = part > 4.5 ? (what < 1.5 ? ${SPIRE}. : ${ROCK}.) : ${SHIP}.;
-        pid = part + 1.;
-        st = mt = icy = mirrored = skyM = vec3(0.);
-      }
-    }
-  }
+  // The ship and the things to find, each kind in its own place among them. The ship is drawn where it stands
+  // on its legs or is in the air by itself; with the eye in it there is no hull to draw.
+  if (abs(uShip.w - 2.) > .5) aThing(0., uShip, uShipFwd, 0., ro, rd, tEnd, col, st, mt);
+  aThing(1., uFind[0], uFindB[0].xyz, uFindB[0].w, ro, rd, tEnd, col, st, mt);
+  aThing(2., uFind[1], uFindB[1].xyz, uFindB[1].w, ro, rd, tEnd, col, st, mt);
+  aThing(3., uFind[2], uFindB[2].xyz, 0., ro, rd, tEnd, col, st, mt);
 
   // The mist lies low. From over the clouds it is under them and goes in now; from under them it is in
   // front of them, and goes in after them.
@@ -2842,9 +3100,11 @@ float outline(vec3 a, vec3 b, float crowd, bool down, out bool front, out bool r
     float p = fir ? 1. - smoothstep(uTreeFade.x, uTreeFade.y, f.x) : 1.;
     // Between two parts of one thing only while they are big enough to draw, three rows apart or so, or they
     // would fill it with lines: the tiers of a fir are about a metre apart, a spire's strata 2.6 m, the lander's
-    // pieces a little less, and the faces of a crystal, narrowing as they turn away round it, half a metre or so
-    float lo = min(a.y, b.y), hi = max(a.y, b.y), size = hi < 6. ? .8 : hi < 103. ? 1.05 : hi < 153. ? 2.6 : .5;
-    bool one = lo > 0. && (hi < 6. || floor((lo - 7.) / 8.) == floor((hi - 7.) / 8.) && lo >= 7. || lo >= 103. && hi < 153. || lo >= 153.);
+    // big pieces a little less, and the faces of a crystal, narrowing as they turn away round it, half a metre or
+    // so, as are the lander's small pieces (its hatch, its window) and the courses of a cairn. Two standing
+    // stones are two things, and the line between them is the edge of the nearer.
+    float lo = min(a.y, b.y), hi = max(a.y, b.y), size = hi < 103. ? 1.05 : hi < 153. ? 2.6 : hi < 160. || hi >= 192. ? .5 : .8;
+    bool one = lo > 0. && (floor((lo - 7.) / 8.) == floor((hi - 7.) / 8.) && lo >= 7. || lo >= 103. && hi < 153. || lo >= 153. && (hi < 160. || lo >= 160.));
     if (one) p *= wide(size, f.x) * crowd;
     // The strata of a spire are level bands and the tiers of a fir level skirts, so the line between two of them is
     // drawn only where it crosses a column of samples: where it crosses a row, at a kink of a wavy stratum or where a
@@ -3336,8 +3596,13 @@ const EYE = 1.7, SENS = .0023;
 let firs = [];   // the trees drawn in detail this frame
 let mode = 'loading', time = 0, signals = 0;
 const cam = { pos: [0, 0, 900], fwd: [0, 0, -1], up: [0, 1, 0], right: [1, 0, 0], fx: 1, fy: .6 };
-const ship = { pos: [0, 0, 0], fwd: [0, 0, -1], up: [0, 1, 0], vel: [0, 0, 0], parked: false, borne: false, setting: 0, turn: 0, guide: null, leaving: null };
-const me = { dir: [0, 1, 0], h: 0, fwd: [1, 0, 0], pitch: 0, vr: 0, lean: [0, 0, 0], side: 0, fresh: false };
+// (the ship while you are on foot: parked on its pads; coming, on its way to you by itself; or aloft, holding in
+// the air where it found no ground to stand on. down is when its pads last took its weight, from how high and
+// how fast, or when it came to hold in the air)
+const ship = { pos: [0, 0, 0], fwd: [0, 0, -1], up: [0, 1, 0], vel: [0, 0, 0], parked: false, borne: false, setting: 0, turn: 0, guide: null, leaving: null, coming: null, aloft: false, down: null };
+// (rest: where the eye is being brought to rest after stepping out, an angle over level, or null; fresh: set
+// down by a link and not stepped yet, so what is within reach has not been read)
+const me = { dir: [0, 1, 0], h: 0, fwd: [1, 0, 0], pitch: 0, vr: 0, lean: [0, 0, 0], side: 0, rest: null, fresh: false };
 const look = { x: 0, y: 0 }, stick = { x: 0, y: 0 };
 const keys = new Set();
 const held = k => (keys.has(k) ? 1 : 0);
@@ -3379,7 +3644,7 @@ function journal() {
 // one world a day, the same for everyone: its seed is the date
 const today = () => new Date().toISOString().slice(0, 10);
 
-// minor notes (ship recalled, sound on, sizes) never replace a message that is still up,
+// minor notes (sound on, sizes, too deep to wade) never replace a message that is still up,
 // though they do replace each other
 function say(msg, secs = 5, minor = false) {
   if (minor && !ui.minor && time < ui.until - .6) return;
@@ -3863,6 +4128,12 @@ function walk(dt) {
   m.fwd = norm(add(m.fwd, mul(right, look.x * SENS + (held('arrowright') - held('arrowleft')) * dt * 1.6)));
   m.pitch = clamp(m.pitch - look.y * SENS + (held('arrowup') - held('arrowdown')) * dt * 1.2, -1.5, 1.5);
   right = cross(m.fwd, m.dir);
+  // Stepping out, the eye comes to rest on the land's skyline (land() says how high), as the ship's bank
+  // comes level below. The first move of the mouse or a finger, or an arrow key, leaves it where it is.
+  if (m.rest !== null) {
+    if (look.x || look.y || TURNS.some(held) || Math.abs(m.rest - m.pitch) < 5e-4) m.rest = null;
+    else m.pitch += (m.rest - m.pitch) * (1 - Math.exp(-dt * 6));
+  }
 
   // a stick tilted part way walks part speed; a resting thumb does nothing
   const grounded = m.vr === 0 && m.h <= floorAt(m.dir) + .01;
@@ -3872,12 +4143,15 @@ function walk(dt) {
     const way0 = norm(add(mul(m.fwd, f), mul(right, r))), across = cross(way0, m.dir);
     const here = mul(m.dir, planet.R + m.h), base = Math.max(m.h, floorAt(m.dir)), full = (held('shift') ? 11 : 5) * amount * dt;
     // What stands in the way besides the ground: the firs drawn in detail, which spread wider than the
-    // cones the height map holds for them, and the parked ship, which the height map knows nothing of.
+    // cones the height map holds for them, and the ship, which the height map knows nothing of: parked, holding
+    // in the air, or coming down onto its place, once it is lower than it would pass over your head.
     const solid = firs.map(t => [t.pos, t.reach]);
-    if (ship.parked) solid.push([ship.pos, 1.9]);
+    if (ship.parked || ship.aloft || ship.coming && len(ship.pos) < len(cam.pos) + 3.1) solid.push([ship.pos, 1.9]);
+    // (A standing stone leans and is wide, and reaches up to 0.9 m from its place: a metre round it keeps the eye
+    // out of it, at a jump's height too.)
     for (const f of planet.finds) {
       if (len(sub(f.pos, here)) > 30) continue;
-      if (f.what === 'stones') for (let i = 0; i < f.n; i++) { if (i !== f.skip) solid.push([stoneAt(f, i), .75]); }
+      if (f.what === 'stones') for (let i = 0; i < f.n; i++) { if (i !== f.skip) solid.push([stoneAt(f, i), 1]); }
       else solid.push([f.pos, f.what === 'wreck' ? 2.1 : 1.1]);
     }
     let wet = false;
@@ -3915,13 +4189,13 @@ function walk(dt) {
   const floor = floorAt(m.dir);
   // walking downhill keeps you on the ground; only a real drop makes you fall
   if (grounded && m.h > floor && m.h - floor < stride * 1.7 + .02) m.h = floor;
-  m.vr -= 7 * dt;
+  m.vr -= (planet.K.g || 7) * dt;
   m.h += m.vr * dt;
   if (m.h <= floor) {
     m.h = floor;
     tread(stride, dt, -m.vr);   // a footstep, or the thud of landing
     // you can only jump off ground you could walk on, so held space does not climb walls
-    m.vr = held(' ') && slopeAt(m.dir) < 1.7 ? 4.6 : 0;
+    m.vr = held(' ') && slopeAt(m.dir) < 1.7 ? planet.K.jump || 4.6 : 0;
   }
   m.fwd = norm(sub(m.fwd, mul(m.dir, dot(m.fwd, m.dir))));
   cam.pos = mul(m.dir, planet.R + m.h + EYE);
@@ -3929,6 +4203,8 @@ function walk(dt) {
   // the ship's bank at the moment of landing, eased level over the next half second
   cam.up = norm(add(m.dir, m.lean));
   m.lean = mul(m.lean, Math.exp(-dt * 6));
+  // the ship, if it has been called, flies on toward where you are now
+  if (ship.coming) come(dt);
 
   // Set down by a link, you have found nothing yet: a signal or a thing within reach of where you arrive is
   // read or found with your first step, as it would be had you walked up to it.
@@ -3980,8 +4256,146 @@ function setDown() {
   ship.setting = 4;
 }
 
+// Where the ship sets down by someone standing at d who faces fwd: a few steps off. There are twelve places.
+// Ten are out of the picture: behind, either side and the two back diagonals, 6 m off and 9 m off. Two are
+// ahead: 10 m off and to one side of the middle, as far as leaves all of it in the picture (hull and legs
+// reach 1.75 m from its middle), never straight ahead between you and what you came to see.
+// Letting you out, it keeps the land before you clear: behind is tried first, then either side and the two
+// back diagonals, at 6 m and then at 9 m, and the two ahead last (shown: 0). Called, it is to be seen coming
+// down: the two ahead are tried first, the right one before the left (shown: 1) or the left before the right
+// (-1), and the ten after them. The hull is a 1.5 m sphere, so its middle is raised until no ground under
+// its whole footprint pokes into it (it may sink 10 cm).
+// It cannot stand on a tree, crystal or spire, on one of the things to find, in lava, in more than a foot of
+// sea, or where the ground under it drops further than its legs reach; nor ahead where a rise or a tree
+// between hides all but the top of it, or, letting you out, where the land falls away or climbs so that the
+// top or bottom of the picture would cut it. Whoever a link sets down sees the place as it was sent: there it
+// stands ahead only where it can stand nowhere else. Of the places where it can, one under a tree's boughs,
+// which reach further out than its cone in the height map, is worst, the worse the further under. Then,
+// letting you out, uneven ground, and then being in the picture; called, being out of the picture, then uneven
+// ground, then standing so far up or down a slope ahead that the picture's edge would cut it, the more the
+// further out of the picture it reaches. Feet in the shallows, or at the lava's edge, count half as much as
+// uneven ground and more the deeper they stand, though never as much as being in the picture: dry ground near
+// by is taken first and, where there is none, the shallowest. On a tie the lower spot wins. Where it can stand
+// nowhere it holds in the air (stands: false), ALOFT m over the lowest of the ten places out of the picture.
+const ALOFT = 1.3;
+// The ground under the ship's footprint at spot, sounded on five rings set by the way it lies from you: how
+// high its middle has to be there, the lowest and highest of the ground, and the lowest of the sea's bed.
+function seat(spot, way) {
+  const R = planet.R, e = norm(cross(spot, way)), g = cross(spot, e);
+  let centre = groundAt(spot) + 1.4, lo = 1e9, hi = -1e9, bed = heightAt(spot);
+  for (const rr of [.5, .9, 1.2, 1.4, 1.5]) for (let a = 0; a < 16; a++) {
+    const v = add(mul(e, Math.cos(a * Math.PI / 8)), mul(g, Math.sin(a * Math.PI / 8)));
+    const h0 = heightAt(norm(add(mul(spot, R), mul(v, rr)))), h = Math.max(h0, planet.sea ? 0 : -1e9);
+    centre = Math.max(centre, h + Math.sqrt(2.25 - rr * rr) - .1);
+    lo = Math.min(lo, h); hi = Math.max(hi, h); bed = Math.min(bed, h0);
+  }
+  return [centre, lo, hi, bed];
+}
+// How far out toward the picture's edge the ship standing with its middle at mid reaches, for an eye at eye
+// that looks the level way fwd and pitch up from it: 1 at the edge, more where the edge cuts it. The ship is
+// taken as a drum as wide as its legs reach, 1.75 m round its middle, from its pads 1.4 m under the middle to
+// its beacon 1.35 m over it; a drum seen off to one side of the picture stands further from the middle of it
+// up and down than straight ahead, and its near side lower. Any of it behind the eye is cut.
+function framed(eye, fwd, pitch, mid) {
+  const up = norm(eye), look = add(mul(fwd, Math.cos(pitch)), mul(up, Math.sin(pitch))), top = sub(mul(up, Math.cos(pitch)), mul(fwd, Math.sin(pitch)));
+  const right = cross(look, top), s = norm(mid), [e, g] = levelAt(s);
+  let most = 0;
+  for (const h of [-1.4, 1.35]) for (let a = 0; a < 8; a++) {
+    const v = sub(add(add(mid, mul(s, h)), add(mul(e, 1.75 * Math.cos(a * Math.PI / 4)), mul(g, 1.75 * Math.sin(a * Math.PI / 4)))), eye), z = dot(v, look);
+    most = Math.max(most, z < .1 ? Infinity : Math.abs(dot(v, right)) / z / cam.fx, Math.abs(dot(v, top)) / z / cam.fy);
+  }
+  return most;
+}
+// The highest look, from pitch down to level, that has the whole of that ship in the picture; -1 where none has.
+function whole(eye, fwd, pitch, mid) {
+  for (let p = pitch; p > -.005; p -= .01) if (framed(eye, fwd, Math.max(p, 0), mid) <= .94) return Math.max(p, 0);
+  return -1;
+}
+// Whether the land hides the ship standing with its middle at mid from an eye at eye, all but its top: the line
+// from the eye to its middle passes under the ground (a tree's cone in the height map counts) short of the
+// last 2 m. Its feet may stand in a fold of the ground.
+function hidden(eye, mid) {
+  const R = planet.R, way = sub(mid, eye), far = len(way);
+  for (let x = 1; x < far - 2; x += .5) {
+    const q = add(eye, mul(way, x / far));
+    if (len(q) < R + groundAt(norm(q))) return true;
+  }
+  return false;
+}
+// (look: how far up the eye looks. Called, as you look now, but kept to the land before you: from level to the
+// way the ground 10 m ahead rises or falls, give or take nine degrees. You may be looking up for the ship, or at
+// your feet, and it is to be there when your eye comes back to the land; on a slope that is up or down the slope.
+// For a link, as the link has it. Letting you out, the most the eye will come to rest at, which it comes down
+// from as far as it must to keep a ship ahead whole in the picture.)
+function berth(d, fwd, shown = 0, lee = false, look = me.pitch) {
+  const R = planet.R, side = cross(fwd, d), back = mul(fwd, -1), left = mul(side, -1);
+  if (shown) { const rise = Math.atan2(groundAt(norm(add(mul(d, R), mul(fwd, 10)))) - groundAt(d), 10); look = clamp(look, Math.min(0, rise) - .15, Math.max(0, rise) + .15); }
+  // the firs round the place, however high over it the ship was when you got out
+  const feet = mul(d, R + groundAt(d)), woods = planet.trees.filter(t => len(sub(t.pos, feet)) < 20);
+  const turn = Math.min(Math.atan(.6 * cam.fx), Math.atan(cam.fx) - Math.atan(.175) - .04), ahead = to => add(mul(fwd, Math.cos(turn)), mul(to, Math.sin(turn)));
+  const round = [back, side, left, norm(add(back, side)), norm(add(back, left))], eye = mul(d, R + floorAt(d) + EYE);
+  // Whoever a link sets down (lee) sees the place as it was sent, with no ship's shade laid over the ground before
+  // them. With the sun behind them and under fifteen degrees up, a ship on the sun's side of them lays its shade
+  // long across that ground, so each place is weighed by how much of it the shade would cover: of thirty points
+  // of the ground ahead, 3 to 26 m off and across the picture, those from which the line to the sun passes
+  // through the hull. Beside them on the side the shade falls away from, and behind on that side, are tried
+  // first, at 6 m and then at 9 m.
+  const sun = sunDir(), high = dot(sun, d), away = dot(sun, side) > 0 ? left : side, half = Math.atan(cam.fx);
+  const long = lee && high > 0 && high < .26 && dot(sun, fwd) < 0;
+  const before = !long ? [] : [3, 5, 8, 12, 18, 26].flatMap(r => [-.8, -.4, 0, .4, .8].map(a => {
+    const g = norm(add(mul(d, R), mul(add(mul(fwd, Math.cos(a * half)), mul(side, Math.sin(a * half))), r)));
+    return mul(g, R + groundAt(g));
+  }));
+  const shaded = c => before.filter(p => { const v = sub(c, p), t = dot(v, sun); return t > 0 && len(sub(v, mul(sun, t))) < 1.5; }).length / 30;
+  const lees = long ? [6, 9].flatMap(far => [[away, far, 0], [norm(add(back, away)), far, 0]]) : [];
+  const out = [...lees, ...round.map(w => [w, 6, 0]), ...round.map(w => [w, 9, 0])], front = (shown < 0 ? [left, side] : [side, left]).map(w => [ahead(w), 10, 1]);
+  let best = null, low = null;
+  for (const [way, far, seen] of shown ? [...front, ...out] : [...out, ...front]) {
+    const spot = norm(add(mul(d, R), mul(way, far))), [centre, lo, hi, bed] = seat(spot, way);
+    const m = matAt(spot), prop = m === TREE || m === CRYSTAL || m === SPIRE;
+    const clear = Math.min(1.9, ...woods.map(t => aside(spot, t.pos) - t.r * 1.2));
+    // (the things to find: the hull and legs reach 1.75 m from the ship's middle, and the fallen stone lies along
+    // the ring, its ends 1.4 m from its place)
+    const onThing = planet.finds.some(f => len(sub(f.pos, feet)) < 40 && (f.what === 'stones'
+      ? Array.from({ length: f.n }, (_, i) => i).some(i => i !== f.skip && aside(spot, stoneAt(f, i)) < (i === f.fallen ? 3.1 : 2.6))
+      : aside(spot, f.pos) < (f.what === 'wreck' ? 4.2 : 2.9)));
+    // (ahead: whether the picture's edge would cut it, and whether the land between hides all but its top)
+    const mid = mul(spot, R + centre), out = seen && (shown || lee) ? framed(eye, fwd, look, mid) : 0, hid = seen && hidden(eye, mid);
+    const cut = seen && (shown || lee ? out > .94 : whole(eye, fwd, look, mid) < 0);
+    // (whoever a link sets down sees the ship in the picture only where it can stand nowhere out of it)
+    const stands = !prop && !onThing && m !== LAVA && !(planet.sea && bed < -.3) && hi - lo <= 2.5 && !hid && !(cut && !shown) && !(lee && seen && best);
+    const score = (clear < 1.9 ? 2.9 - clear / 2.2 : 0) + (hi - lo > 1 ? 1 : 0) + (planet.sea && bed < 0 ? .5 - bed : 0)
+      + (shown ? (seen ? (cut ? .4 * out : 0) : 1.5) : seen * .9) + (long ? 8 * shaded(mid) : 0);
+    if (stands && (!best || score < best.score || (score === best.score && centre < best.centre))) best = { score, centre, spot, way, seen, stands, woods };
+    if (!seen && (!low || centre + (onThing ? 4 : 0) < low.over)) low = { over: centre + (onThing ? 4 : 0), centre: centre + ALOFT, spot, way, seen, stands: false, woods };
+    if (stands && score === 0) break;
+  }
+  return best || low;
+}
+
+// How high the land's skyline stands over level, an angle, for an eye r from the planet's middle over d that
+// looks the way `way` goes: found as nightfall() finds the sun's horizon, from two metres out, the props
+// the height map holds counted in. It is taken across the middle of the picture, along five headings ten
+// degrees apart, as the middle one of the five: one tree or crystal in the way is looked past, and a wood,
+// a mesa or a hillside is not.
+function skyline(d, way, r) {
+  const R = planet.R, side = cross(way, d), rises = [];
+  for (let k = -2; k <= 2; k++) {
+    const w = add(mul(way, Math.cos(k * .175)), mul(side, Math.sin(k * .175)));
+    let rise = -Math.PI / 2;
+    for (let x = 2; x < 520; x *= 1.02) {
+      const a = x / R, h = groundAt(add(mul(d, Math.cos(a)), mul(w, Math.sin(a))));
+      rise = Math.max(rise, Math.atan2((R + h) * Math.cos(a) - r, (R + h) * Math.sin(a)));
+    }
+    rises.push(rise);
+  }
+  return rises.sort((p, q) => p - q)[2];
+}
+
 function land(lee = false) {
-  const why = landing(), d = norm(ship.pos);
+  // (a ship that has come down by itself is seen and heard to settle, and the eye is brought to rest; one that
+  // a link has put here simply stands, and the view is the one the link was taken with)
+  const why = landing(), d = norm(ship.pos), own = ship.setting !== 0;
   ship.setting = 0;
   if (why) return say(why);
   me.dir = d;
@@ -3992,56 +4406,254 @@ function land(lee = false) {
   me.pitch = Math.asin(clamp(dot(ship.fwd, d), -1, 1));
   me.lean = sub(norm(ship.up), d);
   me.fresh = false;
-  // The ship sets down a few steps away: behind you if the ground there is clear and level, otherwise
-  // beside you, ahead, or on one of the diagonals. The hull is a 1.5 m sphere, so it is raised until no
-  // ground under its whole footprint pokes into it (it may sink 10 cm).
-  const side = cross(me.fwd, d);
-  // the firs round the place you are set down, however high the ship was when you got out
-  const feet = mul(d, planet.R + groundAt(d)), woods = planet.trees.filter(t => len(sub(t.pos, feet)) < 20);
-  let best = null;
-  const back = mul(me.fwd, -1), left = mul(side, -1), ways = [back, side, left, me.fwd, norm(add(back, side)), norm(add(back, left)), norm(add(me.fwd, side)), norm(add(me.fwd, left))];
-  // Whoever a link sets down sees the place as it was sent, with no ship's shade laid over the ground ahead. With
-  // the sun behind them and under fifteen degrees up, where a ship behind them, or beside them on the sun's side,
-  // would shade the ground past their feet, it stands beside them if it can (`lee`), on the side its shade falls
-  // away from, or behind on that side.
-  const sun = sunDir(), high = dot(sun, d), away = dot(sun, side) > 0 ? left : side;
-  if (lee && high > 0 && high < .26 && dot(sun, me.fwd) < 0) ways.unshift(away, norm(add(back, away)));
-  for (const way of ways) {
-    const spot = norm(add(mul(d, planet.R), mul(way, 6))), e = norm(cross(spot, way)), g = cross(spot, e);
-    let centre = groundAt(spot) + 1.4, lo = 1e9, hi = -1e9;
-    for (const rr of [.5, .9, 1.2, 1.4, 1.5]) for (let a = 0; a < 16; a++) {
-      const v = add(mul(e, Math.cos(a * Math.PI / 8)), mul(g, Math.sin(a * Math.PI / 8)));
-      const h = groundAt(norm(add(mul(spot, planet.R), mul(v, rr))));
-      centre = Math.max(centre, h + Math.sqrt(2.25 - rr * rr) - .1);
-      lo = Math.min(lo, h); hi = Math.max(hi, h);
-    }
-    // On a tree, crystal or spire is worst. Under a tree's boughs, which reach further out than its cone
-    // in the height map, is next, the worse the further under; then uneven ground. On a tie the lower spot wins.
-    const clear = Math.min(1.9, ...woods.map(t => aside(spot, t.pos) - t.r * 1.2));
-    // nor on one of the things to find: the hull and legs reach 1.75 m from the ship's middle
-    const onThing = planet.finds.some(f => len(sub(f.pos, feet)) < 40 && (f.what === 'stones'
-      ? Array.from({ length: f.n }, (_, i) => i).some(i => i !== f.skip && aside(spot, stoneAt(f, i)) < 2.6)
-      : aside(spot, f.pos) < (f.what === 'wreck' ? 4.2 : 2.9)));
-    const score = ([TREE, CRYSTAL, SPIRE].includes(matAt(spot)) ? 4 : clear < 1.9 ? 2.9 - clear / 2.2 : 0) + (hi - lo > 1 ? 1 : 0) + (onThing ? 3 : 0);
-    if (!best || score < best.score || (score === best.score && centre < best.centre)) best = { score, centre, spot };
-    if (score === 0) break;
-  }
-  ship.pos = mul(best.spot, planet.R + best.centre);
-  ship.face = me.fwd.slice();
-  ship.parked = true;
+  // The eye keeps the ship's heading and comes to rest, in half a second (walk), where the land's skyline lies
+  // two fifths of the way down the picture: level at the least, 22 degrees up at the most. So the first view
+  // on foot shows where the ground ends and the sky begins, and not a wall of hillside.
+  const eye = planet.R + floorAt(d) + EYE, rest = own ? clamp(skyline(d, me.fwd, eye) - .2 * Math.atan(cam.fy), 0, .384) : me.pitch;
+  // the ship sets down a few steps away, its hatch toward you (set down by a link, out of the way of a low sun
+  // behind you: berth())
+  const at = berth(d, me.fwd, 0, lee, rest);
+  ship.pos = mul(at.spot, planet.R + at.centre);
+  ship.face = norm(sub(d, mul(at.spot, dot(d, at.spot))));
+  ship.parked = at.stands; ship.aloft = !at.stands;
+  ship.coming = me.rest = null;
+  ship.down = at.stands ? null : { at: time, heard: true };
   mode = 'walk';
+  if (!own) return;
+  // (a ship standing ahead stays whole in the picture: the eye comes to rest no higher than leaves its pads in it)
+  me.rest = at.seen ? whole(mul(d, eye), me.fwd, rest, mul(at.spot, planet.R + at.centre)) : rest;
+  // It lets you out just over the ground and comes down the last metre onto its pads where it parks, half a
+  // second later: seen, if you look (drawScene), and heard (soundTick).
+  if (at.stands) ship.down = { at: time + .55, from: 1.1, speed: 2, heard: false };
+  hatch();
+}
+
+// The highest ground within a few metres of the place under d, as the ray march's maps of high ground hold
+// it: the highest of a block of texels and the eight blocks round it. The finest map serves over the middle
+// of a cube face, where its blocks are 4 m wide; toward the corners they narrow to less than the hull's reach,
+// and the next map is read, whose blocks are twice as wide.
+const highAt = d => {
+  const [f, u, v] = cubeUV(d), a = (2 * u + 1) / S - 1, b = (2 * v + 1) / S - 1, level = 1 + a * a + b * b > planet.R / 270 ? 1 : 0, size = TB << level, n = S / size;
+  return planet.tops[level][f][(clamp(Math.floor((v + .5) / size), 0, n - 1) * n + clamp(Math.floor((u + .5) / size), 0, n - 1)) * 2];
+};
+// How far from the planet's middle the ship's middle has to be over a, on its way toward b, to clear everything
+// there and ahead: the high ground near each metre of the way for 160 m, less half a metre for every metre
+// it is still off, so the ship rises to meet a hill or a spire and does not jump it; and 1.5 m more for
+// its hull and legs. The metres are counted back from b, so the places looked at stay where they are as the
+// ship comes on, and what each of them asks for comes up evenly and not a step at a time.
+function clearOf(a, b) {
+  const R = planet.R, far = Math.acos(clamp(dot(a, b), -1, 1)) * R, side = sub(b, mul(a, dot(a, b)));
+  let need = highAt(a);
+  if (len(side) > 1e-12) {
+    const way = norm(side);
+    for (let x = far - Math.floor(far); x < Math.min(far + 2, 160); x++) need = Math.max(need, highAt(add(mul(a, Math.cos(x / R)), mul(way, Math.sin(x / R)))) - .5 * x);
+  }
+  return R + need + 1.5;
+}
+
+// The same on the last of the way, where the ship comes in lower than those maps would let it, from the ground
+// as it is. Two answers. How far out keeps its pads over the ground under its hull at a, and its sides clear of
+// what stands within half a metre of them. And the most of that and of the same for the ground on toward b,
+// less a metre for every metre that is still off: metre by metre for 8 m, and from there to 40 m by the maps
+// of high ground again, which is as far as anything it could meet there stands tall. Here too the metres
+// are counted back from b.
+function footing(a, b) {
+  const R = planet.R, far = Math.acos(clamp(dot(a, b), -1, 1)) * R, side = sub(b, mul(a, dot(a, b))), way = len(side) > 1e-12 ? norm(side) : a;
+  const over = x => {
+    const q = add(mul(a, Math.cos(x / R)), mul(way, Math.sin(x / R)));
+    if (x > 8) return highAt(q) + 1.4;
+    let top = groundAt(q) + 1.4;
+    const [e, g] = levelAt(q);
+    for (const rr of [.5, .9, 1.2, 1.5, 1.8, 2.1]) for (let k = 0; k < 16; k++) {
+      const v = add(mul(e, Math.cos(k * Math.PI / 8)), mul(g, Math.sin(k * Math.PI / 8)));
+      top = Math.max(top, groundAt(norm(add(mul(q, R), mul(v, rr)))) + (rr > 1.6 ? .3 : 1.4));
+    }
+    return top;
+  };
+  const under = over(0);
+  let ahead = under;
+  for (let x = far - Math.floor(far); x <= Math.min(far, 40); x++) ahead = Math.max(ahead, over(x) - x);
+  return [R + under, R + ahead];
+}
+// Nor are a fir's boughs, which reach further out than the cone the map holds for it: 1.2 times as far and
+// .45 m more at the foot, drawn in to nothing at the top. Over d the ship keeps its pads over the boughs of
+// the firs by the place it makes for (woods).
+const overFirs = (d, woods) => woods.reduce((need, t) => {
+  const wide = 1.2 * t.r + .45, off = aside(d, t.pos) - 1.5;
+  return off < wide ? Math.max(need, len(t.pos) + t.h * (1 - Math.max(off, 0) / wide) + 1.35) : need;
+}, -1e9);
+// The things to find are not in the height map either. Each standing stone, the wreck and the cairn is a post,
+// and over d the ship keeps its middle 1.5 m over the top of any it is within reach of, a metre less for every
+// metre further off. (A stone reaches 0.9 m from its place, leaning, and stands up to 3.7 m; the stone set
+// upright on the cairn's top stands 1.33 m over its foot.)
+function posts(d) {
+  let need = -1e9;
+  const post = (at, wide, tall) => { need = Math.max(need, len(at) + tall + 1.5 - Math.max(0, aside(d, at) - wide - 1.75)); };
+  for (const f of planet.finds) {
+    if (dot(f.dir, d) < Math.cos(60 / planet.R)) continue;
+    if (f.what === 'stones') for (let i = 0; i < f.n; i++) { if (i !== f.skip) post(stoneAt(f, i), .9, 3.7); }
+    else post(f.pos, f.what === 'wreck' ? 2.1 : 1.1, f.what === 'wreck' ? 2.3 : 1.4);
+  }
+  return need;
+}
+
+// Near enough the ship to board it: within 15 m of it, measured level at your own height, however far above or
+// below you it stands or holds, so that one come down at the foot of the cliff you stand on, or holding there,
+// can still be boarded.
+const beside = () => Math.acos(clamp(dot(me.dir, norm(ship.pos)), -1, 1)) * len(cam.pos) < 15;
+// the side of you the ship is on: 1 to your right, -1 to your left
+const sideOf = () => (dot(ship.pos, cross(me.fwd, me.dir)) < 0 ? -1 : 1);
+
+// f on foot, away from the ship: it comes to you. It lifts off where it stands, flies over low and sets down
+// by you: ahead and to one side, the side it comes from, where you see it come down; or wherever else near you
+// it can stand (berth); or it holds in the air beside you where no ground will bear it. That takes under three
+// seconds from close by and never more than eight from the far side of the planet; walk on meanwhile and it
+// follows. come() flies it, a frame at a time, from walk().
+function call() {
+  const s = ship, far = len(sub(s.pos, cam.pos)), T = 2 + 6 * far / (far + 150), shown = sideOf(), at = berth(me.dir, me.fwd, shown);
+  s.face = s.face || me.fwd.slice();
+  // (lift, set: the seconds it takes to rise off its pads and to come down onto them. go: when it moved off;
+  // flown: how much of the way it has behind it. high: how far out it flies, over: how much of that is to
+  // spare where it flies high, and floor: how far out it has to keep while it moves; goal, rise: what high is
+  // making for and how fast it is getting there; come() works those out as it sets out. held: how far out you
+  // are keeping it, being under it, or how far out it still is on its way back from that. to: the place it
+  // is making for; by, fwd, shown: where the one it will set down at was looked for from, the way you faced
+  // then and the side it was to be on; was, pace: where you were a frame ago and how fast you walk.)
+  s.coming = { t: 0, T, lift: clamp(.18 * T, .5, 1.1), set: clamp(.25 * T, .8, 1.4), from: len(s.pos), at, to: at.spot, by: mul(me.dir, planet.R), fwd: me.fwd.slice(), shown, go: null, flown: 0,
+    slow: 1 + smooth(60, 400, far), over: 2.5, high: null, goal: 0, rise: 0, floor: Infinity, held: 0, vel: [0, 0, 0], was: cam.pos.slice(), pace: [0, 0, 0] };
+  s.parked = s.aloft = false;
+  s.down = null;
+}
+
+// One frame of the ship's flight to you. Three things overlap in it. It rises from where it stood to its
+// height for the way. It crosses, once it is clear of what stands round it: slowly at first, fastest in the
+// middle and braking long into the end, the longer the further it had to come, so from far off it is over
+// the horizon and slowing by the time you see its lamps; each frame it flies a share of what is left of the
+// way to the place by you, wherever that has got to. And it comes down: the last 30 m or so along a slope of
+// one in three to a metre over the place, as low as the ground under it and ahead of it lets it (footing),
+// and from there onto its pads, slower the lower it is, meeting the ground at a little over a metre a second.
+// Until then it keeps over everything under it and ahead of it (clearOf, posts), by 2.5 m and a little more
+// the faster it goes. How far out it flies rises to what is ahead as something sprung does and sinks at a
+// glide, so a tree or a mesa in the way lifts it and does not toss it. It passes no lower than 3 m over your
+// head, and never comes down on you: if you are under it when its time is up it holds there. Once it is
+// coming down you cannot walk in under it, any more than under the parked ship (walk).
+function come(dt) {
+  const s = ship, c = s.coming, R = planet.R, d = norm(s.pos);
+  if (!(dt > 0)) return;
+  const t = c.t += dt;
+  // Walk on and it follows, and turn to watch it come and it still comes down before you. It makes for where
+  // you will be when it gets there, at the pace you are going now, and the place to set down by that is looked
+  // for again whenever that has moved a couple of steps or you have turned a fifth of the picture's width,
+  // until it is about to come down. (The side it is to stand on is its own side then, unless it is nearly
+  // over you, where that changes from one moment to the next.) When the place changes, what the ship makes
+  // for goes over to it in a third of a second, so it swings round to it and does not dart; and all the way
+  // over by the time it comes down, so it comes down on the place and not beside it.
+  c.pace = mix3(c.pace, mul(sub(cam.pos, c.was), 1 / dt), 1 - Math.exp(-dt * 4));
+  c.was = cam.pos.slice();
+  const then = norm(add(cam.pos, mul(c.pace, c.T - t))), by = mul(deep(then) ? me.dir : then, R);
+  if (t < c.T - c.set - .5 && (len(sub(by, c.by)) > 2 || dot(me.fwd, c.fwd) < .94)) {
+    if (aside(me.dir, s.pos) > 12) c.shown = sideOf();
+    c.at = berth(norm(by), me.fwd, c.shown); c.by = by; c.fwd = me.fwd.slice();
+  }
+  const to = c.to = norm(mix3(c.to, c.at.spot, 1 - Math.exp(-dt * (3 + 20 * smooth(c.T - c.set - .5, c.T - c.set, t))))), rest = R + c.at.centre;
+  if (c.go === null && t >= .3 * c.lift && len(s.pos) >= c.floor - .05) c.go = t;
+  let here = d;
+  if (c.go !== null) {
+    // (once the way is flown, what is left of a place that moved late is closed a share at a time)
+    const y = clamp((t - c.go) / Math.max(c.T - .85 * c.set - c.go, 1e-3), 0, 1), flown = 1 - (1 - y * y * (3 - 2 * y)) ** c.slow;
+    const side = sub(to, mul(d, dot(d, to))), a = Math.acos(clamp(dot(d, to), -1, 1)) * (y < 1 ? (flown - c.flown) / Math.max(1 - c.flown, 1e-9) : 1 - Math.exp(-dt * 8));
+    if (len(side) > 1e-12) here = norm(add(mul(d, Math.cos(a)), mul(norm(side), Math.sin(a))));
+    c.flown = flown;
+  }
+  const speed = len(sub(here, d)) * R / dt, left = Math.acos(clamp(dot(here, c.at.spot), -1, 1)) * R;
+  const clear = Math.max(clearOf(here, to), posts(here)), cone = rest + 1 + .3 * left;
+  c.over += (2.5 + .04 * speed - c.over) * (1 - Math.exp(-dt * 6));
+  let aim = clear + c.over, floor = clear, low = cone < aim;
+  if (low) {
+    const [under, ahead] = footing(here, to), firs = overFirs(here, c.at.woods);
+    aim = Math.max(posts(here), firs + .3, Math.min(aim, Math.max(cone, ahead + .6 + .13 * speed)));
+    floor = Math.max(firs, Math.min(clear, Math.max(under, posts(here))));
+  }
+  // (over you it flies no lower than 3.2 m over your eye. It makes for a little more than that, and comes up
+  // to it from 9 m off, or from as much further off as you and it close in the moment its height is behind
+  // what it makes for: so it is up there before it is over you, on a hillside or a summit too)
+  const off = len(sub(here, me.dir)) * R, head = R + me.h + EYE + 3.2;
+  aim = Math.max(aim, head + .3 - .6 * Math.max(0, off - 3.5 - 3 * (speed + len(c.pace)) / (12 + .12 * speed)));
+  // (as it sets out: how far out it flies at first, and the time it takes to rise there, at 14 m/s or so)
+  if (c.high === null) { c.high = c.goal = aim; c.floor = floor; c.lift = clamp(Math.max(c.lift, (aim - c.from) / 14), .5, 1.1); }
+  // (flying high, what it has to keep over comes up no faster than 20 m/s and its own speed: a spire that
+  // comes into its way as the place it makes for moves lifts it quickly, and does not throw it. Coming in
+  // low it is the ground itself, and it keeps over that whatever it takes.)
+  c.floor = floor > c.floor && !low ? Math.min(floor, c.floor + (20 + speed) * dt) : floor;
+  // (what it makes for goes up at once and comes down at a glide; it follows as something sprung does, setting
+  // off and arriving gently, the quicker the faster it flies)
+  c.goal = aim > c.goal ? aim : Math.max(aim, c.goal - (3 + .25 * speed) * dt);
+  const w = 12 + .12 * speed, short = c.high - c.goal, push = (c.rise + w * short) * dt, damp = Math.exp(-w * dt);
+  c.high = c.goal + (short + push) * damp;
+  c.rise = (c.rise - w * push) * damp;
+  if (c.high < c.floor) { c.high = c.floor; c.rise = Math.max(c.rise, 0); }
+  let r = c.from + (c.high - c.from) * smooth(0, c.lift, t);
+  if (c.go !== null) r = Math.max(r, c.floor);
+  const y = clamp((t - c.T + c.set) / c.set, 0, 1);
+  if (y > 0) {
+    // (the last of the way down: level off the height it came in at, and into the ground at 1.2 m/s; but
+    // not while it is still short of the place, and no lower than it could stand where it is)
+    const drop = r - rest, e = clamp(1.2 * c.set / Math.max(drop, .1), 0, 1.5), down = rest + drop * (1 + y * y * (2 * y - 3) - e * y * y * (y - 1));
+    r = Math.max(down, left < 1.5 ? R + seat(here, c.at.way)[0] + (c.at.stands ? 0 : ALOFT) : c.floor);
+  }
+  // (Nor does it come down on you. Flying, it is over your head while any of it is within reach of you, 3.5 m
+  // from its middle. Coming down onto its place it stands in your way as it does parked (walk); if you are
+  // under it all the same, by that same measure, it stops and comes up over your head again, at 6 m/s. Let go
+  // of, it does not drop: it sinks back to its own way down at 8 m/s, slower as it nears that, and once there
+  // nothing is left of having been kept up.)
+  const under = aside(me.dir, s.pos) < 1.9;
+  const keep = y > 0 ? (under ? Math.min(head, Math.max(r, len(s.pos)) + 6 * dt) : 0) : off < 5.5 ? head - 8 * smooth(3.5, 5.5, off) : 0;
+  c.held = Math.max(keep, c.held > r ? c.held - Math.min(8, 1.2 + 4 * (c.held - r)) * dt : 0);
+  if (c.held > r) r = c.held; else c.held = 0;
+  const pos = mul(here, r);
+  c.vel = mul(sub(pos, s.pos), 1 / dt);
+  s.pos = pos;
+  // It faces the way it flies; coming down, its hatch comes round to you.
+  const level = v => sub(v, mul(here, dot(v, here))), flew = level(c.vel), face = norm(level(s.face));
+  let turn = y > 0 || len(flew) < 2 ? level(me.dir) : flew;
+  if (len(turn) < 1e-6 || dot(norm(turn), face) < -.999) turn = cross(here, face);
+  s.face = lean(face, norm(turn), Math.min(Math.acos(clamp(dot(face, norm(turn)), -1, 1)), 3 * dt));
+  if (t < c.T) return;
+  // (let go of in its last moment over its place, it takes the moment more that it needs to come down)
+  if (c.held && !under && c.at.stands && left < .6 && t < 8) return;
+  s.coming = null;
+  if (c.at.stands && r <= rest + .4 && left < .6) {
+    s.pos = mul(c.at.spot, rest);
+    s.parked = true;
+    s.down = { at: time, from: 0, speed: 1.2, heard: false };
+  } else {
+    s.aloft = true;
+    s.down = { at: time, heard: true };
+  }
+}
+
+// How far out of its place the ship is drawn, in metres up. Coming down by itself it settles: the last of the
+// way onto its pads at the speed it has, then its legs take that up, giving a hand's breadth under its weight,
+// and bring it back up over a second. Holding in the air it sways a hand's breadth, from where it came to hold.
+function settled() {
+  const s = ship, age = s.down ? time - s.down.at : 9;
+  if (s.aloft) return .05 * Math.sin(age * 1.7) + .02 * Math.sin(age * 4.1);
+  return age < 0 ? Math.min(-age * s.down.speed, s.down.from) : age < 1.5 ? -s.down.speed * age * Math.exp(-age / .16) : 0;
 }
 
 function board() {
-  const far = len(sub(cam.pos, ship.pos));
-  if (far > 15) say('ship recalled', 2, true);
+  // (a ship on its way is waited for; one that stands or holds out of reach is called)
+  if (ship.coming) return;
+  if (!beside() && (ship.parked || ship.aloft)) return call();
   ship.pos = mul(me.dir, planet.R + me.h + EYE + .2);
   ship.fwd = norm(cam.fwd); ship.up = me.dir; ship.vel = mul(me.dir, 8);
-  ship.parked = false;
+  ship.parked = ship.aloft = false;
+  ship.down = me.rest = null;
   ship.borne = false;   // nothing holds it up yet: that was the flight before
   ship.setting = 0;
   mode = 'fly';
-  if (far < 15 && surveyed()) liftOff();
+  hatch();
+  if (surveyed()) liftOff();
 }
 
 // ---- a link to a moment
@@ -4102,7 +4714,7 @@ function arrive(at) {
   ship.pos = mul(d, planet.R + high);
   [ship.fwd, ship.up] = lookFrom(d, heading, pitch, walking ? 0 : roll);   // (on foot nothing is rolled)
   ship.vel = [0, 0, 0];
-  Object.assign(ship, { parked: false, borne: false, setting: 0, turn: 0, guide: null, leaving: null });
+  Object.assign(ship, { parked: false, borne: false, setting: 0, turn: 0, guide: null, leaving: null, coming: null, aloft: false, down: null });
   cam.pos = ship.pos; cam.fwd = ship.fwd; cam.up = ship.up;
   mode = 'fly';
   // where snow falls only over snow and ice, it is falling already for whoever arrives over them
@@ -4271,6 +4883,17 @@ let outside, hull;
 //   SNOW_HUSH    the pitch, in Hz, that falling snow dulls everything outside down to in the thick of a spell
 //                (at 0 it dulls nothing)
 const BEAM_NOTE = .012, CHORD_SWING = .15, FIR_SOUGH = .016, ICE_SONG = .04, VEIN_ROAR = .11, INSECT_SONG = 0, SNOW_HUSH = 5000;
+// And the ship's own sounds, each by its one number in the same way:
+//   HUM        its drive, heard from inside
+//   SHIP_OUT   its drive heard from outside, on foot: the ship coming to your call, holding in the air by you,
+//              winding down on its pads
+//   PAD_THUMP  its pads taking its weight
+//   HATCH      the hatch, as you step out and as you board
+const HUM = .07, SHIP_OUT = .08, PAD_THUMP = .8, HATCH = .2;
+// The drive: its three voices and the two filters they go through, one after the other; how loud it is from
+// outside and the side it is on there; how far it has run up (0 stopped, 1 running), how hard it is working,
+// and the moment of the game's clock these were last brought up to
+const drive = { saws: [], bands: [], out: null, pan: null, spin: 0, power: 0, at: 0 };
 const pulsed = [0, 0, 0, 0, 0];   // the last pulse of each signal's beam that was seen to leave its foot
 // The surf you hear: how loud it is for how near the shore is, the swell and fall of each wave on that, the side
 // it is on; when the shore was last looked for and where it was, the last wave that has been heard to break, and
@@ -4313,16 +4936,30 @@ function startAudio() {
   src.connect(place.firsBand).connect(place.firs).connect(outside);
   src.start();
 
-  const lp = ac.createBiquadFilter();
-  lp.type = 'lowpass'; lp.frequency.value = 150;
+  // The ship's drive: two voices a hair apart, the second half as strong, which beat every two seconds or
+  // so, and one an octave over them, through a filter that is nearly shut while it idles: two of them in a
+  // row, so that what lies over its pitch falls away steeply and leaves the wind its own. soundTick puts the
+  // voices on the world's root, opens the filter as the drive works, and winds them up and down. From inside
+  // it goes straight to the ear; from outside it is one of the sounds of the place, on the side the ship is on.
+  drive.bands = [0, 1].map(() => {
+    const f = ac.createBiquadFilter();
+    f.type = 'lowpass'; f.frequency.value = 150; f.Q.value = 0;
+    return f;
+  });
   hum = ac.createGain();
   hum.gain.value = 0;
-  for (const f of [48, 48.5, 96.4]) {
-    const o = ac.createOscillator();
-    o.type = 'sawtooth'; o.frequency.value = f;
-    o.connect(lp); o.start();
-  }
-  lp.connect(hum).connect(master);
+  drive.saws = [[1, 1], [1.0104, .5], [2.0083, 1]].map(([k, part]) => {
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = 'sawtooth'; o.frequency.value = 48 * k; o.k = k;
+    g.gain.value = part;
+    o.connect(g).connect(drive.bands[0]); o.start();
+    return o;
+  });
+  drive.bands[0].connect(drive.bands[1]).connect(hum).connect(master);
+  drive.out = ac.createGain();
+  drive.out.gain.value = 0;
+  drive.pan = ac.createStereoPanner();
+  drive.bands[1].connect(drive.out).connect(drive.pan).connect(outside);
 
   // the surf: the wind's noise again, slower and duller, its loudness by the shore's distance times the swell and
   // fall of each wave, placed on the shore's side (soundTick)
@@ -4572,6 +5209,30 @@ function spit(vol, pan) {
   s.start(0, Math.random() * 1.9); s.stop(ac.currentTime + .04);
 }
 
+// The hatch, as you step out and as you board: a knock through the hull as it unlatches or shuts and, where
+// there is air, a breath of it through the opening. The breath is one of the sounds outside, and the hatch is
+// what opens those to the ear and shuts them in, in the same tenth of a second (soundTick): so it is heard
+// to open, or to be shut in.
+function hatch() {
+  if (!HATCH || !ac || ac.state !== 'running' || !document.hasFocus()) return;
+  puff(110, 1.1, HATCH, .004, .11, master);
+  if (planet.atmo) puff(900, .6, HATCH * .4, .05, .28);
+}
+// The ship's pads taking its weight, `far` metres off: a low thud with a shorter knock over it, where there is
+// air to carry them, from the side the ship is on; and under them what comes through the ground to your boots.
+function thump(far) {
+  if (!PAD_THUMP || !ac || ac.state !== 'running' || !document.hasFocus()) return;
+  const near = 1 / (1 + far / 10);
+  if (planet.atmo) {
+    const p = ac.createStereoPanner();
+    p.pan.value = Math.sin(bearing(ship.pos)) * .8;
+    p.connect(outside);
+    puff(80, .8, PAD_THUMP * near, .006, .32, p);
+    puff(260, 1.2, PAD_THUMP * .35 * near, .003, .09, p);
+  }
+  puff(70, .8, PAD_THUMP * .5 * near, .01, .3, master);
+}
+
 function mute() {
   muted = !muted;
   if (ac) master.gain.setTargetAtTime(muted ? 0 : .6, ac.currentTime, .2);
@@ -4589,8 +5250,8 @@ function ease(p, v, t, k) {
 // wind's with them when the page is no longer the one looked at, or its picture is lost.
 function lull(all) {
   if (!ac) return;
-  for (const g of [place.note, place.firs, place.veins]) ease(g.gain, 0, ac.currentTime, .3);
-  for (const g of [surf.level, ...(all ? [hum, wind] : [])]) g.gain.setTargetAtTime(0, ac.currentTime, .3);
+  for (const g of [place.note, place.firs, place.veins, drive.out, ...(all ? [hum] : [])]) ease(g.gain, 0, ac.currentTime, .3);
+  for (const g of [surf.level, ...(all ? [wind] : [])]) g.gain.setTargetAtTime(0, ac.currentTime, .3);
 }
 
 // How thick the air is h metres over the datum, as the sky is drawn with it: 1 at the datum, less by a factor e
@@ -4767,7 +5428,40 @@ function soundTick() {
   wind.gain.setTargetAtTime(blow.level * quiet, t, lag);
   windBand.frequency.setTargetAtTime(blow.hz, t, lag);
   ease(windBand.Q, blow.q, t, lag);
-  hum.gain.setTargetAtTime(mode === 'fly' ? (.1 + Math.min(speed / 200, 1) * .25) * quiet : 0, t, .4);
+  // The ship's drive. It hums on the world's own root: the two low voices on it, in whichever octave brings
+  // them nearest 48 Hz, and the third an octave up. How loud it is goes by how hard it works, not by how fast
+  // the ship goes: by the hand on it, as fly() takes the push; all it has on a climb to orbit and flying to a
+  // call; half setting down. Idling it is low and dull. Under thrust it comes up a little and its filter
+  // opens, so that most of what is added is something a small speaker can play; the faster the ship goes the
+  // further the filter opens, and that is all the speed does. Stopped on its pads it winds down, sinking as it
+  // fades, and winds up again as you board.
+  const since = clamp(time - drive.at, 0, .1), root = 55 * 2 ** (planet.key / 12), out = mode === 'walk';
+  drive.at = time;
+  const hand = Math.min(Math.hypot(held('w') - held('s') - stick.y, ship.guide ? 0 : held('d') - held('a') + stick.x, ship.guide ? 0 : held(' ') - held('c')), 1);
+  const work = out ? (ship.coming ? 1 : .4) : mode !== 'fly' ? 0 : ship.leaving ? 1 : ship.setting > 0 ? .5 : hand * (held('shift') ? 1.25 : 1);
+  const runs = mode === 'fly' || out && !!(ship.coming || ship.aloft || ship.down && time < ship.down.at);
+  drive.spin += ((runs ? 1 : 0) - drive.spin) * (1 - Math.exp(-since * (runs ? 5 : 1.6)));
+  drive.power += (work - drive.power) * (1 - Math.exp(-since * (work > drive.power ? 8 : 3)));
+  // From outside it is one of the sounds of the place: on the side the ship is on, fainter with distance and
+  // gone by 350 m, and higher while it is coming at you, by its speed toward you against the speed of sound,
+  // as a passing engine is: it sinks to its own pitch as the ship slows over you. No air, nothing to hear.
+  const away = len(sub(ship.pos, cam.pos)), reach = out && planet.atmo ? smooth(350, 150, away) / (1 + away / 20) : 0;
+  const flown = out && ship.coming ? ship.coming.vel : null, closing = flown && away > 1 ? clamp(dot(flown, sub(cam.pos, ship.pos)) / away, -70, 70) : 0;
+  const cents = 1200 * Math.log2((.45 + .55 * drive.spin) * 343 / (343 - closing));
+  for (const o of drive.saws) {
+    ease(o.frequency, (root > 68 ? root / 2 : root) * o.k, t, .05);
+    ease(o.detune, cents, t, .03);
+  }
+  const pitch = 150 + Math.min(drive.power, 1) * (190 + 180 * Math.min((flown ? len(flown) : speed) / 200, 1));
+  for (const f of drive.bands) ease(f.frequency, pitch, t, .08);
+  ease(hum.gain, mode === 'fly' ? HUM * drive.spin * (.7 + .3 * drive.power) * quiet : 0, t, mode === 'fly' || out ? .1 : .4);
+  ease(drive.out.gain, SHIP_OUT * drive.spin ** 1.5 * reach * (.7 + .3 * drive.power) * quiet, t, .1);
+  if (reach) drive.pan.pan.setTargetAtTime(Math.sin(bearing(ship.pos)) * .8 * Math.min(away / 3, 1), t, .1);
+  // its pads take its weight
+  if (ship.down && !ship.down.heard && time >= ship.down.at) {
+    ship.down.heard = true;
+    if (out && time - ship.down.at < .2) thump(away);
+  }
   // From inside the ship what is outside comes through the hull, dull and half as loud: the hatch opens and
   // shuts it in a tenth of a second. On foot nothing is in the way, but falling snow dulls it a little, by
   // how thickly it falls.
@@ -5046,14 +5740,26 @@ function drawScene() {
   gl.uniform4f(u.uGiant, ...(gt ? gt.dir : [0, 1, 0]), gt ? gt.size : 0);
   gl.uniform4f(u.uGiantB, ...(gt ? gt.axis : [0, 1, 0]), gt ? gt.seed : 0);
   gl.uniform3fv(u.uGiantCol, gt ? gt.cols.flat() : new Array(9).fill(0));
-  gl.uniform4f(u.uShip, ...ship.pos, ship.parked ? 1 : 0);
+  // The ship, and how it is seen: 1 standing on its legs, 2 with the eye in it, which draws no hull but still
+  // throws its shadow, 3 in the air by itself, drawn with its lamps lit and its engine burning: coming to your
+  // call, holding where it found no ground to stand on, or coming down its last metre after it let you out. Just
+  // set down it is a little over 1, back to 1 in a second and a half as its drive winds down: the bell is still
+  // hot. It is drawn where it is seen to be (settled: how far it is off its place as it settles or holds).
+  const off = settled(), air = ship.coming || ship.aloft || ship.parked && ship.down && time < ship.down.at;
+  const hot = ship.parked && ship.down && time >= ship.down.at ? clamp(1 - (time - ship.down.at) / 1.5, 0, 1) : 0;
+  gl.uniform4f(u.uShip, ...(off ? mul(ship.pos, 1 + off / len(ship.pos)) : ship.pos), air ? 3 : ship.parked ? 1 + .4 * hot : mode === 'fly' ? 2 : 0);
   gl.uniform3fv(u.uShipFwd, ship.face || [0, 0, 1]);
-  // the things to find, when near enough to make out
+  // the things to find, when near enough to make out: each kind has its own place, the stones, the wreck, the cairn
   const finds = new Float32Array(12), findsB = new Float32Array(12);
-  p.finds.forEach((f, i) => {
+  p.finds.forEach(f => {
     if (len(sub(f.pos, cam.pos)) > 700) return;
-    finds.set([...f.pos, f.what === 'stones' ? 1 : f.what === 'wreck' ? 2 : 3], i * 4);
-    findsB.set([...f.face, f.what === 'stones' ? f.n * 16 + f.skip : 0], i * 4);
+    const k = f.what === 'stones' ? 0 : f.what === 'wreck' ? 1 : 2;
+    finds.set([...f.pos, k + 1], k * 4);
+    // (One number more. After the point, how high the ring's fallen stone lies, or the tank torn from the wreck:
+    // from 0 for a metre under the thing's middle to 1 for a metre over. Before the point, for the ring, 16 times
+    // its places plus the gap's place.)
+    const lies = clamp(((f.lie || 0) + 1) / 2, .02, .98);
+    findsB.set([...f.face, f.what === 'stones' ? f.n * 16 + f.skip + lies : lies], k * 4);
   });
   gl.uniform4fv(u.uFind, finds);
   gl.uniform4fv(u.uFindB, findsB);
@@ -5158,7 +5864,7 @@ const HELP = [
   ['space c', 'up and down, jump'],
   ['q e', 'roll'],
   ['shift', 'boost, run'],
-  ['f', 'land, or board the ship'],
+  ['f', 'land, board or call the ship'],
   ['tab', 'chart of the planet'],
   ['n', 'next planet'],
   ['t', "today's world, the same for everyone"],
@@ -5222,7 +5928,7 @@ function drawText() {
   // next to it, the one key that does something here and now
   const hint = !playing ? '' : !touched && document.pointerLockElement !== canvas ? 'click to steer'
              : mode === 'fly' ? (ship.setting > 0 ? 'setting down' : ship.leaving ? 'lifting off' : ship.guide && !touched ? 'w dive' : landing() ? '' : 'f land')
-             : len(sub(cam.pos, ship.pos)) < 15 ? (surveyed() ? 'f lift off' : 'f board') : 'f call ship';
+             : ship.coming ? 'ship coming' : beside() ? (surveyed() ? 'f lift off' : 'f board') : 'f call ship';
   // [text, side, importance]: on a narrow screen the least important parts are left out
   let parts = [[ui.note, 0, 9]];
   if (mode !== 'loading') {
@@ -5342,9 +6048,10 @@ function drawChart(cols, bar) {
   // white, not the accent: that is the signals' own colour
   const shown = p.finds.filter((f, i) => f.got || i < signals);
   for (const f of shown) mark(f.dir, f.got ? '*' : '?', f.got ? 2 : 1);
-  if (ship.parked) mark(norm(ship.pos), '&', 1);
+  const out = ship.parked || ship.coming || ship.aloft;
+  if (out) mark(norm(ship.pos), '&', 1);
   put(c0, r0, '@', 1);
-  const key = ['@ you', ship.parked && '& ship', signals < p.beacons.length && '! signal', signals && 'x read', shown.some(f => !f.got) && '? unknown', shown.some(f => f.got) && '* found'].filter(Boolean);
+  const key = ['@ you', out && '& ship', signals < p.beacons.length && '! signal', signals && 'x read', shown.some(f => !f.got) && '? unknown', shown.some(f => f.got) && '* found'].filter(Boolean);
   // on one line if it fits, on more if not
   const lines = [];
   for (const k of key) {
@@ -5451,8 +6158,8 @@ async function newPlanet(seed, at) {
     planet.beacons.forEach((b, i) => { b.got = sig[i] === '1'; });
     planet.finds.forEach((f, i) => { f.got = fnd[i] === '1'; });
     signals = planet.beacons.filter(b => b.got).length;
-    ship.parked = false;
-    ship.leaving = null;
+    ship.parked = ship.aloft = false;
+    ship.leaving = ship.coming = ship.down = me.rest = null;
     ui.until = 0;
     try { history.replaceState(null, '', '?seed=' + encodeURIComponent(seed)); } catch (e) { /* some browsers refuse on file:// */ }
     mode = 'title';

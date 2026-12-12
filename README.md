@@ -13,27 +13,38 @@ You start in orbit. Every planet has five signals on the ground, visible as beam
 colour none of its ground has (a world that is almost all ocean may have fewer). Fly down to one, land, and walk into it:
 a signal only counts on foot. Hold `W` and the ship dives, levels out and skims the land. At a ringed world
 it takes itself down through the wide gap in the ring and in under it, until you first turn the nose.
+Low over the land by day the ship's shadow runs along with it, and comes up to meet it as it sets down.
 The status line at the bottom says how far the next signal is and which way to turn, and names
-the key that does something where you are, such as `f land` once you are low enough. With the
-sound on, the signals you have not read call out from a few hundred metres, louder as you come
+the key that does something where you are, such as `f land` once you are low enough. The ship sets
+down a few steps from where it lets you out, behind you or to one side with its hatch toward you,
+and as you step out the eye comes up to the skyline, so the first thing you see on foot is the land
+and where it ends. Walk off, press `F`, and the ship comes to you: it lifts off where it stands,
+flies over low with its lamps lit and comes down before you, a little to one side, or wherever near
+you the ground will bear it; in under three seconds from close by and never more than eight from the
+far side of the planet. Where none will, on a reef or at the foot of a cliff, it holds in the air by
+you instead.
+With the sound on, the signals you have not read call out from a few hundred metres, louder as you come
 closer and in the ear on their side. Each call is a pulse of the beam's light, heard as much later
 as sound takes to come that far, so a beam across a valley is seen to pulse and then heard. Each one
 read rings its note and then holds it in the planet's drone, so the chord fills out as you go and the
 fifth completes it; inside a beam you have read, its note swells with each pulse.
 
-A world with every signal read lets you go. Board the ship from beside it (`f lift off`) and it climbs
-by itself, in ten seconds or so, back to the orbit you started in, through the ring again where the ring
-is in the way; the five beams stand round the world there, burning together, and the chord swells and
-sinks with them. Steer or thrust on the way up and the ship is yours again.
+A world with every signal read lets you go. Board the ship from beside it (`f lift off`; call it
+first if it is far off) and it climbs by itself, in ten seconds or so, back to the orbit you started
+in, through the ring again where the ring is in the way; the five beams stand round the world there,
+burning together, and the chord swells and sinks with them. Steer or thrust on the way up and the
+ship is yours again.
 
 Every planet also has one landform of its own kind: an atoll in the open sea, a lake in a ring of
 hills, a canyon through the desert, a rift in the ice that glows from inside, a volcano with a lake
 of lava, a grove of giant trees, or a great basin on an airless moon.
 
 There is a little more to find. The first signals you read each mark a place on the chart (`tab`)
-where something else stands, three at most: a ring of stones, the wreck of a lander, a cairn on the
-planet's highest ground. They count for nothing; they are there to be walked up to. The rest is
-looking around.
+where something else stands, three at most: a ring of standing stones, no two alike and one of them
+fallen, with a gap that faces the place where the sun comes up there, and shadows that reach across
+the ring at the ends of the day; the wreck of a lander like your own, on scorched ground, one of its
+tanks torn off and lying beside it; a cairn of flat stones on the planet's highest ground. They count
+for nothing; they are there to be walked up to. The rest is looking around.
 
 ![a whole run: down from orbit through the ring, in over fir trees, a walk up to a signal beam, then back out to orbit](shots/run.gif)
 
@@ -102,7 +113,13 @@ it swells and dies away, a ridge catches more of it than a hollow, a snow spell 
 firs a softer, higher sound joins it. From inside the ship all that is outside is duller and half as
 loud, until you step out. A vein of lava roars low as you come up to it. On a frozen world the ice
 sings at night as it cools, a falling note now and then, more of them near the rift. An airless moon
-has none of this: only your steps, through your boots.
+has none of this: only your steps, through your boots. You weigh a third as much there, and a jump
+is nearly three metres high and three seconds long.
+
+The ship hums on the world's own note, low and dull while it idles and fuller the harder you drive it.
+Set down, its pads thump as they take its weight and the drive winds down, sinking as it fades; from
+outside you hear that on the side the ship stands. Called, it is heard coming from its side: higher
+while it closes on you, as a passing engine is, and sinking to its note as it slows over you.
 
 Night falls quickly on a world this small. After sunset the sky keeps a dim light of its own colour
 while the planet's shadow climbs it: under blue air, a band of orange and rose along the horizon where
@@ -182,12 +199,13 @@ Drawing is three passes on the GPU.
    glyph is measured once for how much ink falls in each of six regions of its cell, and that is
    compared with the cell's six samples. There are no letters or digits in the picture.
    Close by, a cell also draws the shapes of things. The first pass notes, for anything within
-   70 m, which part of it a pixel shows: which tier of a fir, which band of a rock spire, which of
-   a crystal's six faces, which piece of the lander. Where the distance steps between neighbouring
-   samples (the edge of a thing against what is behind it) or the part changes, the cell takes the
-   line character that runs that way, `| [ ] _ / \`. Behind a line drawn lighter than a dark or
-   glowing thing the colour darkens; on a pale lit one the line is the darker. Within 40 m things
-   are drawn in lines; past 60 m they are painted as before.
+   70 m, which part of it a pixel shows: which tier of a fir, which band of a rock spire, which
+   of a crystal's six faces, which piece of the lander, which stone of a ring. Where the
+   distance steps between neighbouring samples (the edge of a thing against what is behind it)
+   or the part changes, the cell takes the line character that runs that way, `| [ ] _ / \`.
+   Behind a line drawn lighter than a dark or glowing thing the colour darkens; on a pale lit
+   one the line is the darker. Within 40 m things are drawn in lines; past 60 m they are painted
+   as before.
 3. Stamp the glyphs from an atlas at full resolution over a background colour that is blended
    between cells, add bloom, and write the status line on top.
 
@@ -205,9 +223,14 @@ Three things keep the picture steady.
   water of the surf has marks of its own (`.` `'` `:`). Far ground gets lighter characters than
   near ground, and one character gives way to the next through a stipple of the two.
 
-The height map is too coarse for anything small. So the parked lander, the things to find and the
+The height map is too coarse for anything small. So the lander, the things to find and the
 dozen trees nearest you are drawn as real shapes, signed distance functions marched in the same shader. Each tree
-grows out of the terrain's plain cone as you walk up to it.
+grows out of the terrain's plain cone as you walk up to it. The lander is a small machine with a front and
+a back: an eight-sided stage on four legs, the engine's bell under it, a cabin with its hatch over the
+ladder, a tank either side, a mast with a dish behind. Its legs are thinner than a character from a few
+steps off, so they get no outline: a line down either side would leave nothing of the leg. The shadows
+of these shapes are cast as the clouds' are, by asking what stands between a point of the ground and the
+sun: the ship's shadow, the bars of the standing stones, the patch under the wreck.
 
 Matching glyphs by shape rather than brightness comes from Alex Harri's article
 [ASCII characters are not pixels](https://alexharri.com/blog/ascii-rendering).
