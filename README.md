@@ -67,7 +67,7 @@ The signals you have found are kept in your browser, so a planet you come back t
 `L` copies a link to the place and the minute you are at. Whoever opens it stands, or hovers, where you
 were, facing the same way at the same time of day, so the eclipse, the aurora or the snow you saw is
 there for them too; what they have found on that planet stays their own. The text file `P` writes ends
-with the planet's name and the same link.
+with the planet's name and the same link. In orbit, before the dive, `L` copies the planet's own link.
 
 ## Examples
 

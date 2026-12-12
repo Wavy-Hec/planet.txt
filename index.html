@@ -3337,7 +3337,7 @@ let firs = [];   // the trees drawn in detail this frame
 let mode = 'loading', time = 0, signals = 0;
 const cam = { pos: [0, 0, 900], fwd: [0, 0, -1], up: [0, 1, 0], right: [1, 0, 0], fx: 1, fy: .6 };
 const ship = { pos: [0, 0, 0], fwd: [0, 0, -1], up: [0, 1, 0], vel: [0, 0, 0], parked: false, borne: false, setting: 0, turn: 0, guide: null, leaving: null };
-const me = { dir: [0, 1, 0], h: 0, fwd: [1, 0, 0], pitch: 0, vr: 0, lean: [0, 0, 0], side: 0 };
+const me = { dir: [0, 1, 0], h: 0, fwd: [1, 0, 0], pitch: 0, vr: 0, lean: [0, 0, 0], side: 0, fresh: false };
 const look = { x: 0, y: 0 }, stick = { x: 0, y: 0 };
 const keys = new Set();
 const held = k => (keys.has(k) ? 1 : 0);
@@ -3930,6 +3930,10 @@ function walk(dt) {
   cam.up = norm(add(m.dir, m.lean));
   m.lean = mul(m.lean, Math.exp(-dt * 6));
 
+  // Set down by a link, you have found nothing yet: a signal or a thing within reach of where you arrive is
+  // read or found with your first step, as it would be had you walked up to it.
+  if (stride) m.fresh = false;
+  if (m.fresh) return;
   for (const b of planet.beacons) {
     if (b.got || len(sub(cam.pos, b.base)) > 5) continue;
     b.got = true;
@@ -3976,7 +3980,7 @@ function setDown() {
   ship.setting = 4;
 }
 
-function land() {
+function land(lee = false) {
   const why = landing(), d = norm(ship.pos);
   ship.setting = 0;
   if (why) return say(why);
@@ -3987,6 +3991,7 @@ function land() {
   me.fwd = norm(len(flat) > .05 ? flat : cross(d, [.3, .9, .2]));
   me.pitch = Math.asin(clamp(dot(ship.fwd, d), -1, 1));
   me.lean = sub(norm(ship.up), d);
+  me.fresh = false;
   // The ship sets down a few steps away: behind you if the ground there is clear and level, otherwise
   // beside you, ahead, or on one of the diagonals. The hull is a 1.5 m sphere, so it is raised until no
   // ground under its whole footprint pokes into it (it may sink 10 cm).
@@ -3994,8 +3999,14 @@ function land() {
   // the firs round the place you are set down, however high the ship was when you got out
   const feet = mul(d, planet.R + groundAt(d)), woods = planet.trees.filter(t => len(sub(t.pos, feet)) < 20);
   let best = null;
-  const back = mul(me.fwd, -1), left = mul(side, -1);
-  for (const way of [back, side, left, me.fwd, norm(add(back, side)), norm(add(back, left)), norm(add(me.fwd, side)), norm(add(me.fwd, left))]) {
+  const back = mul(me.fwd, -1), left = mul(side, -1), ways = [back, side, left, me.fwd, norm(add(back, side)), norm(add(back, left)), norm(add(me.fwd, side)), norm(add(me.fwd, left))];
+  // Whoever a link sets down sees the place as it was sent, with no ship's shade laid over the ground ahead. With
+  // the sun behind them and under fifteen degrees up, where a ship behind them, or beside them on the sun's side,
+  // would shade the ground past their feet, it stands beside them if it can (`lee`), on the side its shade falls
+  // away from, or behind on that side.
+  const sun = sunDir(), high = dot(sun, d), away = dot(sun, side) > 0 ? left : side;
+  if (lee && high > 0 && high < .26 && dot(sun, me.fwd) < 0) ways.unshift(away, norm(add(back, away)));
+  for (const way of ways) {
     const spot = norm(add(mul(d, planet.R), mul(way, 6))), e = norm(cross(spot, way)), g = cross(spot, e);
     let centre = groundAt(spot) + 1.4, lo = 1e9, hi = -1e9;
     for (const rr of [.5, .9, 1.2, 1.4, 1.5]) for (let a = 0; a < 16; a++) {
@@ -4037,42 +4048,67 @@ function board() {
 
 // The frame a heading is counted in at d: two level directions, the same pair wherever this is asked for.
 const levelAt = d => { const e = norm(cross(d, Math.abs(d[1]) < .9 ? [0, 1, 0] : [1, 0, 0])); return [e, cross(d, e)]; };
+// The way the eye looks from over d as a link's numbers say it, and its up. Heading and pitch are degrees in
+// that frame. With no roll the up is the zenith's side of the look, or looking straight down the way the
+// heading points; a roll turns it round the look by so many degrees.
+function lookFrom(d, heading, pitch, roll = 0) {
+  // (whole turns are taken off the heading and the roll first: one of 1e308 degrees, as a link made by hand may
+  // say, would overflow on its way to radians)
+  const [e, g] = levelAt(d), [a, p, r] = [heading % 360, clamp(pitch, -90, 90), roll % 360].map(v => v * Math.PI / 180);
+  const level = add(mul(e, Math.cos(a)), mul(g, Math.sin(a)));
+  const fwd = norm(add(mul(level, Math.cos(p)), mul(d, Math.sin(p)))), top = norm(sub(mul(d, Math.cos(p)), mul(level, Math.sin(p))));
+  return [fwd, add(mul(top, Math.cos(r)), mul(cross(fwd, top), Math.sin(r)))];
+}
 // A link to this place at this moment: the world, whether on foot or in the ship, where over the planet,
-// which way the eye looks (heading and pitch, degrees), how high the ship is over the datum, and the clock.
-// Everything in the sky comes from the world and the clock, so whoever opens it sees the same sky.
+// which way the eye looks (heading and pitch, degrees), how high the ship is over the datum, the clock, and
+// for a ship that is not level how far it is rolled (degrees). Everything in the sky comes from the world
+// and the clock, so whoever opens it sees the same sky. The look is counted from the place as the link
+// words it, to four decimals, which is all that whoever opens it has to count it back from. In orbit,
+// before the dive, it is the world's own link, and opens there.
 function shareLink() {
-  const d = norm(cam.pos), [e, g] = levelAt(d), f = norm(cam.fwd);
-  const at = [mode === 'walk' ? 'w' : 'f', ...d.map(v => v.toFixed(4)), Math.round(Math.atan2(dot(f, g), dot(f, e)) * 180 / Math.PI),
+  const world = location.href.split(/[?#]/)[0] + '?seed=' + encodeURIComponent(planet.seed);
+  if (mode === 'title') return world;
+  const place = norm(cam.pos).map(v => v.toFixed(4)), d = norm(place.map(Number)), [e, g] = levelAt(d), f = norm(cam.fwd);
+  const at = [mode === 'walk' ? 'w' : 'f', ...place, Math.round(Math.atan2(dot(f, g), dot(f, e)) * 180 / Math.PI),
     Math.round(Math.asin(clamp(dot(f, d), -1, 1)) * 180 / Math.PI), Math.round(len(cam.pos) - planet.R), time.toFixed(1)];
-  return location.href.split(/[?#]/)[0] + '?seed=' + encodeURIComponent(planet.seed) + '&at=' + at.join(',');
+  if (mode === 'fly') {
+    // how far the ship's up is turned from the one those numbers alone would give it
+    const [fwd, top] = lookFrom(d, at[4], at[5]), roll = Math.round(Math.atan2(dot(cross(top, cam.up), fwd), dot(top, cam.up)) * 180 / Math.PI);
+    if (roll) at.push(roll);
+  }
+  return world + '&at=' + at.join(',');
 }
 // l: on a phone the link goes to the system's own sharing, elsewhere it is copied; where a page may do
 // neither it is put in the address bar to be copied from there.
 function share() {
-  const url = shareLink(), bar = () => { try { history.replaceState(null, '', url); say('the link is in the address bar', 4); } catch (e) { say('no link could be made here', 4); } };
+  const url = shareLink(), what = mode === 'title' ? 'this world' : 'this place, this minute';
+  const bar = () => { try { history.replaceState(null, '', url); say('the link is in the address bar', 4); } catch (e) { say('no link could be made here', 4); } };
   if (touched && navigator.share) navigator.share({ title: 'planet.txt', text: planet.name, url }).catch(() => {});
-  else if (navigator.clipboard) navigator.clipboard.writeText(url).then(() => say('link copied: this place, this minute', 4), bar);
+  else if (navigator.clipboard) navigator.clipboard.writeText(url).then(() => say(`link copied: ${what}`, 4), bar);
   else bar();
 }
 // Opening such a link. The ship is put where the link says, looking the way it says, at its time of day; a
 // link taken on foot then sets down, as F does, and you stand where it was taken. A link that makes no sense
-// (a number that is none, no ground to stand on where it says to stand) is not followed, or as far as it can
-// be: the game stays on its title, or the ship hovers over the place.
+// (a number that is none, a direction with no length or one too long to measure, no ground to stand on where
+// it says to stand) is not followed, or as far as it can be: the game stays on its title, or the ship hovers
+// over the place. The first seven of its numbers are always there. Those after them come in their order and
+// may be left off from the end, where they would say nothing.
 function arrive(at) {
-  const [how, ...rest] = String(at).split(','), v = rest.map(Number);
-  if (!/^[wf]$/.test(how) || v.length !== 7 || !v.every(Number.isFinite) || Math.hypot(v[0], v[1], v[2]) < .5) return;
-  const d = norm(v.slice(0, 3)), [e, g] = levelAt(d), a = v[3] * Math.PI / 180, p = clamp(v[4], -89, 89) * Math.PI / 180;
-  const level = add(mul(e, Math.cos(a)), mul(g, Math.sin(a))), walking = how === 'w' && !deep(d);
-  time = clamp(v[6], 0, 1e7);
-  const high = walking ? floorAt(d) + EYE : how === 'w' ? groundAt(d) + 30 : clamp(v[5], groundAt(d) + 2, planet.R * 5);
+  const [how, ...rest] = String(at).split(','), v = rest.map(Number), [x, y, z, heading, pitch, height, clock, roll = 0] = v, far = Math.hypot(x, y, z);
+  if (!/^[wf]$/.test(how) || v.length < 7 || v.length > 8 || !v.every(Number.isFinite) || !(far >= .5 && far < Infinity)) return;
+  const d = norm([x, y, z]), walking = how === 'w' && !deep(d);
+  time = clamp(clock, 0, 1e7);
+  const high = walking ? floorAt(d) + EYE : how === 'w' ? groundAt(d) + 30 : clamp(height, groundAt(d) + 2, planet.R * 5);
   ship.pos = mul(d, planet.R + high);
-  ship.fwd = norm(add(mul(level, Math.cos(p)), mul(d, Math.sin(p))));
-  ship.up = norm(sub(d, mul(ship.fwd, dot(d, ship.fwd))));
+  [ship.fwd, ship.up] = lookFrom(d, heading, pitch, walking ? 0 : roll);   // (on foot nothing is rolled)
   ship.vel = [0, 0, 0];
   Object.assign(ship, { parked: false, borne: false, setting: 0, turn: 0, guide: null, leaving: null });
   cam.pos = ship.pos; cam.fwd = ship.fwd; cam.up = ship.up;
   mode = 'fly';
-  if (walking) land();
+  // where snow falls only over snow and ice, it is falling already for whoever arrives over them
+  snow.cold = [SNOW, ICE].includes(matAt(d)) ? 1 : 0;
+  // (on foot, what is within reach is left to be read or found with the first step: walk())
+  if (walking) { land(true); me.fresh = true; }
   say(`${planet.name}, as it was shared`, 5);
 }
 
@@ -4107,10 +4143,10 @@ function press(k) {
     resize();
     say(`${view.cols} x ${view.rows} characters`, 2, true);
   }
+  if (k === 'l' && mode !== 'loading') share();   // (in orbit too, where it is the world's own link)
   if (mode !== 'fly' && mode !== 'walk') return;
   if (k === 'f') mode === 'fly' ? setDown() : board();
   if (k === 'p') saveText();
-  if (k === 'l') share();
 }
 // Held movement goes by where the key is, so W A S D work on any layout. Commands (F to land, M, N...)
 // go by the letter typed, falling back to the key's position on non-Latin layouts.
@@ -4119,6 +4155,9 @@ const keyOf = e => CODES[e.code] || e.key.toLowerCase();
 const typedOf = e => /^[ -~]$/.test(e.key) ? e.key.toLowerCase() : e.code.startsWith('Key') ? e.code.slice(3).toLowerCase() : e.key.toLowerCase();
 addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;   // leave browser shortcuts alone
+  // Past the title by a link, a first key starts the sound, as a click does: not Escape, or a key that only shifts
+  // the others, from which the browser lets no sound start (it would be held until the next key or click)
+  if (mode !== 'title' && mode !== 'loading' && !/^(Escape|Shift|CapsLock|NumLock|AltGraph|Fn)$/.test(e.key)) startAudio();
   if (!e.repeat) press(typedOf(e));
   const k = keyOf(e);
   keys.add(k);
@@ -4205,15 +4244,18 @@ canvas.addEventListener('touchend', lift);
 canvas.addEventListener('touchcancel', lift);
 for (const b of [...pad.children, ...pad2.children]) {
   const k = b.dataset.k;
-  // (the link is shared as the finger lifts: a browser lets a page open its sharing only then)
+  // (the link is shared as the finger lifts: a browser lets a page open its sharing only then. A finger that
+  // has slid off the button, further than the gap round it, lets it go and shares nothing.)
+  const onIt = e => { const r = b.getBoundingClientRect(); return [...e.changedTouches].every(t => t.clientX > r.left - 8 && t.clientX < r.right + 8 && t.clientY > r.top - 8 && t.clientY < r.bottom + 8); };
   b.addEventListener('touchstart', e => { if (k !== 'l') press(k); keys.add(k); e.preventDefault(); }, { passive: false });
-  b.addEventListener('touchend', () => { if (k === 'l' && keys.has(k)) press(k); keys.delete(k); });
+  if (k === 'l') b.addEventListener('touchmove', e => { if (!onIt(e)) keys.delete(k); }, { passive: true });
+  b.addEventListener('touchend', e => { if (k === 'l' && keys.has(k) && onIt(e)) press(k); keys.delete(k); });
   b.addEventListener('touchcancel', () => keys.delete(k));
 }
 
 // ---- sound
 
-let ac, master, drones, wind, windBand, hum, hiss, muted = false;
+let ac, master, drones, wind, windBand, hum, hiss, muted = false, chord = -Infinity;   // (chord: when the drone last re-voiced, on the sound's clock)
 // What is outside the ship is heard from inside it through the hull. `outside` is a filter that takes the highs
 // off it and `hull` a gain that takes half of the rest; on foot they take nothing (soundTick sets both). The
 // calls, the surf, a step's sound in the air and the voices of the place below all go through them. The hum,
@@ -4320,7 +4362,11 @@ for (const type of ['touchend', 'pointerup', 'click', 'keydown']) addEventListen
 function drone() {
   setTimeout(drone, 9000);
   if (document.hidden) return;
+  // (while the sound is held, waiting for a gesture, its clock stands still: one chord waits there, not one more
+  // every nine seconds, all to sound at once when it is let go)
   const t = ac.currentTime, root = 55 * 2 ** (planet.key / 12);
+  if (t < chord + 8) return;
+  chord = t;
   const upper = [12, 14, 15, 19, 22, 24, 26, 27, 31];
   for (const semi of [0, 7, upper[Math.floor(Math.random() * 4)], upper[4 + Math.floor(Math.random() * 5)]]) hold(root * 2 ** (semi / 12), t, .045);
   // (not while a new world is being built: its key is set, but the signals are still the last world's)
