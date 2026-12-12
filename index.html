@@ -477,9 +477,17 @@ function surfAt(d, z, t = time) {
 // how big wave number i is, .5 to 1, from the same hash as the scene's h1()
 const mix32 = x => { x = (x ^ x >>> 16) >>> 0; x = Math.imul(x, 0x7feb352d) >>> 0; x = (x ^ x >>> 15) >>> 0; x = Math.imul(x, 0x846ca68b) >>> 0; return (x ^ x >>> 16) >>> 0; };
 const waveSize = i => .5 + .5 * (mix32((Math.imul(i + 7, 747796405) + 2891336453) >>> 0) >>> 8) / 16777216;
+// How squarely the swell runs onto the shore at d, as onto() in the scene works it out: 1 where the ground, or
+// the sea floor, rises the way the swell goes, 0 in the lee of the land, by the height map four metres across.
+function ontoAt(d) {
+  const [e, g] = levelAt(d), p = mul(d, planet.R), k = planet.swell.waves[0].K, kt = sub(k, mul(d, dot(k, d)));
+  const over = a => heightAt(norm(add(p, mul(a, 2)))) - heightAt(norm(sub(p, mul(a, 2))));
+  const rise = add(mul(e, over(e)), mul(g, over(g)));
+  return smooth(-.8, .6, dot(rise, kt) / Math.max(len(rise) * len(kt), 1e-6));
+}
 // how high the wash of the surf stands on the beach at d now, metres over the sea, as wash() in the scene has it
 function washAt(d) {
-  const [a, n] = surfAt(d, 0), up = Math.min(slopeAt(d) * (6 * waveSize(n) - 1), .5);
+  const [a, n] = surfAt(d, 0), up = Math.min(slopeAt(d) * (6 * waveSize(n) - 1), .5) * lerp(.3, 1, ontoAt(d));
   return a < .5 ? up * Math.sin(Math.PI * a / .5) : 0;
 }
 
@@ -1891,14 +1899,27 @@ float waveSize(float i) { return .5 + .5 * h1(i + 7.); }
 float runup(float i, float steep) { return min(steep * (6. * waveSize(i) - 1.), .5); }
 // how long before it reaches the shore a wave passes over p, seconds
 float reach(vec3 p) { return SURF_C * sqrt(max(-textureLod(uHeight, normalize(p), 0.).r, 0.)); }
+// How squarely the swell runs onto the shore at p: 1 where the ground, or the sea floor, rises the way the swell
+// goes, and 0 in the lee of the land, where it rises the other way and the waves that come round to it are spent.
+// By the height map, four metres across. The line of the surf, its crest, the pale water behind it and the wash
+// all go by it, and so does the sound: ontoAt() in the script works out the same.
+float onto(vec3 p) {
+  vec3 d = normalize(p), e = normalize(cross(d, abs(d.y) < .9 ? vec3(0., 1., 0.) : vec3(1., 0., 0.))), g = cross(d, e);
+  vec3 kt = uSwell[0].xyz - d * dot(uSwell[0].xyz, d);
+  vec3 rise = e * (textureLod(uHeight, normalize(p + e * 2.), 0.).r - textureLod(uHeight, normalize(p - e * 2.), 0.).r)
+            + g * (textureLod(uHeight, normalize(p + g * 2.), 0.).r - textureLod(uHeight, normalize(p - g * 2.), 0.).r);
+  return smoothstep(-.8, .6, dot(rise, kt) / max(length(rise) * length(kt), 1e-6));
+}
 // The wash up the beach at p, for the ground there h metres over the sea: how high the water stands now (0 once it
 // has drawn back), and how wet the ground is, 1 under the water and drying over three seconds once it has gone.
 // A wave runs up in the first quarter of its cycle and slides back in the second. Only the last two waves count:
-// one that came before them has had its sand dry for a cycle.
-vec2 wash(vec3 p, float h, float steep) {
+// one that came before them has had its sand dry for a cycle. On a shore in the lee (run 0, as onto() has it) the
+// water only laps: it goes a third as far up the beach.
+vec2 wash(vec3 p, float h, float steep, float run) {
   vec2 w = surf(p, 0.);
   const float A = .5;
-  float up = runup(w.y, steep), was = runup(mod(w.y + 255., 256.), steep), now = w.x < A ? up * sin(3.14159 * w.x / A) : 0.;
+  float lap = mix(.3, 1., run);
+  float up = runup(w.y, steep) * lap, was = runup(mod(w.y + 255., 256.), steep) * lap, now = w.x < A ? up * sin(3.14159 * w.x / A) : 0.;
   float dry = 9.;   // cycles since the water last stood over it
   if (h < up && w.x > A - A / 3.14159 * asin(h / up)) dry = w.x - A + A / 3.14159 * asin(h / up);
   else if (h < was && !(h < up && w.x > A / 3.14159 * asin(h / up))) dry = w.x + 1. - A + A / 3.14159 * asin(h / was);
@@ -1923,14 +1944,18 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
   bool sea = uSea.a > .5 && h < 0.;
   // How steep the ground is here, the sea floor too: the surf and its wash are as wide as it is gentle
   float steep = length(cross(n, d)) / max(dot(n, d), .1), hw = h, wet = 0.;
+  float run = 1.;   // how squarely the swell runs onto the shore here (onto() above), where there is surf or wash
   // The wash of the surf up the beach (wash() above). Under it the ground is drawn as the sea, a sheet of water a
   // few centimetres deep; where it has been the ground is wet, and dries. Where the picture is too coarse for the
   // band of beach it runs over, neither is drawn.
   if (uSea.a > .5 && uSea.a < 1.5 && h >= 0. && h < .4) {
-    vec2 sw = wash(p, h, steep);
     float shows = fine(t * uPix * max(8., 6. / max(dot(n, -rd), .04)), 2.);
-    wet = sw.y * shows;
-    if (sw.x > h && shows > .5) { sea = true; hw = h - sw.x; }
+    if (shows > 0.) {
+      run = onto(p);
+      vec2 sw = wash(p, h, steep, run);
+      wet = sw.y * shows;
+      if (sw.x > h && shows > .5) { sea = true; hw = h - sw.x; }
+    }
   }
   if (sea) n = d;
 
@@ -2101,12 +2126,18 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
   // line in to the shore as a line: sharp at its front, a row or two of the picture deep and never a sheet. It is
   // not one line the length of the coast. A wave breaks in stretches, hard here and hardly at all a few metres
   // along, each wave in places of its own, so the line comes in as lengths of white with water between them,
-  // heaviest in the middle of a stretch and thinning away at its ends. A shore the swell does not run onto has
-  // none: the waves that come round the land to it are spent, so an island has its surf on its weather side.
-  // Behind the line the water is full of air for a second or so and paler for it, with no edge to that, and close
-  // by it carries thin streaks of white lying along the shore, in short runs that break up and are gone: the water
-  // is drawn brighter by them and stays water. Then it is water again, and the next line is coming. The wash up
-  // the beach has a line of white at its edge.
+  // heaviest in the middle of a stretch and thinning away at its ends; and along a stretch it is laced, at its
+  // full weight for a few characters and thin for a few, with a gap here and there. Where it turns to run up the
+  // picture it is seen end-on, a thread on the water: there it is drawn only where the wave breaks hardest, in a
+  // few marks, or it would stand on the sea as a pole. A shore the swell does not run onto has none (run, as
+  // onto() has it): the waves that come round the land to it are spent, so an island has its surf on its weather
+  // side, and in its lee a lower crest, no white, and water that only laps at the sand.
+  // Behind the line the water is full of air for a second or so and paler for it. That comes on over two rows of
+  // the picture, so it has no edge, under a line or in a gap of one. Only where the line stands all but upright
+  // on the picture and is left out is its pale water left out with it: alone it would be that pole again, in
+  // pale. Close by, the water carries thin streaks of white lying along the shore, in short runs that break up
+  // and are gone: it is drawn brighter by them and stays water. Then it is water again, and the next line is
+  // coming. The wash up the beach has a line of white at its edge.
   // The crest is a few metres wide where it passes in half a second; further off, where that is narrower than the
   // picture can show, it is drawn as long as it takes it to pass a third of the smallest patch it can, and fainter
   // by as much, so it never crawls from sample to sample.
@@ -2116,71 +2147,84 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
   vec2 w = vec2(0.);
   float big = 0., brk = 0., zone = 0.;
   if (-h < SURF_Z) { w = surf(p, -h); big = waveSize(w.y); brk = .8 + .6 * big; zone = fine(F, brk / max(steep, .02)); }
-  if (h >= 0.) thick = white = (1. - smoothstep(.01, .05, -hw)) * (w.x < .25 ? 1. : .5) * (.75 + .5 * mix(.5, n3(p * 2.1 + uTime * .3), fine(F, .5)));
-  else if (zone > 0. && -h < SURF_Z) {
+  float Fa = t * uPix * 8.;   // the smallest patch is long the way the eye looks (F) and this narrow across
+  if (h >= 0.) {
+    // The white edge of the wash is the rim of its sheet of water, where that is thin: a row of the picture or so
+    // of it, and never where the sheet is over five centimetres deep, or on a flat beach it would be a slab. It
+    // has a gap here and there, by noise a few characters long that drifts. In the lee, where the water only
+    // laps, it has hardly any white.
+    float la = max(log2(Fa / .08), 0.), ia = floor(la), sa = 6.25 * exp2(-ia);
+    float lace = mix(n3(p * sa + ia * 7.3 + uTime * .3), n3(p * sa * .5 + ia * 7.3 + 7.3 + uTime * .3), la - ia);
+    float rim = clamp(.6 * steep * F, .012, .05);
+    thick = white = (1. - smoothstep(.2 * rim, rim, -hw)) * (w.x < .25 ? 1. : .5) * smoothstep(.1, .3, lace) * mix(.25, 1., run);
+  } else if (zone > 0. && -h < SURF_Z) {
+    run = onto(p);
     float c = min(w.x, 1. - w.x), since = w.x * uSurf.y, cw = max(.45, F * .11) / uSurf.y;
-    shade *= 1. + zone * big * smoothstep(SURF_Z, brk + .5, -h) * smoothstep(brk - .2, brk + .3, -h) * .45 / uSurf.y / cw * (1.5 * exp(-c * c / (cw * cw)) - .4);
+    shade *= 1. + zone * big * mix(.4, 1., run) * smoothstep(SURF_Z, brk + .5, -h) * smoothstep(brk - .2, brk + .3, -h) * .45 / uSurf.y / cw * (1.5 * exp(-c * c / (cw * cw)) - .4);
     if (-h < brk + .5) {
       // How long the front takes to cross the smallest patch the picture can show here, seconds (Ft): the patch is
       // long the way the eye looks (F) and narrow across (Fa), and the front is as much later at its far end than
       // at its near one as the sea floor is shallower there (reach() above, by the height map: the normals have
       // the sea flat), and a little later along the coast as surf() has it. A row of the picture is half of it.
       vec3 v = normalize(rd - d * dot(rd, d) + cross(d, vec3(.31, .57, .76)) * 1e-4), a = cross(d, v);
-      float Fa = t * uPix * 8.;
       vec3 lag = .12 * uSurf.y * (cos(dot(p, uAlong[0])) * uAlong[0] + cos(dot(p, uAlong[1])) * uAlong[1]);
       float tv = dot(lag, v) + (reach(p - v * .5 * F) - reach(p + v * .5 * F)) / F, ta = dot(lag, a) + (reach(p - a * .5 * Fa) - reach(p + a * .5 * Fa)) / Fa;
       float t2 = max(tv * tv + ta * ta, 1e-6), Ft = length(vec2(tv * F, ta * Fa));
       vec3 toShore = (v * tv + a * ta) / t2;   // metres the front's way for a second of its coming
       float Fl = length(vec2(ta * F, tv * Fa)) / sqrt(t2);   // how long the smallest patch is along the front
-      // how squarely the swell runs onto this shore: 1 where the front goes the swell's own way, -1 in the lee of the land
-      vec3 kt = uSwell[0].xyz - d * dot(uSwell[0].xyz, d);
-      float facing = dot(toShore, kt) * sqrt(t2) / max(length(kt), 1e-6);
       // Where a wave breaks, and how raggedly, goes by noise that lies on the water: fine for the line's own ragged
       // edge (rag), two to four times as long for the stretches it breaks in (chop). Both are taken at the size the
       // picture can show here, three of its smallest patches to a turn of the fine one, and blended from one size
-      // to the next as that grows with distance, so they neither crawl nor go flat. Each wave has its own.
+      // to the next as that grows with distance, so they neither crawl nor go flat. Each wave has its own. A third,
+      // one patch to a turn (lace), is the finest that holds still: the line is laced by it along a stretch.
       vec3 wave = vec3(5.3, 2.9, 0.) * w.y;
       float l = max(log2(Fl / .06), 0.), li = floor(l), lf = l - li, sc = 5.5 * exp2(-li), even = 1. / sqrt(lf * lf + (1. - lf) * (1. - lf));
-      float n1 = n3(p * sc * .5 + li * 7.3 + 7.3 + wave);
-      float rag = clamp(.5 + (mix(n3(p * sc + li * 7.3 + wave), n1, lf) - .5) * even * 1.6, 0., 1.);
+      float n0 = n3(p * sc + li * 7.3 + wave), n1 = n3(p * sc * .5 + li * 7.3 + 7.3 + wave);
+      float rag = clamp(.5 + (mix(n0, n1, lf) - .5) * even * 1.6, 0., 1.);
+      float lace = clamp(.5 + (mix(n3(p * sc * 3. + li * 7.3 - 3.1 + wave), n3(p * sc * 1.5 + li * 7.3 + 4.2 + wave), lf) - .5) * even * 1.6, 0., 1.);
       float chop = clamp(.5 + (mix(n1, n3(p * sc * .25 + li * 7.3 + 14.6 + wave), lf) - .5) * even * 1.6, 0., 1.);
       // (where the whole of the surf, from the break to the shore, is not a row of the picture deep, there is no line)
       float on = zone * smoothstep(brk + .5, brk, -h) * smoothstep(.6, 1.2, 2. * SURF_C * sqrt(brk) / max(Ft, 1e-4));
       // The line is there where the wave breaks: most of the way along where the swell runs straight in, in fewer
-      // and shorter lengths where it comes at a slant, and not at all in the lee.
-      float need = .2 + (1. - on) * 1.2 + .3 * (1. - smoothstep(.25, .5, chop)) + .7 * (1. - smoothstep(-.8, .6, facing));
+      // and shorter lengths where it comes at a slant, and not at all in the lee (lack: how far the wave is short
+      // of breaking here, for the stretch it is in and the shore it is on). And in fewer still where the line runs
+      // up the picture and not across it (upright: 0 where it lies level, 1 where it stands straight up; endOn).
+      float lack = .3 * (1. - smoothstep(.25, .5, chop)) + .7 * (1. - run);
+      float upright = abs(ta) * Fa / max(Ft, 1e-6), endOn = smoothstep(.35, .9, upright);
+      float need = .2 + (1. - on) * 1.2 + lack + .35 * endOn;
       float there = smoothstep(need, need + .1, rag), farT = smoothstep(.15, .6, Ft);
       // The white lasts a tenth of a second behind the front. Where that is less than a row of the picture the line
       // is drawn a row deep, and never more than three; it is heaviest in the middle of a stretch and a third as
       // deep at the ends of one, where it is too thin to be drawn as foam and ends in a few brighter strokes of the
-      // water. Its front is ragged by a part of a row.
-      float rows = clamp(.09 / (.5 * Ft), mix(1., .75, farT), 3.) * (.4 + .8 * clamp((rag - need) * 2., 0., 1.)) * mix(.8, 1.25, smoothstep(.3, .7, chop));
-      float D = .5 * Ft * rows, lead = since - .3 * Ft * (1. - rag), x = lead / D;
+      // water. Along the stretch it is full for a few characters and a third as deep for a few, and where lace is
+      // lowest it has a gap. Its front is ragged by a part of a row.
+      float rows = min(clamp(.09 / (.5 * Ft), mix(1., .75, farT), 2.) * (.4 + .8 * clamp((rag - need) * 2., 0., 1.)) * mix(.8, 1.25, smoothstep(.3, .7, chop)) * mix(.3, 1.3, smoothstep(.2, .55, lace)), 3.);
+      float D = .5 * Ft * rows, lead = since - Ft * (.3 * (1. - rag) + .3 * (1. - lace)), x = lead / D;
       // (a line running away from the eye is seen from behind: its sharp edge is the one on the eye's side all the same)
       float away = smoothstep(-.3, .3, tv * F / max(Ft, 1e-6));
-      white = there * step(0., lead) * mix(1. - smoothstep(.55, 1., x), smoothstep(0., .5, x) * step(x, 1.), away);
+      white = there * smoothstep(.12, .24, lace) * step(0., lead) * mix(1. - smoothstep(.55, 1., x), smoothstep(0., .5, x) * step(x, 1.), away);
       thick = there * mix(1. - .7 * min(x, 1.), .3 + .7 * min(x, 1.), away) * (.55 + .9 * rag);
-      pale = on * exp(-since / .8);
+      pale = on * smoothstep(.1, .7, run) * (1. - smoothstep(.8, .95, upright) * (1. - there)) * smoothstep(0., Ft, since) * exp(-since / .8);
       // The streaks the front leaves lie along it where it was at set times, so they are fixed on the water: each
       // a row of the picture deep and broken into runs. There are sets of them a twentieth of a second apart, a
       // tenth, a fifth and so on to four fifths; a set too close for the picture to keep its streaks apart is left
-      // out, and so is one whose streaks would lie many rows apart. They are soon gone, in a seventh of a second
+      // out, and so is one whose streaks would lie many rows apart. They are soon gone, in a third of a second
       // along some stretches of the coast and in a second or so along others, each streak in its own share of that,
       // and a streak goes by breaking up: its runs shorten until none is left. They are drawn only close by, where
-      // a run is longer than the picture's smallest patch, and only where they lie level across the picture: at a
-      // slant they could only be drawn as a stair of blocks.
+      // the picture's smallest patch is under a metre long along them, and only where they lie level across the
+      // picture: at a slant they could only be drawn as a stair of blocks.
       float q = mod(uSurf.x - w.y, 256.) * uSurf.y - since;   // when the front gets here, seconds, the same for every wave
-      float life = mix(.14, 1.3, smoothstep(.42, .68, mix(.5, n3(p * .45 + wave.zyx * .41 + 19.), fine(F, .8))));
-      float lay = on * smoothstep(.9, .98, abs(tv) * F / max(Ft, 1e-6)) * fine(F, .7), seed = floor(h1(w.y + 31.) * 64.);
+      float life = mix(.35, 1.4, smoothstep(.42, .68, mix(.5, n3(p * .45 + wave.zyx * .41 + 19.), fine(F, .8))));
+      float lay = on * smoothstep(.9, .98, abs(tv) * F / max(Ft, 1e-6)) * fine(Fl, .5), seed = floor(h1(w.y + 31.) * 64.);
       if (lay > 0. && since < life) for (int r = 0; r < 5; r++) {
         float P = .05 * exp2(float(r)), vis = (1. - smoothstep(.9, 1.3, Ft / P)) * (1. - smoothstep(5., 8., P / Ft));
         if (vis <= 0.) continue;
         float s = q / P + seed, i = floor(s), hh = h1(i * 7. + float(r) * 131. + w.y * 17.);
         float dq = (s - i - .5 - (hh - .5) * .5) * P, age = since / (life * (.4 + .6 * h1(i * 13. + float(r) * 57. + w.y * 29.)));
         if (abs(dq) > .25 * Ft || age >= 1.) continue;
-        vec3 pc = (p - toShore * dq) * sc + vec3(hh * 32., i * 5.3, float(r) * 9.7);
+        vec3 pc = (p - toShore * dq) * sc * 1.5 + vec3(hh * 32., i * 5.3, float(r) * 9.7);
         float g = .5 + (mix(n3(pc + li * 7.3), n3(pc * .5 + li * 7.3 + 7.3), lf) - .5) * even;
-        float thr = mix(.47, .66, age);
+        float thr = mix(.55, .7, age);
         streak = max(streak, smoothstep(thr, thr + .03, g) * vis * lay);
       }
     }
@@ -4410,33 +4454,54 @@ function tread(walked, dt, fell) {
   if (thud) puff(170 * (1 + foot * .04), .7, thud * any(), .004, .15, master);
 }
 
-// Where the nearest shore is: along twelve ways out from under the eye, the first place within 70 m where land
-// gives way to the sea, or the sea to land, put between the two looks either side of it. Null if there is none.
-// With it, the sea floor every half metre out to sea from there, on along the same line (back toward the eye if
-// the eye is over the sea), until it is deeper than any wave breaks: where the waves break (breaksAt()).
+// How loud the surf of a shore far metres from the eye is: louder as you come down to it and gone 60 to 80 m
+// away; and on a shore in the lee of its land, where the water only laps (onto 0), under half of what it is
+// where the swell runs straight in (onto 1).
+const surfLoud = (far, onto) => smooth(80, 60, far) / (1 + far / 12) * lerp(.45, 1, onto);
+// The shore that is heard. It is looked for along forty-eight ways out from under the eye, as far as the surf
+// carries: the first place where land gives way to the sea, or the sea to land, narrowed down between the two
+// looks either side of it. Of the shores found the loudest is heard, the nearer before the further, and one the
+// swell runs onto before one in the lee. The shore heard till now is one of them, as far off as it now is: a
+// small arm of the sea that falls between the looks for a moment is not lost while it is in earshot, and no
+// shore goes silent but by distance. Null if there is none. A shore of water has with it the sea floor every
+// half metre out to sea from it, on along the way it was found (back toward the eye if the eye is over the sea),
+// until it is deeper than any wave breaks: where the waves break (breaksAt()); how deep that floor gets; and
+// how squarely the swell runs onto the shore where the waves break.
 function shore() {
-  const up = norm(cam.pos), e = norm(cross(up, Math.abs(up[1]) < .9 ? [0, 1, 0] : [1, 0, 0])), g = cross(up, e), h0 = heightAt(up);
-  let best = null;
-  for (let k = 0; k < 12; k++) {
-    const way = add(mul(e, Math.cos(k * Math.PI / 6)), mul(g, Math.sin(k * Math.PI / 6)));
-    let r0 = 0, hp = h0;
-    for (const r of [6, 15, 35, 70]) {
-      const h = heightAt(outFrom(up, way, r));
-      if ((h < 0) !== (h0 < 0)) {
-        const x = r0 + (r - r0) * hp / (hp - h);
-        if (!best || x < best.x) best = { x, at: outFrom(up, way, x), out: h0 < 0 ? mul(way, -1) : way };
-        break;
+  const up = norm(cam.pos), [e, g] = levelAt(up), wet = heightAt(up) < 0;
+  const far = sh => len(sub(mul(sh.at, planet.R), cam.pos)), all = surf.near ? [surf.near] : [];
+  for (let k = 0; k < 48; k++) {
+    const way = add(mul(e, Math.cos(k * Math.PI / 24)), mul(g, Math.sin(k * Math.PI / 24)));
+    let a = 0;
+    for (const r of [4, 8, 13, 19, 26, 34, 43, 54, 66, 80]) {
+      if ((heightAt(outFrom(up, way, r)) < 0) === wet) { a = r; continue; }
+      let b = r;
+      for (let i = 0; i < 6; i++) {
+        const m = (a + b) / 2;
+        if ((heightAt(outFrom(up, way, m)) < 0) === wet) a = m; else b = m;
       }
-      r0 = r; hp = h;
+      all.push({ at: outFrom(up, way, (a + b) / 2), out: wet ? mul(way, -1) : way });
+      break;
     }
   }
-  if (best) {
-    best.floor = [];
-    for (let m = 0; m <= 100; m += .5) {
-      const h = heightAt(outFrom(best.at, best.out, m));
-      best.floor.push(h);
-      if (h < -1.5) break;
+  let best = null, most = 0;
+  for (const sh of all.sort((p, q) => far(p) - far(q))) {
+    if (surfLoud(far(sh), 1) <= most) break;   // (nor can any shore further off be louder)
+    if (sh.onto === undefined) {
+      sh.onto = 1;
+      if (planet.sea === 1) {
+        sh.floor = [];
+        for (let m = 0; m <= 100; m += .5) {
+          const h = heightAt(outFrom(sh.at, sh.out, m));
+          sh.floor.push(h);
+          if (h < -1.5) break;
+        }
+        sh.deep = -Math.min(...sh.floor);
+        sh.onto = ontoAt(breaksAt(sh, Math.min(1.1, sh.deep)));
+      }
     }
+    const loud = surfLoud(far(sh), sh.onto);
+    if (loud > most) { most = loud; best = sh; }
   }
   return best;
 }
@@ -4740,9 +4805,9 @@ function soundTick() {
     v.next = time + v.every * (1 + night.gone) * (.85 + .3 * Math.random());
     if (live && time >= v.hush && night.sun < v.dusk) chirr(v, INSECT_SONG * smooth(30, 18, far) / (1 + far / 8), Math.sin(bearing(v.at)) * .8, 1 + .5 * night.gone);
   }
-  // The surf, from the side the nearest shore is on, louder as you come down to it and gone 60 to 80 m away (the
-  // shore is looked for twice a second). Each wave swells to a crash as it breaks and falls away over two seconds,
-  // by the scene's own clock, so what you hear is the breaker you see there, a little later for the way the sound
+  // The surf, from the side the shore that is heard is on (shore(): it is looked for twice a second), as loud as
+  // that shore is near (surfLoud()). Each wave swells to a crash as it breaks and falls away over two seconds, by
+  // the scene's own clock, so what you hear is the breaker you see there, a little later for the way the sound
   // has come. A lava sea roars low instead, and spits at its edge.
   if (surf.sea !== planet.sea) {
     surf.sea = planet.sea;
@@ -4752,13 +4817,11 @@ function soundTick() {
   if (planet.sea && planet.swell && mode !== 'title' && mode !== 'loading') {
     if (t - surf.looked > .5 || t < surf.looked) { surf.looked = t; surf.near = shore(); }
   } else surf.near = null;
-  const sh = surf.near, high = Math.max(len(cam.pos) - planet.R, 0);
   // A shore in the lee of its land is quiet. The swell does not run onto it and no wave breaks there (surface()
-  // draws none), so what is heard is water lapping: less of it, and no crash. onto is 1 where the swell runs
-  // straight in and 0 in the lee, as surface() has it.
-  const swell = sh && planet.sea === 1 ? planet.swell.waves[0].K : null, along = swell && sub(swell, mul(sh.at, dot(swell, sh.at)));
-  const onto = along ? smooth(-.8, .6, -dot(sh.out, norm(along))) : 1;
-  const far = sh ? Math.hypot(sh.x, high) : 1e9, loud = sh ? smooth(80, 60, far) / (1 + far / 12) * quiet * (planet.atmo ? 1 : 0) * lerp(.45, 1, onto) : 0;
+  // draws none), so what is heard is water lapping: less of it, and no crash. sh.onto is 1 where the swell runs
+  // straight in and 0 in the lee, as the scene has it where the waves break there (shore()).
+  const sh = surf.near, far = sh ? len(sub(mul(sh.at, planet.R), cam.pos)) : 1e9;
+  const loud = sh ? surfLoud(far, sh.onto) * quiet * (planet.atmo ? 1 : 0) : 0;
   surf.level.gain.setTargetAtTime(loud * (planet.sea > 1 ? .5 : .35), t, .4);
   if (!loud) return;
   const a = bearing(mul(sh.at, planet.R));
@@ -4773,15 +4836,18 @@ function soundTick() {
   }
   // The next wave to break there. Wave m breaks out from the shore where the sea floor is as deep as it breaks
   // (bigger ones further out, as surf() has it), as the count of waves there comes round to m: one or two waves on
-  // from the count there now.
-  const n0 = surfAt(breaksAt(sh, 1.1), 1.1)[1];
+  // from the count there now. Over a shelf that never gets so deep its white water is first seen where the
+  // shelf is deepest, and that is where and when it is heard; the less, the shallower that is, for a wave
+  // needs .8 m of water to break at all. And a wave that breaks further off than the surf carries is not
+  // heard to break.
+  const n0 = surfAt(breaksAt(sh, Math.min(1.1, sh.deep)), Math.min(1.1, sh.deep))[1];
   for (let k = 0; k < 3; k++) {
-    const m = (n0 + k) % 256, big = waveSize(m), z = .8 + .6 * big, at = breaksAt(sh, z), [f, n] = surfAt(at, z), on = (m - n + 256) % 256;
+    const m = (n0 + k) % 256, big = waveSize(m), z = Math.min(.8 + .6 * big, sh.deep), at = breaksAt(sh, z), [f, n] = surfAt(at, z), on = (m - n + 256) % 256;
     if (on < 1 || on > 2) continue;
-    const wait = (on - f) * planet.swell.every + len(sub(mul(at, planet.R), cam.pos)) / 343;
+    const off = len(sub(mul(at, planet.R), cam.pos)), wait = (on - f) * planet.swell.every + off / 343;
     if (m !== surf.last && wait < .6) {
       surf.last = m;
-      surf.swell.gain.setTargetAtTime(.35 + (.25 + .4 * big) * onto, t + wait, .05);
+      surf.swell.gain.setTargetAtTime(.35 + (.25 + .4 * big) * sh.onto * smooth(80, 60, off) * clamp(sh.deep / .8, 0, 1), t + wait, .05);
       surf.swell.gain.setTargetAtTime(.35, t + wait + .15, .6);
     }
     break;
