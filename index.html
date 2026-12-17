@@ -1888,6 +1888,44 @@ vec3 cloudLit(vec3 d) {
 // ringlets and gaps are laid out in a texture, one look-up, as its shadows are cast many times a pixel
 vec4 ringAt(float r) { return textureLod(uRingTex, vec2((r - uRing.x) / (uRing.y - uRing.x), .5), 0.); }
 float ringBand(float r) { return ringAt(r).a; }
+// The ring at q, a point of its plane, as it is lit: the sun on it, or the planet's shadow across it, where it is dark
+// but for a trace; and in alpha how much of the light behind it it stops. The sky draws it so, and the sea mirrors it so.
+vec4 ringLit(vec3 q) {
+  vec4 band = ringAt(length(q));
+  return vec4(band.rgb * uSunCol * (hits(sphere(q, uSun, uR)) ? .03 : 1.) * .5, band.a);
+}
+// From down in the air the ring has to be bright to show at all against a daytime sky, as the moon does. From above
+// the air it is drawn as it is, or it would change brightness where it passes behind the planet's edge. (For an eye at
+// ro; the sea's image of it goes by the same eye.)
+float ringGain(vec3 ro) {
+  float airTop = uAtmo > 0. ? max(uAtmo, uCloud.y) : 0.;   // how high the air and its clouds go
+  return mix(1., 2.4, 1. - smoothstep(.5, 1., (length(ro) - uR) / airTop));
+}
+// The giant: a sphere too far off to have any parallax, so the point of it a ray meets depends only on the angle from
+// its centre. Bands that waver along its latitude, darker toward the edge, lit by the sun with a soft terminator. Its
+// colour seen along rd, and in alpha whether rd meets it.
+vec4 giant(vec3 rd) {
+  float c = dot(rd, uGiant.xyz), th = acos(clamp(c, -1., 1.));
+  if (th >= uGiant.w) return vec4(0.);
+  float rho = sin(th) / sin(uGiant.w), mu = sqrt(max(1. - rho * rho, 0.));
+  vec3 side = normalize(rd - uGiant.xyz * c + 1e-6), n = -uGiant.xyz * mu + side * rho;
+  // turbulence drawn out along the bands: fine across them, coarse along them
+  vec3 ea = normalize(cross(uGiantB.xyz, abs(uGiantB.y) < .9 ? vec3(0., 1., 0.) : vec3(1., 0., 0.))), eb = cross(uGiantB.xyz, ea);
+  float lat = asin(clamp(dot(n, uGiantB.xyz), -1., 1.)), lon = atan(dot(n, eb), dot(n, ea));
+  float b = sin(lat * 11. + 2.2 * sin(lat * 23. + uGiantB.w) + 1.6 * fbm(vec3(lat * 9., cos(lon) * 1.3, sin(lon) * 1.3) + uGiantB.w));
+  vec3 alb = mix(mix(uGiantCol[1], uGiantCol[0], smoothstep(-.2, .6, b)), uGiantCol[2], smoothstep(.55, .95, abs(sin(lat * 5. + uGiantB.w))) * .5);
+  float lit = smoothstep(-.08, .25, dot(n, uSun));
+  return vec4(alb * (uSunCol * lit * (.55 + .45 * mu) + .006), 1.);   // the moon's shadow here does not reach it
+}
+// The planet's shadow falls on the moon as the moon's falls on the planet. moonSunlit: how much of the sun reaches q, a
+// point of the moon, the shadow's edge as soft as the sun is wide seen from the moon. moonShade: the light on it then;
+// where the shadow lies a dull copper, the light the planet's air bends round into its shadow, and on a planet with no
+// air, black.
+float moonSunlit(vec3 q) {
+  float behind = -dot(q, uSun);
+  return behind > 0. ? smoothstep(-1., 1., (length(q + uSun * behind) - uR) / max(behind * SUN_R, 1.)) : 1.;
+}
+vec3 moonShade(float sunlit) { return mix(uAtmo > 0. ? vec3(.07, .022, .01) : vec3(0.), vec3(1.), sunlit); }
 
 // The aurora. A curtain of it is a sheet hanging straight down round a magnetic pole: the points at one
 // angle from the pole, the angle wavering along the way round. Along the ray, while it is between the
@@ -2140,6 +2178,49 @@ vec3 skyHeld(float e) {
   float hs = uAtmo * .25;
   return 1. - exp(-uBeta * hs / (max(e, 0.) + sqrt(hs * .6366 / max(uR, 1.))));
 }
+// The path a light in the sky lays on the water toward it (to): its glint, by the slope of the water at p as the glint
+// has it (wl, in surface()). Further off than the swell can be drawn, the path is broken all the same, into dashes a few
+// characters long and a row high that come and go, as glitter on far water is. They lie in a frame of the eye's own,
+// along the water toward the light and across that, so they keep their places as you look round. (Seen from high up the
+// light on the sea is one smooth spot, as it was.) The sun's path, and the moon's.
+float path(vec3 ro, vec3 rd, vec3 p, vec3 wl, vec3 to, float t, float F, float calm) {
+  float sp = max(dot(reflect(rd, wl), to), 0.);
+  float glint = pow(sp, mix(90., 34., calm)) * mix(4., 1.1, calm);
+  float broken = (1. - fine(F, 8.)) * smoothstep(80., 30., length(ro) - uR);
+  if (broken > 0. && glint > 1e-5) {
+    vec3 up = normalize(ro), w = normalize(to - up * dot(to, up) + vec3(1e-4, 0., 0.)), q = p - ro;
+    float dash = n3(vec3(dot(q, cross(up, w)) / (t * uPix * 12.), dot(q, w) / max(F * .5, .05), uTime * .6));
+    glint *= mix(1., smoothstep(.42, .72, dash) * 2.6, broken);
+  }
+  return glint;
+}
+// The sea mirrors a light of the sky, the aurora, the ring, the moon or the giant, and no more of it than the sky shows.
+// The light of the air hides it as it hides a faint light in the sky, by whichever is the brighter: the air on the
+// straight line from the eye to the light, which is what hides it in the sky, or the air along the mirrored ray from the
+// water. On a planet this small the far water is well into the night while the eye still stands in twilight, and going
+// by the water alone the sea showed the aurora's curtains at dusk some seconds before the sky did. A light is lost where
+// the air's light is as bright as it is. The aurora's is taken at a quarter, and bright is how many times that a light
+// is: so the ring, the moon and the giant show through a twilight that hides the aurora, and by day the sea leaves them
+// to the sky's own light and the sun's path. The mist goes by the same rule, the thicker of the mist on those two ways
+// to it: main() counts the mist between the eye and the water, and with that alone the sea close by showed curtains at
+// dawn that the mist had taken out of the sky. Land in the way of the mirrored ray hides it too (the ray is lifted over
+// the soft edge a shadow has, 1.7 m, and kept from pointing down, so the flat sea never counts as land; a bank lower
+// than that hides only part). r is the mirrored ray from the water at p (d: up there), off how far along it the light
+// is, and through what the air along it lets through. The clouds over the water are deckClear()'s.
+float veil(vec3 ro, vec3 p, vec3 d, vec3 r, float off, float bright, out vec3 through) {
+  vec3 same, to = p + r * off - ro, v = normalize(to);
+  through = vec3(0.);
+  float dark = clamp(1. - dot(atmosphere(ro, v, 1e5, same), vec3(4.)) / bright, 0., 1.);
+  if (dark > 0.) dark = min(dark, clamp(1. - dot(atmosphere(p + d * .05, r, 1e5, through), vec3(4.)) / bright, 0., 1.));
+  if (dark > 0.) dark *= min(mist(ro, v, length(to)).a, mist(p + d * .05, r, off).a);
+  if (dark > 0.) dark *= shadow(p + d * 1.7, normalize(r - d * min(dot(r, d), 0.)));
+  return dark;
+}
+// how much of what lies beyond the cloud deck along the mirrored ray r from the water at p the clouds let through
+float deckClear(vec3 p, vec3 r) {
+  vec2 cs = sphere(p, r, uR + uCloud.y);
+  return uCloud.w > 0. && cs.y > 0. ? 1. - cloudAt(normalize(p + r * cs.y)) * uCloud.w : 1.;
+}
 
 vec3 surface(vec3 ro, vec3 rd, float t) {
   vec3 p = ro + rd * t, d = normalize(p);
@@ -2330,7 +2411,9 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
   // where its fronts close round a pole of the planet, and dies away as the sea floor comes up to the shore,
   // where the surf takes over. They tilt the water, and how high it stands, from -1 in the deepest trough to
   // 1 on the highest crest, shades it: a trough sees less of the bright sky, a crest stands up into it.
-  vec3 slope = vec3(0.);
+  // (wide: the slope of the swells long enough to span thirty rows of the picture, gone by twelve. They break what the
+  // water mirrors of a light into rows that run with them; on finer ones a bright image fizzed: below)
+  vec3 slope = vec3(0.), wide = vec3(0.);
   float rise = 0., most = 0., deep = smoothstep(-.6, -2.2, h);
   for (int i = 0; i < 3; i++) {
     vec3 K = uSwell[i].xyz, kt = K - d * dot(K, d);
@@ -2340,6 +2423,7 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
     if (a <= 0.) continue;   // (far off, and close in to the shore, there is none to work out)
     rise += a * sin(ph);
     slope += kt * (a * cos(ph));
+    wide += kt * (a * cos(ph) * fine(F, .42 / k));
   }
   float shade = 1. + .5 * rise / max(most, 1e-6);
   // The surf (surf() above), where the shore is gentle enough for the picture to show it. The wave stands up as
@@ -2462,48 +2546,72 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
   vec3 tilt = slope * min(1., .16 / max(length(slope), 1e-6));
   vec3 wl = normalize(wn - tilt), wm = normalize(wn - tilt * smoothstep(.45, .15, dot(-rd, d)));
   float fl = pow(clamp(1. - dot(-rd, wm), 0., 1.), 5.);
-  float sp = max(dot(reflect(rd, wl), uSun), 0.);
-  float glint = pow(sp, mix(90., 34., calm)) * mix(4., 1.1, calm);
-  // Further off than the swell can be drawn, the sun's path is broken all the same, into dashes a few characters
-  // long and a row high that come and go, as glitter on far water is. They lie in a frame of the eye's own, along
-  // the water toward the sun and across that, so they keep their places as you look round. (Seen from high up the
-  // sun's light on the sea is one smooth spot, as it was.)
-  float broken = (1. - fine(F, 8.)) * smoothstep(80., 30., length(ro) - uR);
-  if (broken > 0. && glint > 1e-5) {
-    vec3 up = normalize(ro), sunW = normalize(uSun - up * dot(uSun, up) + vec3(1e-4, 0., 0.)), q = p - ro;
-    float dash = n3(vec3(dot(q, cross(up, sunW)) / (t * uPix * 12.), dot(q, sunW) / max(F * .5, .05), uTime * .6));
-    glint *= mix(1., smoothstep(.42, .72, dash) * 2.6, broken);
-  }
+  float glint = path(ro, rd, p, wl, uSun, t, F, calm);
   glow = min(glint * .06, 1.) * vis * (1. - cover);
   // The sky it mirrors is the sky's own light low down in this direction (main()), as much of it as the air
   // along the mirrored ray holds: much of it low over the horizon, so the far sea is silver, and little
   // looking down, where the water is dark and clear
   skyM = fl * shade * (1. - cover) * (1. - .5 * pale) * skyHeld(dot(reflect(rd, wm), d));
   if (uAurora.w > 0. && fres > .03 && mu < -.05) {
-    // The water mirrors the aurora, and no more of it than the sky shows. The light of the air hides it as
-    // it hides the aurora itself, by whichever is the brighter: the air on the straight line from the eye
-    // to the curtains mirrored, which is what hides those same curtains in the sky, or the air along the
-    // mirrored ray from the water. On a planet this small the far water is well into the night while the
-    // eye still stands in twilight, and going by the water alone the sea showed curtains at dusk some
-    // seconds before the sky did. The mist goes by the same rule, the thicker of the mist on those two
-    // ways to the curtains: main() counts the mist between the eye and the water, and with that alone the
-    // sea close by showed curtains at dawn that the mist had taken out of the sky. Land in the way of
-    // the mirrored ray hides it too (the ray is lifted over the soft edge a shadow has, 1.7 m, and kept
-    // from pointing down, so the flat sea never counts as land; a bank lower than that hides only part),
-    // and so do the clouds over the water. It comes in evenly once the sun is under at the water, so the
-    // sea has no line across it where it starts; main() then hides it in the light of the air this side.
-    vec3 r = reflect(rd, wn), beyond, through = vec3(0.), same;
+    // The water mirrors the aurora, and no more of it than the sky shows (veil() above); what of it lies beyond where
+    // the mirrored ray crosses the cloud deck, the clouds over the water hide. It comes in evenly once the sun is under
+    // at the water, so the sea has no line across it where it starts; main() then hides it in the light of the air
+    // this side.
+    vec3 r = reflect(rd, wn), beyond, through;
     float off;
     vec2 cs = sphere(p, r, uR + uCloud.y);
-    bool deck = uCloud.w > 0. && cs.y > 0.;
-    vec3 seen = aurora(p + d * .05, r, 1e5, deck ? cs.y : 1e9, beyond, off);
+    vec3 seen = aurora(p + d * .05, r, 1e5, uCloud.w > 0. && cs.y > 0. ? cs.y : 1e9, beyond, off);
     if (dot(seen + beyond, vec3(1.)) > 0.) {
-      vec3 to = p + r * off - ro, v = normalize(to);
-      float dark = clamp(1. - dot(atmosphere(ro, v, 1e5, same), vec3(4.)), 0., 1.);
-      if (dark > 0.) dark = min(dark, clamp(1. - dot(atmosphere(p + d * .05, r, 1e5, through), vec3(4.)), 0., 1.));
-      if (dark > 0.) dark *= min(mist(ro, v, length(to)).a, mist(p + d * .05, r, off).a);
-      if (dark > 0.) dark *= shadow(p + d * 1.7, normalize(r - d * min(dot(r, d), 0.)));
-      if (dark > 0.) mirrored = (seen + beyond * (deck ? 1. - cloudAt(normalize(p + r * cs.y)) * uCloud.w : 1.)) * dark * through * fres * smoothstep(-.05, -.1, mu) * (1. - cover);
+      float dark = veil(ro, p, d, r, off, 1., through);
+      if (dark > 0.) mirrored = (seen + beyond * deckClear(p, r)) * dark * through * fres * smoothstep(-.05, -.1, mu) * (1. - cover);
+    }
+  }
+  // The ring and the giant in the water, where the mirrored ray meets them, the ring in front as in the sky: lit as the
+  // sky draws them, and hidden as the mirrored aurora is (veil() above). So the arch of the ring carries on down into the
+  // sea, its ringlets, its gaps and the cut of the planet's shadow across it, broken into rows by the swell as the sun's
+  // path is. The mirror here (wi) goes by the slope of the long swells (wide, above) where the sea is seen low, as the
+  // sky's goes by the whole swell's, and by the flat sea elsewhere, and so does its Fresnel term (fi): a bright image on
+  // rows a few characters deep turned its characters over twice as often as the sun's path does, and the ripples close
+  // by only made it flicker. Only where it is worth it is the rest worked out: the Fresnel term times the light's own
+  // brightness over a small floor.
+  vec3 shows = vec3(0.);
+  float fi = 0.;
+  if (uRing.z > 0. || uGiant.w > 0.) {
+    vec3 wi = normalize(d - wide * min(1., .16 / max(length(wide), 1e-6)) * smoothstep(.45, .15, dot(-rd, d))), r = reflect(rd, wi), img = vec3(0.);
+    fi = pow(clamp(1. - dot(-rd, wi), 0., 1.), 5.);
+    // (a mirrored ray the swell turns under the horizon meets the water again, not the sky)
+    float up = dot(r, d), off = 1e5, k = uRing.z > 0. && up > 0. ? -dot(p, uRingN) / dot(r, uRingN) : -1.;
+    if (uGiant.w > 0. && up > 0.) img = giant(r).rgb;
+    if (k > 0.) {
+      vec4 band = ringLit(p + r * k);
+      if (band.a > 0.) { img = mix(img, band.rgb * ringGain(ro), band.a); off = k; }
+    }
+    float L = dot(img, vec3(1.)), worth = smoothstep(.001, .003, L * fi);
+    // (the clouds first: where they close over the water's view of it, nothing more is worked out)
+    float deck = worth > 0. ? deckClear(p, r) : 0.;
+    if (deck > 0.) {
+      vec3 through;
+      shows = img * worth * veil(ro, p, d, r, off, 4. * L, through) * deck * through;
+    }
+  }
+  // The moon lays a path on the water toward it as the sun does (path() above), in its own light: its face as lights()
+  // draws it, dark but for a dull copper while the planet's shadow lies on it, by as much of the face as is turned to the
+  // sun, so clearest at full moon and almost gone at new. It takes a tenth of the glint the sun's path takes, so that in
+  // its brightest dashes the water gives back about as much as the face has, which is all a mirror can. Hidden as the
+  // mirrored aurora is, by how bright its face is.
+  vec3 moon = vec3(0.);
+  if (uMoon.w > 0.) {
+    vec3 m = uMoon.xyz - p, to = normalize(uMoon.xyz - ro), md = normalize(m);
+    vec3 face = vec3(.5, .48, .45) * .6 * uSunCol * moonShade(moonSunlit(uMoon.xyz));
+    vec3 ml = face * (.5 - .5 * dot(uSun, to)) * smoothstep(-.03, .03, dot(md, d)) * .1;
+    // (where even its brightest dash would be too faint to draw, nothing more is worked out)
+    if (dot(ml, vec3(1.)) > 1e-4) {
+      moon = ml * path(ro, rd, p, wl, to, t, F, calm);
+      float worth = smoothstep(.001, .003, dot(moon, vec3(1.))), deck = worth > 0. ? deckClear(p, md) : 0.;
+      if (deck > 0.) {
+        vec3 through;
+        moon *= worth * veil(ro, p, d, md, length(m), 4. * dot(face, vec3(1.)), through) * deck * through;
+      } else moon = vec3(0.);
     }
   }
   // Foam is churned up every way, so the sun lights it from low down as well, and it lies open to the whole sky,
@@ -2515,10 +2623,17 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
   // Water full of air is lit the same way, through and through, and gives the light back in the colour of the
   // shallows, paler; it mirrors less of the sky for it.
   vec3 water = wc * light * (1. - fl * (1. - .5 * pale)) * shade + sun * (glint + pow(max(dot(reflect(rd, wm), uSun), 0.), 10.) * .2);
+  if (uMoon.w > 0.) water += moon;
   water = mix(water, mix(uShallow, vec3(1.), .5) * open * .45, .85 * pale);
   // (a streak of white on it, too thin to be drawn as foam, brightens the water it lies on: the cell stays water
   // and takes one of the sea's heavier strokes)
   water = mix(water, mix(uShallow, vec3(1.), .6) * open * .8, .5 * streak);
+  // (the ring and the giant as the sky is mirrored: by the Fresnel term, and less in water full of air. Not less in a
+  // trough, as the sky's own light low over the horizon is: the crest in front of a trough hides only what stands
+  // within a few degrees of the horizon, and the long swells break the image into rows by their slope (wi above), as
+  // the swell does the sun's path. Dimmed and brightened by half as each swell went by as well, a bright image turned
+  // its characters over several times as often as the sea round it.)
+  if (uRing.z > 0. || uGiant.w > 0.) water += shows * fi * (1. - .5 * pale);
   return mix(water, foam, cover);
 }
 
@@ -2566,21 +2681,11 @@ vec3 lights(vec3 ro, vec3 rd) {
     icy = uSunCol * tint * (ring * .12 + dogs * .9 * low) * sunUp * uSkyLit;
     glow = max(glow, dogs * .6 * low * sunUp);
   }
-  // The giant: a sphere too far off to have any parallax, so the point of it a ray meets depends only on
-  // the angle from its centre. Bands that waver along its latitude, darker toward the edge, lit by the sun
-  // with a soft terminator; drawn in the characters of cloud.
+  // the giant (giant() above), drawn in the characters of cloud
   if (uGiant.w > 0.) {
-    float c = dot(rd, uGiant.xyz), th = acos(clamp(c, -1., 1.));
-    if (th < uGiant.w) {
-      float rho = sin(th) / sin(uGiant.w), mu = sqrt(max(1. - rho * rho, 0.));
-      vec3 side = normalize(rd - uGiant.xyz * c + 1e-6), n = -uGiant.xyz * mu + side * rho;
-      // turbulence drawn out along the bands: fine across them, coarse along them
-      vec3 ea = normalize(cross(uGiantB.xyz, abs(uGiantB.y) < .9 ? vec3(0., 1., 0.) : vec3(1., 0., 0.))), eb = cross(uGiantB.xyz, ea);
-      float lat = asin(clamp(dot(n, uGiantB.xyz), -1., 1.)), lon = atan(dot(n, eb), dot(n, ea));
-      float b = sin(lat * 11. + 2.2 * sin(lat * 23. + uGiantB.w) + 1.6 * fbm(vec3(lat * 9., cos(lon) * 1.3, sin(lon) * 1.3) + uGiantB.w));
-      vec3 alb = mix(mix(uGiantCol[1], uGiantCol[0], smoothstep(-.2, .6, b)), uGiantCol[2], smoothstep(.55, .95, abs(sin(lat * 5. + uGiantB.w))) * .5);
-      float lit = smoothstep(-.08, .25, dot(n, uSun));
-      col = alb * (uSunCol * lit * (.55 + .45 * mu) + .006);   // the moon's shadow here does not reach it
+    vec4 g = giant(rd);
+    if (g.a > 0.) {
+      col = g.rgb;
       glow = 0.;
       mat = ${CLOUD}.;
     }
@@ -2588,11 +2693,8 @@ vec3 lights(vec3 ro, vec3 rd) {
   vec2 s = sphere(ro - uMoon.xyz, rd, uMoon.w);
   if (uMoon.w > 0. && hits(s)) {
     vec3 q = ro + rd * s.x, n = normalize(q - uMoon.xyz);
-    // The planet's shadow falls on the moon as the moon's falls on the planet. Where it lies the moon is dark
-    // but for a dull copper, the light the planet's air bends round into its shadow; a planet with no air
-    // leaves it black. The shadow's edge is as soft as the sun is wide, seen from the moon.
-    float behind = -dot(q, uSun), sunlit = behind > 0. ? smoothstep(-1., 1., (length(q + uSun * behind) - uR) / max(behind * SUN_R, 1.)) : 1.;
-    col = vec3(.5, .48, .45) * (.45 + fbm(n * 3.5 + 3.)) * (uSunCol * max(dot(n, uSun), 0.) * mix(uAtmo > 0. ? vec3(.07, .022, .01) : vec3(0.), vec3(1.), sunlit) + .004);
+    // (the planet's shadow on it: moonSunlit() above)
+    col = vec3(.5, .48, .45) * (.45 + fbm(n * 3.5 + 3.)) * (uSunCol * max(dot(n, uSun), 0.) * moonShade(moonSunlit(q)) + .004);
     glow = 0.;
     mat = ${ROCK}.;
   }
@@ -2906,20 +3008,16 @@ void main() {
     float k = -dot(ro, uRingN) / dot(rd, uRingN);
     if (k > 0. && k < tEnd) {
       vec3 q = ro + rd * k;
-      vec4 band = ringAt(length(q));
+      vec4 band = ringLit(q);
       ringA = band.a;
-      ringC = band.rgb * uSunCol * (hits(sphere(q, uSun, uR)) ? .03 : 1.) * .5;
+      ringC = band.rgb;
       vec2 shell = sphere(ro, rd, uR + airTop);
       ringFar = airTop > 0. && shell.y > 0. && k > max(shell.x, 0.);
     }
   }
   float behind = mat;   // what the ring is in front of
   if (ringA > 0. && ringFar) {
-    // From down in the air it has to be bright to show at all against a daytime sky, as the moon does.
-    // From above the air it is drawn as it is, or it would change brightness where it passes behind
-    // the planet's edge.
-    float deep = 1. - smoothstep(.5, 1., (length(ro) - uR) / airTop);
-    col = mix(col, ringC * mix(1., 2.4, deep), ringA);
+    col = mix(col, ringC * ringGain(ro), ringA);
     st *= 1. - ringA;
     glow *= 1. - ringA;
     if (ringA > .3) mat = ${RING}.;

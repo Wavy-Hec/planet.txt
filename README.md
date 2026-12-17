@@ -101,9 +101,14 @@ catalogue number, such as Haar 412.
 The sea moves. Long swells roll in from one side of the world, and every four or five seconds a wave
 stands up over the shallows and breaks on the shores that face them: a line of white water runs in, in
 stretches, and up the sand, and slides back, and the sand it wet stays dark for a few seconds. In the lee
-of the land the water only laps. With the sun low its path on the water is a broken column of light. With
-the sound on you hear the surf from the side the shore is on, each wave as it breaks, and on the tideline
-your steps splash when the wash reaches them. A lava sea heaves slowly instead, and roars.
+of the land the water only laps. With the sun low its path on the water is a broken column of light. As
+the sky darkens the sea gives back what hangs over it: the arch of a ring carries on down into the water,
+its ringlets and gaps and the edge of the planet's shadow on it, broken into rows by the long swells; a
+moon lays a faint path of dashes toward you, clearest when it is full and gone when it is new; a giant
+low over the horizon stands in the sea in its bands. Land, cloud and mist that hide them in the sky hide
+them in the water too, and by day the sky's own light on the sea and the sun's path leave them all but
+unseen. With the sound on you hear the surf from the side the shore is on, each wave as it breaks, and on
+the tideline your steps splash when the wash reaches them. A lava sea heaves slowly instead, and roars.
 
 The air has a sound too. In orbit there is none. A dive meets it as a thin hiss where the sky takes its
 colour, and it thickens into a steady rush over the land. Straight down it is loudest on the way, where
