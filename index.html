@@ -2411,9 +2411,7 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
   // where its fronts close round a pole of the planet, and dies away as the sea floor comes up to the shore,
   // where the surf takes over. They tilt the water, and how high it stands, from -1 in the deepest trough to
   // 1 on the highest crest, shades it: a trough sees less of the bright sky, a crest stands up into it.
-  // (wide: the slope of the swells long enough to span thirty rows of the picture, gone by twelve. They break what the
-  // water mirrors of a light into rows that run with them; on finer ones a bright image fizzed: below)
-  vec3 slope = vec3(0.), wide = vec3(0.);
+  vec3 slope = vec3(0.);
   float rise = 0., most = 0., deep = smoothstep(-.6, -2.2, h);
   for (int i = 0; i < 3; i++) {
     vec3 K = uSwell[i].xyz, kt = K - d * dot(K, d);
@@ -2423,7 +2421,6 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
     if (a <= 0.) continue;   // (far off, and close in to the shore, there is none to work out)
     rise += a * sin(ph);
     slope += kt * (a * cos(ph));
-    wide += kt * (a * cos(ph) * fine(F, .42 / k));
   }
   float shade = 1. + .5 * rise / max(most, 1e-6);
   // The surf (surf() above), where the shore is gentle enough for the picture to show it. The wave stands up as
@@ -2568,18 +2565,18 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
   }
   // The ring and the giant in the water, where the mirrored ray meets them, the ring in front as in the sky: lit as the
   // sky draws them, and hidden as the mirrored aurora is (veil() above). So the arch of the ring carries on down into the
-  // sea, its ringlets, its gaps and the cut of the planet's shadow across it, broken into rows by the swell as the sun's
-  // path is. The mirror here (wi) goes by the slope of the long swells (wide, above) where the sea is seen low, as the
-  // sky's goes by the whole swell's, and by the flat sea elsewhere, and so does its Fresnel term (fi): a bright image on
-  // rows a few characters deep turned its characters over twice as often as the sun's path does, and the ripples close
-  // by only made it flicker. Only where it is worth it is the rest worked out: the Fresnel term times the light's own
-  // brightness over a small floor.
+  // sea, its ringlets, its gaps and the cut of the planet's shadow across it. They are mirrored by the flat sea, and so
+  // is their Fresnel term (fi): the slope of any swell swung the mirrored ray to and fro across their gaps and edges as
+  // it went by, and turned the characters there over and back as the sky's own picture of them never is. The swell runs
+  // through them all the same, as through the rest of the sea, in the light and shade it gives the sea's own colour.
+  // Only where it is worth it is the rest worked out: the Fresnel term times the light's own brightness over a small
+  // floor.
   vec3 shows = vec3(0.);
   float fi = 0.;
   if (uRing.z > 0. || uGiant.w > 0.) {
-    vec3 wi = normalize(d - wide * min(1., .16 / max(length(wide), 1e-6)) * smoothstep(.45, .15, dot(-rd, d))), r = reflect(rd, wi), img = vec3(0.);
-    fi = pow(clamp(1. - dot(-rd, wi), 0., 1.), 5.);
-    // (a mirrored ray the swell turns under the horizon meets the water again, not the sky)
+    vec3 r = reflect(rd, d), img = vec3(0.);
+    fi = pow(clamp(1. - dot(-rd, d), 0., 1.), 5.);
+    // (a ray that meets the water at the very edge of the sea mirrors nothing of the sky)
     float up = dot(r, d), off = 1e5, k = uRing.z > 0. && up > 0. ? -dot(p, uRingN) / dot(r, uRingN) : -1.;
     if (uGiant.w > 0. && up > 0.) img = giant(r).rgb;
     if (k > 0.) {
@@ -2630,9 +2627,8 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
   water = mix(water, mix(uShallow, vec3(1.), .6) * open * .8, .5 * streak);
   // (the ring and the giant as the sky is mirrored: by the Fresnel term, and less in water full of air. Not less in a
   // trough, as the sky's own light low over the horizon is: the crest in front of a trough hides only what stands
-  // within a few degrees of the horizon, and the long swells break the image into rows by their slope (wi above), as
-  // the swell does the sun's path. Dimmed and brightened by half as each swell went by as well, a bright image turned
-  // its characters over several times as often as the sea round it.)
+  // within a few degrees of the horizon. Dimmed and brightened by half as each swell went by, a bright image turned its
+  // characters over several times as often as the sea round it.)
   if (uRing.z > 0. || uGiant.w > 0.) water += shows * fi * (1. - .5 * pale);
   return mix(water, foam, cover);
 }
