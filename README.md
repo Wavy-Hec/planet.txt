@@ -126,11 +126,20 @@ Set down, its pads thump as they take its weight and the drive winds down, sinki
 outside you hear that on the side the ship stands. Called, it is heard coming from its side: higher
 while it closes on you, as a passing engine is, and sinking to its note as it slows over you.
 
-Night falls quickly on a world this small. After sunset the sky keeps a dim light of its own colour
-while the planet's shadow climbs it: under blue air, a band of orange and rose along the horizon where
-the sun went down and a blue that deepens overhead; under the dust of the arid worlds and the smoke of
-the molten ones, beige and rust going brown, with a pale glow where the sun went down. Within a minute
-it is dark enough for the stars.
+Night falls quickly on a world this small. After sunset the sky keeps a light of its own for twenty
+seconds or so while the planet's shadow climbs it from the far side: strongest low where the sun went
+down, with a pale band there under the shadow's edge, and deepening overhead. Under blue air the band is
+warm at its foot for the first moments and the sky a blue that darkens and greys as it goes; under the
+dust of the arid worlds and the smoke of the molten ones it is beige and rust going brown, from the ship
+as from the ground. The land takes its light from that sky, more on the slopes that face where the sun
+went, so it stands darker than the sky behind it and the firs are dark shapes against it; its grain still
+shows, as it does to eyes set for the dusk, and the far sea gives back the band. Your lamp hardly shows
+while the sky is the brighter light, and comes up as that light fades, as your eyes open to the dark, so
+the land comes up to the lamp as the sky goes down to the night; at dawn they are still open from the
+night, and the lamp stays on until the day takes over. On a hill the sun sets later and the dusk is
+shorter, but night comes as soon as it does on the plain. From the ship, high up, the sun sets later
+still, and the sky there goes from the day's light to the night's in a short dusk of its own. Within a
+minute it is dark enough for the stars.
 
 On some worlds the moon's path crosses the sun's, and every half hour or so it passes in front of it.
 Its shadow crosses the planet; where it is total the sky goes dark, the stars come out and the

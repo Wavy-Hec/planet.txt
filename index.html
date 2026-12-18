@@ -1303,6 +1303,9 @@ void main() {
 }`;
 
 // pass 1: ray march the planet into a small buffer, six pixels per character cell
+// The headlamp while the eye is set for the dusk (twilight() below): this much of its strength, and a reach this
+// many times shorter. AIR_UP: how high in the air the eye sees the dusk as from the ship (here and in twilight()).
+const LAMP_HOLD = .15, LAMP_SHORT = 60, AIR_UP = 20;
 const SCENE = `#version 300 es
 precision highp float;
 precision highp int;
@@ -1317,6 +1320,8 @@ uniform float uTime, uR, uTop, uPix, uTexel, uBlock, uAtmo, uAdapt, uEmit;
 uniform float uEclipse, uSkyLit;   // whether the moon is near the sun at all; how much of the sun the eye sees
 uniform float uDusk;   // how far night has fallen for an eye in the air: 0 while the sun is up for it, 1 once the sun is six degrees under its horizon
 uniform vec2 uEye;     // the sine of the sun's height over the eye, and over its horizon (nightfall() and skyNow() in the script)
+uniform vec4 uTwilight;   // the dusk as the eye sees it (twilight() in the script): how much of the sky's own light is left, how much of that world's sunlit air, how far the eye is still set for the dusk, and how far the sky's own light has gone
+uniform float uAloft;     // how far up in the air the eye is: metres over the ground or the sea, less a walker's eye height (0 on foot)
 uniform vec4 uAurora, uAuroraB;   // the magnetic axis and how bright the aurora is now (0: none); the oval's angle from the pole, the curtains' foot and top heights, and how far they have moved
 uniform vec3 uAuroraLow, uAuroraHigh;   // its colour low in a curtain and high up
 uniform vec2 uWave[18];   // cos and sin of the phase of each of the three waves of each of the six curtains, this frame
@@ -1351,6 +1356,7 @@ float glow;   // how much of this pixel is a light source, 0..1
 vec3 icy;     // light the ice in the air throws round the sun: in front of the ring, behind the clouds
 vec3 mirrored;   // the aurora as the sea mirrors it: lost in a lit sky like the aurora itself, so kept apart from the sea's colour
 vec3 skyM;    // how much of the sky the sea mirrors here: main() knows the sky's light, from the air along the ray
+vec3 skyR;    // and the way the mirrored ray goes, for the sky's own light after sunset, which main() takes along it
 float mat;    // which set of characters it gets, an index into RAMPS
 float spray = 0.;   // how much of the water here the surf's white covers (surface()), so the cell pass can leave it out behind the marks
 // Which part of a thing it is, so that the cell pass can draw the lines between parts close by: 1 to 6 a standing
@@ -1853,10 +1859,73 @@ const float BIG = 6.;
 // times as high as the air the ozone lies, so it takes most from light that passed high over the ground
 // and leaves the sky over the band a deep blue.
 const float REDDEN = 2., OZONE = .3, OZONE_UP = 3.;
-// TWILIGHT: how bright the sky's own light is after sunset, against the sunlight on the same air; FADE: how
-// fast it goes as the shadow climbs over the air
-const float TWILIGHT = .5, FADE = 2.;
 float dusk(float mu) { return mix(mu, uEye.y + (mu - uEye.x) / BIG, uDusk); }
+// After sunset the air in the planet's shadow is still lit, by the sky over it that the sun does reach: the sky's own
+// light. It is strongest low toward where the sun went and falls away from there, upward and round to the far side,
+// where the shadow climbs from opposite the sun; it is paler where the eye looks through much of the air, low down,
+// and deepest overhead; and close under the edge of the shadow it lies in a pale band, warm at its foot in the first
+// moments under air like ours. It goes out as the sun gets to about sixteen degrees under the eye's horizon
+// (twilight() in the script), and loses its colour as it goes, as colours go for the eye in the dark.
+// TWILIGHT: how bright it is, against the sunlight on the same air. FADE: how fast it goes as the shadow climbs over
+// the air, for each height of the air (as hs has it) that a place lies under the shadow's edge. SKY_FALL: how fast
+// it falls away from where the sun went, for each unit the sine of the sun's height under the horizon there grows.
+// BAND: how much brighter the band is, where it lies; BAND_FALL: how fast the band falls away, much faster, so that
+// it lies close under the shadow's edge, low where the sun went. LOW_AIR: the air close over the ground has the land
+// and the curve of the world hiding much of the lit sky from it, and holds less of this light: half of it at this
+// many heights of the air (on a world this small the air between the eye and the far hills is all low air, and
+// would otherwise glow as the sky does, and the land stand pale in it). GREY: how much of its colour it has lost by
+// the time it goes out. SKYLIGHT: how much of it the ground takes from the sky over it, against what the air itself
+// scatters on.
+const float TWILIGHT = 12., FADE = 1.5, SKY_FALL = 7., BAND = 4., BAND_FALL = 40., LOW_AIR = 2.5, GREY = .7, SKYLIGHT = .15;
+// This pixel's dusk (duskSetUp()): the colours of the sky's own light and of its band, that light on the air over the
+// eye, how much of it atmosphere() last picked up along its ray, and how much of it there is now
+vec3 twSky, twBand, twEye, twSeen;
+float twNow, twAir;   // (twAir: what the eye sees of it in the air round it: duskSetUp())
+const vec3 LUMA = vec3(.3, .59, .11);
+// The sky's own light at a place where the sine of that world's sun is low (bigSun() below, at most 0), z metres
+// over the ground and h over the edge of that world's shadow: the rest of it (rgb), and the band (a), as shares of the
+// sunlight. It is light the air scatters from air, so it is in the air that sun still lights as well as in the
+// shadow, and does not come on where the shadow's edge passes: the air going into the shadow only loses the sun.
+vec4 twilightAt(float low, float h, float z) {
+  float hs = uAtmo * .25, f = max(-h, 0.) * FADE / hs, held = z * z / (z * z + LOW_AIR * LOW_AIR * hs * hs);
+  return vec4(vec3(exp(SKY_FALL * low - f)), BAND * exp(BAND_FALL * low - f)) * held;
+}
+// The sky's own light at p, in the air. It is that world's light, so it goes by that world's sun at p alone, even while
+// the sky is still going over to that world's (dusk() mixes the two): the edge of its shadow does not move up and down
+// the air as the sky goes over.
+float bigSun(float mu) { return uEye.y + (mu - uEye.x) / BIG; }
+vec4 twilightAt(vec3 p) {
+  float r = length(p), z = max(r - uR, 0.), low = min(bigSun(dot(p, uSun) / r), 0.);
+  return twilightAt(low, z - BIG * uR * .5 * low * low, z);
+}
+// The sky's own light that lights what is at p, from the air round it: as that air is lit, and as much of it as one
+// height of the air holds, scattered on in the air's colour
+vec3 duskAt(vec3 p) {
+  vec4 a = twilightAt(p);
+  return uSunCol * (TWILIGHT * twNow) * uBeta * (uAtmo * .25) * (twSky * a.rgb + twBand * a.a);
+}
+// and what lights the ground at d, from the whole sky over it: as much as the air over it gives, which is the share of
+// that air the shadow has climbed over (so the light comes on as the shadow climbs, and does not switch on as its edge
+// passes some height), at the sun's height there on that world
+vec3 duskAir(vec3 d) {
+  float hs = uAtmo * .25, low = min(bigSun(dot(normalize(d), uSun)), 0.), under = 1. - exp(-BIG * uR * .5 * low * low / hs);
+  return uSunCol * (TWILIGHT * SKYLIGHT * uTwilight.x * under) * uBeta * hs * (twSky * exp(SKY_FALL * low) + twBand * (BAND * exp(BAND_FALL * low)));
+}
+// That light on a face turned to n at d: from the whole sky over it, and more on a face turned to where the sun went,
+// low where the sky is brightest
+vec3 duskLight(vec3 air, vec3 d, vec3 n) {
+  vec3 way = uSun - d * dot(uSun, d);
+  return air * (.3 + .3 * dot(n, d) + .4 * max(dot(n, way), 0.) / max(length(way), 1e-4));
+}
+// The headlamp's fall-off t metres out, where it is dark by dark: while the eye is set for the dusk it is held to
+// LAMP_HOLD of its strength with a reach LAMP_SHORT times shorter, and as the eye opens to the dark it comes up to the
+// night's, evenly at every distance. It shows little while the eye has only begun to open, and most as it opens the
+// last of the way (as the square of how far it is open): a lamp the full strength of the night's on near ground the
+// eye still sees as at dusk would take that ground out of the grain it is seen in
+float lamp(float dark, float t) {
+  float open = 1. - uTwilight.z;
+  return dark * mix(${LAMP_HOLD.toFixed(2)} / (1. + t * t * ${LAMP_SHORT.toFixed(1)} / 250.), 1. / (1. + t * t / 250.), open * open);
+}
 
 // Needles: the sun; the sky from above, in its colour; light thrown up from the ground; and with the sun
 // behind them, light coming through the thin outer part of a bough in the needles' own colour. tips is 1
@@ -1865,23 +1934,28 @@ float dusk(float mu) { return mix(mu, uEye.y + (mu - uEye.x) / BIG, uDusk); }
 // a fireball lights the whole land for a moment, from where it is in the sky
 vec3 flash(vec3 n) { return uFlash.w > 0. ? vec3(.8, 1., .75) * uFlash.w * max(dot(n, uFlash.xyz), 0.) : vec3(0.); }
 
-vec3 needles(vec3 alb, vec3 n, vec3 up, float mu, vec3 sun, vec3 thru, float tips, vec3 rd) {
+vec3 needles(vec3 alb, vec3 n, vec3 up, float mu, vec3 sun, vec3 thru, float tips, vec3 rd, vec3 dusky) {
   float day = smoothstep(-.25, .25, mu), facing = dot(n, up) * .5 + .5;
   vec3 sky = mix(skyCol(), vec3(1.), .3) * uSunCol * day;
   vec3 light = sun * max(dot(n, uSun), 0.)
              + sky * (.05 + .3 * facing * facing) * (.5 + .5 * tips)
              + uSunCol * sunTint(mu, 1.5) * max(mu, 0.) * (1. - facing) * .06
              + vec3(.03, .035, .05) + flash(n) * (1. - day);
+  // after sunset the sky's own light on the bough (dusky: duskLight() there), less in the dark middle of the tree
+  if (uTwilight.x > 0.) light += dusky * (.4 + .6 * tips);
   return alb * light + sqrt(alb) * thru * pow(max(dot(rd, uSun), 0.), 3.) * tips * .3;
 }
 
 // (the ring's shadow lies across the cloud tops as it does across the land)
+// (and after sunset the sky's own light where they are, a little of it: their shade is all they show of it, soft)
 vec3 cloudLit(vec3 d) {
   float mu = dusk(dot(d, uSun));
   float thick = cloudAt(normalize(d + uSun * .025));
   vec3 p = d * (uR + uCloud.y);
-  return uCloudCol * (uSunCol * sunTint(mu, .7) * smoothstep(-.12, .2, mu) * mix(1., .4, thick) * sunShows(p) * ringShade(p)
+  vec3 c = uCloudCol * (uSunCol * sunTint(mu, .7) * smoothstep(-.12, .2, mu) * mix(1., .4, thick) * sunShows(p) * ringShade(p)
                       + skyCol() * smoothstep(-.3, .2, mu) * .15 + .01);
+  if (uTwilight.x > 0.) c += uCloudCol * duskAt(p) * .3;
+  return c;
 }
 
 // The ring r metres from the planet's middle: its colour, and in alpha how much of the light it stops. Its
@@ -2090,7 +2164,11 @@ vec4 mist(vec3 ro, vec3 rd, float tEnd) {
   float lit = smoothstep(-.05, .1, mu);
   if (lit > 0.) lit *= skyShade(ro + rd * (a + b) * .5);   // (its look at the clouds only where the sun is up)
   vec3 L = uSunCol * sunTint(mu, 1.5) * lit * (.45 + 1.4 * pow(max(dot(rd, uSun), 0.), 8.))
-         + skyCol() * smoothstep(-.3, .2, mu) * .3 + .01 + vec3(.1, .1, .09) * (1. - day) / (1. + a * a / 40.);
+         + skyCol() * smoothstep(-.3, .2, mu) * .3 + .01;
+  // the headlamp's light in it, held back while the eye is set for the dusk (lamp(): its light in the mist falls off
+  // as the light it throws on the ground does two and a half times further out)
+  if (uTwilight.z > 0.) L += vec3(.1, .1, .09) * lamp(1. - day, a * 2.5);
+  else L += vec3(.1, .1, .09) * (1. - day) / (1. + a * a / 40.);
   return vec4(L * vec3(.92, .94, .97) * (1. - T), T);
 }
 
@@ -2319,9 +2397,16 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
   }
 
   float mu = dot(d, uSun), day = smoothstep(-.25, .25, mu);
-  // the light of the sky, by the sun's height as that sky is drawn (dusk() above)
-  vec3 skyLit = skyCol() * (uDusk > 0. ? smoothstep(-.25, .25, dusk(mu)) : day);
+  // the light of the sky, by the sun's height as that sky is drawn (dusk() above), as long as that world's sunlit air
+  // is drawn; and after sunset the sky's own light, as that sky has it here
+  vec3 skyLit = skyCol() * (uDusk > 0. ? smoothstep(-.25, .25, dusk(mu)) * uTwilight.y : day);
   vec3 amb = skyLit * .1 + vec3(.03, .035, .05) + (auroraGlow(d) + flash(n)) * (1. - day);
+  vec3 dusky = vec3(0.), duskSky = vec3(0.);
+  if (uTwilight.x > 0.) {
+    duskSky = duskAir(d);
+    dusky = duskLight(duskSky, d, n);
+    amb += dusky;
+  }
   float ndl = max(dot(n, uSun), 0.), vis = 1.;
   if (ndl > 0.) vis = shadow(p + n * .3, uSun);
   if (ndl > 0. || sea) vis *= skyShade(p) * stoneShade(p);   // a face turned from the sun has no use for it
@@ -2335,8 +2420,9 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
     float r2 = dot(v, v);
     if (r2 < 64.) light += vec3(1., .55, .22) * 3. * (1. - day) * max(dot(n, v), 0.) / (r2 * sqrt(r2) + .5) * (1. - r2 / 64.);
   }
-  // headlamp, only once it gets dark
-  light += vec3(1.5, 1.4, 1.15) * (1. - day) * max(dot(n, -rd), 0.) / (1. + t * t / 250.);
+  // headlamp, only once it gets dark, and hardly while the eye is set for the dusk
+  if (uTwilight.z > 0.) light += vec3(1.5, 1.4, 1.15) * max(dot(n, -rd), 0.) * lamp(1. - day, t);
+  else light += vec3(1.5, 1.4, 1.15) * (1. - day) * max(dot(n, -rd), 0.) / (1. + t * t / 250.);
   for (int i = 0; i < 5; i++) {
     vec4 b = uBeacon[i];
     if (b.w <= 0.) continue;
@@ -2366,6 +2452,7 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
     if (wet > 0. && !solid(mat)) {
       alb *= 1. - .4 * wet;
       skyM = .25 * wet * pow(clamp(1. - dot(-rd, d), 0., 1.), 5.) * skyHeld(dot(reflect(rd, d), d));
+      skyR = reflect(rd, d);
     }
     float em = step(.01, al.a) * (al.a - .004);
     // on a world whose trees glow only in the dark, so does everything lit by them
@@ -2382,7 +2469,7 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
     }
     glow = em;
     // trees are lit as the near ones are, so a tree does not change as it comes close and is drawn in full
-    vec3 lit = mat == ${TREE}. ? needles(alb, n, d, mu, sun, vec3(0.), tips, rd) + alb * (light - sun * ndl - amb) : alb * light;
+    vec3 lit = mat == ${TREE}. ? needles(alb, n, d, mu, sun, vec3(0.), tips, rd, dusky) + alb * (light - sun * ndl - amb) : alb * light;
     if (dim < 1.) lit *= dim;
     // What glows only in the dark glows in the trees' glow colour: the trees, and the ground the giants of a
     // grove light. Not the rest of the ground: a tree's glow is blurred onto the ground at its foot by the
@@ -2549,6 +2636,9 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
   // along the mirrored ray holds: much of it low over the horizon, so the far sea is silver, and little
   // looking down, where the water is dark and clear
   skyM = fl * shade * (1. - cover) * (1. - .5 * pale) * skyHeld(dot(reflect(rd, wm), d));
+  // (the way the flat sea mirrors, for the sky's own light: it changes slowly across the sky, and so mirrored it holds
+  // still as the swell runs)
+  skyR = reflect(rd, d);
   if (uAurora.w > 0. && fres > .03 && mu < -.05) {
     // The water mirrors the aurora, and no more of it than the sky shows (veil() above); what of it lies beyond where
     // the mirrored ray crosses the cloud deck, the clouds over the water hide. It comes in evenly once the sun is under
@@ -2616,6 +2706,8 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
   // A white thing under a blue sky is seen as white, so it takes that light as white. Then it is the brightest of
   // all the sea, in cloud shade too, and as bright as it is thick: fresh at the front, greyer as it thins.
   vec3 open = sun * sqrt(max(mu, 0.)) * 1.45 + dot(skyLit, vec3(.299, .587, .114)) * 2. + light - sun * ndl;
+  // (and after sunset the whole of the sky's own light, as the land takes its share of it: duskAir())
+  if (uTwilight.x > 0.) open += dot(duskSky, LUMA) * (2. / SKYLIGHT);
   vec3 foam = vec3(.95, .97, 1.) * open * (.4 + .6 * min(thick, 1.));
   // Water full of air is lit the same way, through and through, and gives the light back in the colour of the
   // shallows, paler; it mirrors less of the sky for it.
@@ -2709,9 +2801,23 @@ vec3 atmosphere(vec3 ro, vec3 rd, float tMax, out vec3 trans) {
   // ozone where the air is like ours, scattering blue the most; the dust and smoke of the arid and molten
   // worlds, which scatter red, hold none, and the light that skims their ground arrives pale blue
   float ozone = max(1. - uBeta.r / max(uBeta.b, 1e-6), 0.);
-  // After sunset, the sky's own light. It goes out as the sun gets to 16 degrees under the eye's horizon, so
-  // that within half a minute of sunset it is night; fill is how much of the air along the ray it lights.
-  float twilight = TWILIGHT * uDusk * smoothstep(-.28, -.08, uEye.y), fill = 0.;
+  // After sunset, the sky's own light (twilight() in the script, and above), sky and band: what each step of the ray
+  // holds of it, added up (and dimmed by the air on its way to the eye as a whole, after the loop)
+  float twilight = twAir, sky = 0., band = 0.;
+  // (as twilightAt() has it, with what does not change along the ray worked out once)
+  float twFade = FADE / hs, twLow = LOW_AIR * LOW_AIR * hs * hs, twBig = BIG * uR * .5;
+  // and the sunlight that still reaches this world's air once the eye has seen the sun set has skimmed the ground,
+  // and come through the ozone over it as well as the air, as that world's light has (far.y below): a way through
+  // the ozone root OZONE_UP times as long as the way through the air. That way grows as the sun goes further under,
+  // so the ozone takes its share over the whole of the sky's going over to that world's, not in its first seconds:
+  // then, from the ship, the land in view is still going into its own shadow, and seen through that air it would
+  // darken the faster for it
+  vec3 ozoneDusk = vec3(1., .75, .05) * (dot(uBeta, vec3(OZONE)) * sqrt(OZONE_UP) * ozone * smoothstep(0., 1., uDusk));
+  // That world's light comes a long way, skimming its ground (far.x below). Air like ours takes it colour by colour
+  // as it scatters, and the band goes orange. On the arid and molten worlds the coarse dust and smoke that lie thick
+  // along the ground take every colour alike, so over that long way it only dims, arrives pale, and lights their air
+  // in that air's own colours, beige and rust going brown: from the ship as from the ground their dusk never turns blue
+  vec3 thick = ozone > 0. ? uBeta : vec3(dot(uBeta, LUMA));
   for (int i = 0; i < 8; i++) {
     vec3 p = ro + rd * (t0 + (float(i) + .5) * ds);
     float dens = exp(-max(length(p) - uR, 0.) / hs) * ds;
@@ -2736,11 +2842,16 @@ vec3 atmosphere(vec3 ro, vec3 rd, float tMax, out vec3 trans) {
       vec2 graze = sqrt(6.2832 * BIG * uR * H);   // the whole way through, skimming its ground
       vec2 outward = H * exp(-z / H) / (abs(e) + 2. * H / graze);   // from p straight out toward the sun
       far = e >= 0. ? outward : graze * exp(-max(h, 0.) / H) - outward;
-      big = smoothstep(-.5 * ds - 1., 0., h);
-      // The sky's own light, which the air scatters on into the ray: as much as there is of that world's sunlit
-      // air over p, all of it while p is in sunlight, less and less as the shadow climbs over it. It is what
-      // keeps the land and the sky in a dim light of the air's own colour for half a minute after sunset.
-      if (twilight > 0.) fill += dens * exp(-max(-h, 0.) * FADE / hs);
+      // (and it goes out with the sky's own light, by the eye's clock: twilight() in the script)
+      big = smoothstep(-.5 * ds - 1., 0., h) * uTwilight.y;
+      // The sky's own light, which the air scatters on into the ray. It is what keeps the land and the sky in a dim
+      // light of the air's own colour for half a minute after sunset.
+      if (twilight > 0.) {
+        float lo = min(bigSun(pb / r), 0.), zz = z * z;
+        float a = exp(SKY_FALL * lo - max(twBig * lo * lo - z, 0.) * twFade) * dens * zz / (zz + twLow);
+        sky += a;
+        band += a * exp((BAND_FALL - SKY_FALL) * lo);
+      }
     }
     // and the moon's: in an eclipse the air overhead goes dark while the air far off round the horizon,
     // out of the shadow, stays lit
@@ -2760,16 +2871,24 @@ vec3 atmosphere(vec3 ro, vec3 rd, float tMax, out vec3 trans) {
     // and the air their light comes through are not mixed: that world's light comes a long way through the air,
     // and a share of that way on this world's short one would darken the sky to well under either from the first
     // seconds after sunset, until the sky's own light came in and lightened it again.
-    if (uDusk < 1.) sum += (1. - uDusk) * lit * dens * exp(-uBeta * (od + ods));
-    if (uDusk > 0.) sum += uDusk * big * dens * exp(-uBeta * (od + far.x * REDDEN) - vec3(1., .75, .05) * (dot(uBeta, vec3(OZONE)) * far.y * REDDEN * ozone));
+    if (uDusk < 1.) {
+      if (uDusk > 0.) sum += (1. - uDusk) * lit * dens * exp(-uBeta * (od + ods) - ozoneDusk * ods);
+      else sum += (1. - uDusk) * lit * dens * exp(-uBeta * (od + ods));
+    }
+    if (uDusk > 0.) sum += uDusk * big * dens * exp(-uBeta * od - thick * (far.x * REDDEN) - vec3(1., .75, .05) * (dot(uBeta, vec3(OZONE)) * far.y * REDDEN * ozone));
   }
   trans = exp(-uBeta * od);
   float mu = dot(rd, uSun), m = max(mu, 0.);
   // rayleigh, plus a forward lobe round the sun that carries the sunset colours
   vec3 sc = sum * uSunCol * uAdapt * (uBeta * .45 * (1. + mu * mu) + (.012 * pow(m, 6.) + .09 * pow(m, 90.)) / hs);
-  // and the sky's own light, scattered twice, so in the air's colour twice over; as light from all along the
-  // ray, dimmed on its way as everything behind the air is
-  if (twilight > 0.) sc += uSunCol * uAdapt * uBeta * hs * (1. - trans) * (fill / max(od, 1e-6) * twilight);
+  // and the sky's own light, sky and band each in its own colour (duskSetUp()), scattered into the ray colour by
+  // colour as the air scatters any light, and as much of it as comes through the air on the way: on average over the
+  // ray, a share of it as the air between takes (1 - trans) / (uBeta * od)
+  twSeen = vec3(0.);
+  if (twilight > 0.) {
+    twSeen = uSunCol * uAdapt * (TWILIGHT * twilight) * (1. - trans) / max(od, 1e-6) * (twSky * sky + twBand * (BAND * band));
+    sc += twSeen;
+  }
   return sc;
 }
 
@@ -2827,8 +2946,11 @@ bool trees(vec3 ro, vec3 rd, inout float tEnd, out vec3 col) {
     // own. Within a few metres the glow draws back to the very ends and the tree leaves the bloom: the glow
     // of a whole tree at arm's length is a wall of light, and its tiers and dark middle do not read.
     float near = 1. - smoothstep(3., 12., ts);
-    col = needles(alb, n, up, mu, sun, sun, tips, rd)
-        + alb * vec3(1.5, 1.4, 1.15) * (1. - day) * max(dot(n, -rd), 0.) / (1. + ts * ts / 250.)   // headlamp
+    // the headlamp, held back while the eye is set for the dusk
+    vec3 lamped = uTwilight.z > 0. ? alb * vec3(1.5, 1.4, 1.15) * max(dot(n, -rd), 0.) * lamp(1. - day, ts)
+                                   : alb * vec3(1.5, 1.4, 1.15) * (1. - day) * max(dot(n, -rd), 0.) / (1. + ts * ts / 250.);
+    col = needles(alb, n, up, mu, sun, sun, tips, rd, uTwilight.x > 0. ? duskLight(twEye, up, n) : vec3(0.))
+        + lamped
         + (uTreeNight > .5 ? uTreeGlowCol * smoothstep(-.05, -.3, mu) * (.4 + .6 * tips) : alb) * uTreeGlow * 3.2 * mix(.25 + 1.5 * tips, 1.2 * tips * tips, near);
     glow = uTreeGlow * (.25 + .75 * tips) * (uTreeNight > .5 ? smoothstep(-.05, -.3, mu) : 1.) * (1. - near);
     tEnd = ts;
@@ -2903,13 +3025,21 @@ void aThing(float what, vec4 at, vec3 face, float more, vec3 ro, vec3 rd, inout 
       // the ship, lit by the sun. The sky fills the tops of things and the lit ground their undersides.
       vec3 ground = pow(textureLod(uAlbedo, up, 5.).rgb, vec3(2.2)) * uSunCol * sunTint(dot(up, uSun), 1.5) * max(dot(up, uSun), 0.);
       vec3 skyL = skyCol() * uSunCol * day * .7 + vec3(.008, .01, .016);
+      // After sunset the sky's own light lights them as it lights the land round them (twEye: over the eye, as for
+      // the near firs), and it is what metal and glass mirror of the sky as the day's sky goes
+      if (uTwilight.x > 0.) {
+        skyL = mix(skyL, twEye + vec3(.008, .01, .016), uDusk);
+        amb += duskLight(twEye, up, n);
+      }
       vec3 env = mix(ground * .6, skyL, smoothstep(-.2, .25, dot(reflect(rd, n), up)));
       float fres = pow(1. - max(dot(n, -rd), 0.), 4.);
       amb += skyL * (rock ? .3 : .42) * facing * facing + ground * .35 * (1. - facing);
       // The headlamp lights them once it is dark, like the ground. The ship takes no more of it than it would
       // from twenty metres off: nearer, its pale paint would stand as one white shape, with the lit window and
       // the lamps lost in it.
-      amb += vec3(1.5, 1.4, 1.15) * (1. - day) * max(dot(n, -rd), 0.) * min(1. / (1. + ts * ts / 250.), what < .5 ? .4 : 1.);
+      // (held back while the eye is set for the dusk, as on the land)
+      if (uTwilight.z > 0.) amb += vec3(1.5, 1.4, 1.15) * max(dot(n, -rd), 0.) * min(lamp(1. - day, ts), (1. - day) * (what < .5 ? .4 : 1.));
+      else amb += vec3(1.5, 1.4, 1.15) * (1. - day) * max(dot(n, -rd), 0.) * min(1. / (1. + ts * ts / 250.), what < .5 ? .4 : 1.);
       // In the air by itself the ship's engine burns: its light is on the underside and the legs. Just set down on
       // its pads (at.w a little over 1, sinking back to 1) the engine is out and the bell is still hot from it.
       float burn = what < .5 && at.w > 2.5 ? 1. : 0., heat = what < .5 ? max(burn, clamp((at.w - 1.) * 2.5, 0., 1.) * step(at.w, 1.5)) : 0.;
@@ -2970,8 +3100,56 @@ void aThing(float what, vec4 at, vec3 face, float more, vec3 ro, vec3 rd, inout 
   }
 }
 
+// The dusk's light for this pixel, worked out once before the loops over the firs and the things to find: how much
+// of the sky's own light there is, the colours of it and of its band, and that light on the air over the eye. The
+// sky's own light is the light of the sky over the shadow, which is in the air's colour, gone once more through the
+// air, so in part that colour twice over (atmosphere() scatters it into the ray in that colour again). The band is
+// lit by the last of the sunlight, which has come a long way through the air: under air like ours it is pale, and
+// the air the eye looks through to it, low down, makes its foot warm. Dust and smoke take blue from that light, and
+// on their worlds the band is in the air's own colour, or it would turn blue. Both lose their colour as the light
+// goes out.
+void duskSetUp() {
+  twSky = twBand = twEye = twSeen = vec3(0.);
+  twNow = twAir = 0.;
+  if (uTwilight.x <= 0.) return;
+  // It makes up for the light the shadow takes from the air, so there is as much of it as the shadow has climbed over
+  // of the air over the eye: none as the sun sets, and it comes in as the shadow climbs.
+  float hs = uAtmo * .25, over = BIG * uR * .5 * uEye.y * uEye.y;   // how high the shadow stands over the eye
+  twNow = uTwilight.x * (1. - exp(-over / hs));
+  // That is the light of the air close over the land, which an eye on the ground looks through. Up in the air the
+  // eye sees its own sunset only when the shadow has long covered the land under it, and the air round it and over
+  // it, which is what it looks through, is still in sunlight through the short dusk it has there (twilight() in the
+  // script): the sky's own light lies in the shadow under it, on the land, the sea and the clouds, and its sky goes
+  // from the day's light to the night's as that sunlit air goes, and does not brighten after its sunset. (In full
+  // from AIR_UP metres up, eased in over that height.)
+  twAir = twNow * (1. - smoothstep(0., ${AIR_UP.toFixed(1)}, uAloft));
+  vec3 air = skyCol();
+  float ozone = max(1. - uBeta.r / max(uBeta.b, 1e-6), 0.), grey = GREY * uTwilight.w;
+  twSky = sqrt(air);
+  twBand = mix(air, vec3(1.), ozone);
+  twSky = mix(twSky, vec3(dot(twSky, LUMA)), grey);
+  twBand = mix(twBand, vec3(dot(twBand, LUMA)), grey);
+  twEye = duskAir(normalize(uPos));
+}
+// The sky's own light that the sea and the wet sand give back at p, the way r goes: from four places along the
+// mirrored ray, as the air there holds it, and not from the air between the eye and the water, which is deep in the
+// planet's shadow; so the far sea gives back the band. As a share of the light the air along that way holds, as
+// main() takes the sky's light for the mirror: each place by how much air it stands for.
+vec3 twilightMirrored(vec3 p, vec3 r) {
+  float hs = uAtmo * .25, w = 0., last = 0.;
+  vec4 sum = vec4(0.);
+  for (int k = 0; k < 4; k++) {
+    float at = hs * (.4 + 1.2 * float(k * k + k)), dens = exp(-max(length(p + r * at) - uR, 0.) / hs) * (at - last);
+    last = at;
+    sum += twilightAt(p + r * at) * dens;
+    w += dens;
+  }
+  return uSunCol * uAdapt * (TWILIGHT * twNow) * (twSky * sum.rgb + twBand * sum.a) / max(w, 1e-6);
+}
+
 void main() {
   vec3 ro = uPos, rd = normalize(uFwd + uRight * vUv.x * uFov.x + uUp * vUv.y * uFov.y);
+  duskSetUp();
   float t = march(ro, rd), tEnd = t > 0. ? t : 1e5;
   vec3 col, st = vec3(0.), mt = vec3(0.);   // st: starlight; mt: a meteor's
   glow = pid = 0.;
@@ -3074,7 +3252,11 @@ void main() {
   // and its mirror of the sky. The sky's light low down in this direction is what the air along the ray gives
   // for how much of what is behind it the air takes (surface() took the share a ray as long as the sky's own
   // would take), with the faint light of the air at night; behind the same mist and cloud
-  if (skyM.r + skyM.g + skyM.b > 0.) col += skyM * ms.a * clear * fog * (sc / max(1. - tr, vec3(1e-4)) + (uDusk > 0. ? skyCol() * (.022 * uDusk) : vec3(0.)));
+  // (after sunset the sky's own light along the mirrored ray, in place of that along the eye's)
+  if (skyM.r + skyM.g + skyM.b > 0.) {
+    if (uTwilight.x > 0.) col += skyM * ms.a * clear * fog * ((sc - twSeen) / max(1. - tr, vec3(1e-4)) + twilightMirrored(ro + rd * t, skyR) + skyCol() * (.022 * uDusk));
+    else col += skyM * ms.a * clear * fog * (sc / max(1. - tr, vec3(1e-4)) + (uDusk > 0. ? skyCol() * (.022 * uDusk) : vec3(0.)));
+  }
   col = (col + st * dark) * tr + sc + au + mt + mirrored;
   // After dark the air has a faint light of its own, in its own colour, as much as it is thick along the ray:
   // the sky is blue-black rather than black under blue air and brown-black under dust, a little lighter low
@@ -3152,7 +3334,11 @@ uniform ivec3 uFlakeChars;   // the characters it is drawn with: a mark at the t
 uniform vec2 uTreeFade;      // where the firs drawn in full go over into the plain cones the land holds for them, metres
 uniform float uPix;          // the angle between two samples, as SCENE has it
 uniform int uLine[6];        // the characters outlines are drawn with, in this order: [ | ] _ / \\ (see outlined)
+uniform float uSee;          // how far the eye, set for the dusk, makes out dim ground: 1 by day and at night (twilight() in the script)
+uniform vec2 uGrain[${RAMPS.length}];   // for each material, the most the eye set for the dusk brings dim ground up to, and where its characters first go past a blank and a dot (buildAtlas())
 const float DITHER = .06, FAR_TONE = .6, EDGE_FAR = .75;
+// how the eye set for the dusk brings up dim ground (below)
+const float KNEE = .8, DEEP = .625, PAST = .03;
 layout(location = 0) out vec4 o0;
 layout(location = 1) out vec4 o1;
 layout(location = 2) out vec4 o2;
@@ -3301,6 +3487,27 @@ void main() {
   if (m == ${FOAM}) tone01 = max(tone01, pow(mean / max(top, 1e-4), 5.));
   // the faces of a crystal, where the lines of its facets are drawn, in its lighter characters: it is clear
   if (m == ${CRYSTAL}) tone01 *= mix(1., .6, wide(.5, metres(nearest)));
+  // While the eye is set for the dusk it still makes out the grain of the ground in the dim light, and of rock,
+  // spires and the lander: they take heavier characters at the dark end, uSee times the ink over most of it, the
+  // same many times over for lighter and darker ground alike, so they keep their difference, a mottle, a lit face or
+  // a rut in the dust, and the ground keeps its texture, and walking moves it. Toward the top it comes round
+  // smoothly (KNEE: the share of the way from which it does) to where the material's characters last change under
+  // a lit meadow's weight (uGrain), and no further: the most of it is the two characters that meet there, stippled,
+  // and not one even field of the heavier (all of sand's upper scale is ;). The darkest ground, too dim for that to
+  // bring it up out of dots, comes up the more the darker it is (DEEP: as a power of its share of that most, for
+  // each step of uSee over 1), so it is never a field of dots either: but only where that does bring it out of them,
+  // past the material's blank and dot (uGrain's second; it comes in over the last PAST under that). Where even that
+  // would leave it among the dots, as black lava, it comes up no more than the rest does, and keeps the stipple of
+  // blanks and dots its own mottle makes rather than going over to one even field of dots. Nothing is drawn lighter
+  // than it was. Their colour is their own, so they stay as dark as they are. Not the firs, dark masses whose needles
+  // the eye does not make out, nor anything that glows by its own light.
+  // (Near ground only: hills a few hundred metres off, in the haze, keep the lighter characters far ground has.)
+  if (uSee > 1. && tone01 < uGrain[m].x && em < .02 && (m >= ${SAND} && m <= ${SNOW} || m == ${ICE} || m == ${SPIRE} || m == ${SHIP})) {
+    float most = uGrain[m].x, past = uGrain[m].y, see = mix(uSee, 1., centre.b), u = tone01 * see / most;
+    u = u < KNEE ? u : KNEE + (1. - KNEE) * (1. - exp((KNEE - u) / (1. - KNEE)));
+    float deep = most * pow(tone01 / most, 1. / (1. + (see - 1.) * DEEP));
+    tone01 = max(tone01, most * u + max(deep - most * u, 0.) * smoothstep(past - PAST, past, deep));
+  }
   // the noise spans a whole step between characters, so one character gives way to the next through a
   // stipple of the two, not along a line
   int level = int(clamp(tone01 + dither * (sky ? .08 : DITHER) * smoothstep(0., .05, tone01), 0., 1.) * 15. + .5);
@@ -3623,7 +3830,9 @@ const FONT = GLYPHS + Array.from({ length: 95 }, (_, i) => String.fromCharCode(3
 // The glyphs are chosen by how much ink they have, so the font decides the picture: it is drawn in the
 // one embedded in the page, the one it was made in, and in the system's own only if that will not load.
 const MONO = 'planet-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace';
-const view = { size: 0, picked: false, cw: 6, ch: 10, cols: 0, rows: 0, ss: 2, raw: false, ink: 1 };
+const view = { size: 0, picked: false, cw: 6, ch: 10, cols: 0, rows: 0, ss: 2, raw: false, ink: 1, grain: [] };
+// the weight of a lit meadow's characters: the eye set for the dusk sees dim ground no heavier (buildAtlas(), CELLS)
+const SEEN = .4;
 // interface text sits on its own, coarser grid so it stays readable however small the picture's characters are
 const tgrid = { cw: 8, ch: 13, cols: 0, rows: 0 };
 let text = new Uint8Array(0);   // glyph and style for every cell of the interface grid
@@ -3679,6 +3888,7 @@ function buildAtlas() {
     mean[i] += v / 6;
   }
   view.ink = Math.max(...mean);   // the densest glyph is the top of the brightness scale
+  view.grain = RAMPS.map(() => [SEEN, 1]);
   RAMPS.forEach((chars, m) => {
     const row = (2 + m) * tw * 4;
     // The sea's heaviest character, =, has two fifths of the ink of the densest glyph: scaled against that, all
@@ -3697,6 +3907,10 @@ function buildAtlas() {
       }
       data[row + level * 4] = best;
     }
+    // where its characters last change at or under a lit meadow's weight: the most the eye set for the dusk brings
+    // its dim ground up to; and where they first go past a blank and a dot (CELLS)
+    for (let level = 1; level <= SEEN * 15; level++) if (data[row + level * 4] !== data[row + level * 4 - 4]) view.grain[m][0] = (level - .5) / 15;
+    for (let level = 15; level > 0; level--) if (!' .'.includes(GLYPHS[data[row + level * 4]])) view.grain[m][1] = (level - .5) / 15;
     // (the ring has no upright stroke: across a ringlet's border, which runs level, it would stand as a bar)
     // (nor does foam take the sea's long strokes, - and ~, along its edges, or stand a bar at the end of a streak, or
     // a row of brackets where the front of a wave steps from one row of the picture to the next; nor does the sea
@@ -3901,7 +4115,9 @@ function snowCells() {
     if (snow.tex[k] && snow.tex[k + 1] <= far) continue;   // a nearer one is there already
     // lit by the day, or at night a little by the sky and close by by the headlamp
     // (the moon's shadow takes the daylight; the headlamp goes by the sun's height alone, as it does in the picture)
-    snow.tex[k] = 255 * clamp((.4 + .6 * day * shows + (1 - day) * 1.2 / (1 + d * d / 40)) * (d < 10 ? 1 : .75), .05, 1);
+    // (held back while the eye is set for the dusk, as the headlamp is: lamp() in the scene)
+    const lamp = sky.tw[2] > 0 ? (1 - day) * 1.2 * lerp(LAMP_HOLD / (1 + d * d * LAMP_SHORT / 40), 1 / (1 + d * d / 40), (1 - sky.tw[2]) ** 2) : (1 - day) * 1.2 / (1 + d * d / 40);
+    snow.tex[k] = 255 * clamp((.4 + .6 * day * shows + lamp) * (d < 10 ? 1 : .75), .05, 1);
     snow.tex[k + 1] = far;
     snow.tex[k + 2] = 255 * (cy % 1);
     snow.tex[k + 3] = d < 10 ? 255 : 0;
@@ -5806,7 +6022,7 @@ function nightfall() {
 // at once, and the same moment drawn again changes nothing. The drawn sky lags the sun by as much: in a fast
 // climb, or as the sun comes up over a low horizon, the sun can show for up to a second in a sky still dark
 // from the night, which reads as a quick sunrise.
-const SKY_EASE = 1, sky = { at: -Infinity, pos: [0, 0, 0], seen: 0, dusk: 0 };
+const SKY_EASE = 1, sky = { at: -Infinity, pos: [0, 0, 0], seen: 0, dusk: 0, tw: [0, 0, 0, 0] };
 function skyNow() {
   const night = nightfall(), gap = time - sky.at, moved = len(sub(cam.pos, sky.pos));
   if (gap !== 0 || moved !== 0) {
@@ -5817,6 +6033,66 @@ function skyNow() {
   sky.pos = [...cam.pos];
   sky.dusk = night.air * smooth(0, -.1, sky.seen);
   return { eye: night.eye, seen: sky.seen, dusk: sky.dusk };
+}
+
+// The dusk as the eye sees it, worked out once a frame for the scene (uTwilight) and the falling snow from the sky
+// as it is drawn (skyNow() above). After sunset the air keeps a light of its own (twilight in atmosphere()) until
+// the sun is DUSK under the eye's horizon, twenty seconds or more on a plain. From a hill or the ship the sun sets
+// later, and that light goes out the sooner after it, so that it is gone when it goes on the plain; but it never
+// lasts for less than DUSK_SHORT, so that from high ground, where the sun sets after the plain's night, the sky goes
+// dark as a dusk does and not in a moment. Up in the air it lasts DUSK_AIR at least (in full from AIR_UP metres up):
+// the ship sees its sunset long after the land under it, its sky still pale with the air round it in sunlight, and
+// that light needs as long to go as a dusk does, or the sky would go from pale to dark in a few seconds. It fades
+// out over the last FADE_OUT of the sun's way under, or over the whole of a dusk shorter than that. That world's
+// sunlit air (dusk() in the scene) goes out with it, and the night's own lights, the aurora and the stars, come out
+// as soon on a hill as they do on the plain. The sky's own light is that world's, the one the sky goes over to after
+// sunset, so it comes in as the sky goes over (night.dusk), in its share, while this world's sunlit air goes out in
+// its own: the one does not come in on top of the other, and the sky does not brighten after sunset.
+// While the sky's own light is the brighter light the eye is set for it, as eyes are in the blue hour: beside it
+// the headlamp hardly shows, held to LAMP_HOLD of its strength with a reach LAMP_SHORT times shorter, and dim ground
+// is still made out in its grain (SEE: how many times the ink, as the cell pass has it). As that light fades and
+// falls to what the lamp gives, the eye opens to the dark, between OPEN[0] and OPEN[1] of the way through its
+// fading, and the lamp comes up to the night's: the land comes up to the lamp's light as the sky goes down to the
+// night's, the lamp's glow in the mist is there before the stars come out, and the dusk never ends in a stretch
+// darker than the night that follows. At dawn the eye comes from the night: it stays as open as the night left it
+// while the sky's light comes back, and the lamp goes with the day as it always has. Only where the sun never gets
+// far enough under for the eye to open, near a pole, is it still set for the dusk when the dawn comes.
+// Gives how much of the sky's own light is left, how much of that world's sunlit air, how far the eye is still
+// set for the dusk, and how far the sky's own light has gone (0 at sunset, 1 once it is out): none of it by day,
+// and none at night, which comes as the sun gets a little past DUSK under the eye's horizon on a plain, and sooner
+// on a hill or in the ship.
+const DUSK = .28, DUSK_SHORT = .14, DUSK_AIR = .22, FADE_OUT = .13, OPEN = [.25, 1], SEE = 5;
+// How far up in the air the eye is: metres over the ground or the sea under it, less a walker's eye height. The sky
+// follows it over about a second (SKY_EASE), as it follows the sun's height over the horizon (skyNow() above), so
+// the ship skimming a rough land does not make the dusk come and go.
+const aloft = { at: -Infinity, pos: [0, 0, 0], up: 0 };
+function aloftNow() {
+  const up = mode === 'walk' ? 0 : Math.max(len(cam.pos) - planet.R - groundAt(norm(cam.pos)) - EYE, 0);
+  const gap = time - aloft.at, moved = len(sub(cam.pos, aloft.pos));
+  if (gap !== 0 || moved !== 0) {
+    const follow = gap > 0 && gap < .5 && moved < 1 + 250 * gap;
+    aloft.up = follow ? up + (aloft.up - up) * Math.exp(-gap / SKY_EASE) : up;
+  }
+  aloft.at = time;
+  aloft.pos = [...cam.pos];
+  return aloft.up;
+}
+function twilight(night) {
+  if (night.dusk <= 0) return [0, 0, 0, 0];
+  const el = Math.asin(clamp(night.eye, -1, 1)), dip = Math.max(night.seen - el, 0);   // how far under level the eye's horizon lies
+  const plain = Math.acos(planet.R / (planet.R + EYE));   // and an eye's on a plain
+  const least = lerp(DUSK_SHORT, DUSK_AIR, smooth(0, AIR_UP, aloftNow()));
+  const span = clamp(DUSK - (dip - plain), least, DUSK), x = -night.seen, out = Math.min(FADE_OUT, span);
+  if (x >= span + .01) return [0, 0, 0, 0];
+  // how far through its fading the sky's own light is with the sun that far under the eye's horizon, and how set
+  // for the dusk the eye is then: fully while that light is the brighter, and open by the time it is out
+  const through = at => clamp((at - span + out) / out, 0, 1);
+  const set = at => smooth(0, 1, night.dusk) * (1 - smooth(OPEN[0], OPEN[1], through(at)));
+  // (whether the sun is coming up here, and how far under the eye's horizon it gets at the bottom of its way round,
+  // which keeps the same distance from the equator all day: at dawn the eye is as set as it was then)
+  const up = norm(cam.pos), s = sunDir(), dawn = dot(up, sunDir(time + 1)) > dot(up, s);
+  const lowest = -Math.asin(clamp(up[1] * s[1] - Math.hypot(s[0], s[2]) * Math.hypot(up[0], up[2]), -1, 1)) - dip;
+  return [night.dusk * (1 - smooth(0, 1, through(x))), 1 - smooth(span - out, span + .01, x), set(dawn ? Math.max(x, lowest) : x), clamp(x / span, 0, 1)];
 }
 
 function drawScene() {
@@ -5872,6 +6148,9 @@ function drawScene() {
   const night = skyNow();
   gl.uniform2f(u.uEye, night.eye, Math.sin(clamp(night.seen, -Math.PI / 2, Math.PI / 2)));
   gl.uniform1f(u.uDusk, night.dusk);
+  sky.tw = twilight(night);
+  gl.uniform4fv(u.uTwilight, sky.tw);
+  gl.uniform1f(u.uAloft, aloftNow());
   // the aurora, while some of the sky in view can be dark
   const au = p.aurora, dim = au && (alt > p.atmo * .5 || dot(norm(cam.pos), sunDir()) < .35);
   gl.uniform4f(u.uAurora, ...(au ? au.axis : [0, 1, 0]), dim ? auroraNow() : 0);
@@ -5976,11 +6255,13 @@ function drawScene() {
   gl.uniform1fv(u.uBack, BACKING);
   gl.uniform1fv(u.uGain, GAIN);
   gl.uniform1fv(u.uLift, LIFT);
+  gl.uniform2fv(u.uGrain, view.grain.flat());
   gl.uniform1i(u.uFlakes, 14);
   gl.uniform3i(u.uFlakeChars, GLYPHS.indexOf("'"), GLYPHS.indexOf('*'), GLYPHS.indexOf(','));
   gl.uniform2f(u.uTreeFade, reach * .66, reach);
   gl.uniform1f(u.uPix, 2 * cam.fy / (rows * 3));
   gl.uniform1iv(u.uLine, [...LINES].map(c => GLYPHS.indexOf(c)));
+  gl.uniform1f(u.uSee, 1 + (SEE - 1) * sky.tw[2]);
   snowCells();
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   // The glow, one texel a cell, stretched onto texels as tall as they are wide: their mip levels are the
