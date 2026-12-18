@@ -55,6 +55,7 @@ for nothing; they are there to be walked up to. The rest is looking around.
 | mouse | steer, look |
 | `W` `A` `S` `D` | thrust and strafe, walk |
 | `space` `C` | up and down, jump |
+| `C` | on foot, sit, and the day goes by |
 | `Q` `E` | roll |
 | `shift` | boost, run |
 | `F` | land and step out; on foot, board the ship or call it to you; on a surveyed world, lift off |
@@ -143,7 +144,8 @@ minute it is dark enough for the stars.
 
 On some worlds the moon's path crosses the sun's, and every half hour or so it passes in front of it.
 Its shadow crosses the planet; where it is total the sky goes dark, the stars come out and the
-horizon glows all the way round. `?seed=coral` and `?seed=dust` are two of them. On others the moon
+horizon glows all the way round. `?seed=coral` and `?seed=dust` are two of them, and the chart says when
+the next one comes and where it is total. On others the moon
 passes through the planet's shadow instead and goes dark for a minute, a dull copper where the planet has air.
 
 Every frozen world and some others have an aurora: curtains of green light round both magnetic poles,
@@ -154,7 +156,23 @@ On the wetter worlds mist gathers in the low ground after dark and is thickest a
 out of it, until the sun burns it off. Snow comes in spells: anywhere on a frozen world, and on the
 mountains and polar snow of the others. The ice in a frozen world's air rings the sun with a halo, and
 with the sun low puts a bright spot on either side of it. One world in four has a giant planet in its
-sky, banded, fixed among the stars: walk far enough over the curve and it sets.
+sky, banded, fixed over one side of the world while the stars wheel past it: walk far enough over the curve
+and it sets.
+
+The stars turn with the sun round the world's axis: they rise and set as it does, and wheel round a still
+point over either pole. They twinkle only where their light comes through air, and most of all low down;
+from orbit, or on a world without air, they shine steady.
+
+On foot, `C` sits you down, and the day goes by. The sun, the moon and the clouds run twenty times as fast by
+day and six times by night (all day on a world without air, whose stars are out by day), and as the sun comes
+up to whatever will take it from you, the skyline, a spire on it, a fir close by, the ship or a standing stone,
+they slow to their own pace to let it go behind, and to come out again where it does; and for the band of colour
+and the first stars, until the twilight is out. Where a high hill takes the sun early, the sky stays bright
+behind it for a while, and they run on through that until the dusk comes. The dawn comes the same way, and so
+does an eclipse. A step, a jump or `F` stands you up. Under the chart (`tab`) a line says when the sun next sets
+where you are, behind the land or whatever stands nearer, or rises, in the minutes you would wait for it, sitting
+or standing; on a world whose moon crosses the sun it says too when the next eclipse comes, and how far off and
+which way it is total.
 
 `P` writes the frame out as plain text. This is `?seed=home` at 80 columns:
 
