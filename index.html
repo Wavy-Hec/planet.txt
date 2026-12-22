@@ -1888,7 +1888,7 @@ const float TWILIGHT = 12., FADE = 1.5, SKY_FALL = 7., BAND = 4., BAND_FALL = 40
 // This pixel's dusk (duskSetUp()): the colours of the sky's own light and of its band, that light on the air over the
 // eye, how much of it atmosphere() last picked up along its ray, and how much of it there is now
 vec3 twSky, twBand, twEye, twSeen;
-float twNow, twAir;   // (twAir: what the eye sees of it in the air round it: duskSetUp())
+float twNow, twAir;   // (twAir: how much of the air round the eye in the ship holds none of it: duskSetUp())
 const vec3 LUMA = vec3(.3, .59, .11);
 // The sky's own light at a place where the sine of that world's sun is low (bigSun() below, at most 0), z metres
 // over the ground and h over the edge of that world's shadow: the rest of it (rgb), and the band (a), as shares of the
@@ -2816,16 +2816,17 @@ vec3 atmosphere(vec3 ro, vec3 rd, float tMax, out vec3 trans) {
   float ozone = max(1. - uBeta.r / max(uBeta.b, 1e-6), 0.);
   // After sunset, the sky's own light (twilight() in the script, and above), sky and band: what each step of the ray
   // holds of it, added up (and dimmed by the air on its way to the eye as a whole, after the loop)
-  float twilight = twAir, sky = 0., band = 0.;
-  // (as twilightAt() has it, with what does not change along the ray worked out once)
-  float twFade = FADE / hs, twLow = LOW_AIR * LOW_AIR * hs * hs, twBig = BIG * uR * .5;
+  float twilight = twNow, sky = 0., band = 0.;
+  // (as twilightAt() has it, with what does not change along the ray worked out once; and up in the ship, how high the
+  // eye is over the middle and over the ground under it, as duskSetUp() takes the air round it and under it)
+  float twFade = FADE / hs, twLow = LOW_AIR * LOW_AIR * hs * hs, twBig = BIG * uR * .5, twUp = length(uPos) - uR, twDown = twUp - max(uAloft, 1.);
   // and the sunlight that still reaches this world's air once the eye has seen the sun set has skimmed the ground,
   // and come through the ozone over it as well as the air, as that world's light has (far.y below): a way through
   // the ozone root OZONE_UP times as long as the way through the air. That way grows as the sun goes further under,
-  // so the ozone takes its share over the whole of the sky's going over to that world's, not in its first seconds:
-  // then, from the ship, the land in view is still going into its own shadow, and seen through that air it would
-  // darken the faster for it
-  vec3 ozoneDusk = vec3(1., .75, .05) * (dot(uBeta, vec3(OZONE)) * sqrt(OZONE_UP) * ozone * smoothstep(0., 1., uDusk));
+  // slowly at first and then faster, as the square of how far the sky has gone over to that world's, so the ozone
+  // takes its share late in the sky's going over and not in its first seconds: then, from the ship, the land in view
+  // is still going into its own shadow, and seen through that air it would darken the faster for it
+  vec3 ozoneDusk = vec3(1., .75, .05) * (dot(uBeta, vec3(OZONE)) * sqrt(OZONE_UP) * ozone * uDusk * uDusk);
   // That world's light comes a long way, skimming its ground (far.x below). Air like ours takes it colour by colour
   // as it scatters, and the band goes orange. On the arid and molten worlds the coarse dust and smoke that lie thick
   // along the ground take every colour alike, so over that long way it only dims, arrives pale, and lights their air
@@ -2861,7 +2862,7 @@ vec3 atmosphere(vec3 ro, vec3 rd, float tMax, out vec3 trans) {
       // light of the air's own colour for half a minute after sunset.
       if (twilight > 0.) {
         float lo = min(bigSun(pb / r), 0.), zz = z * z;
-        float a = exp(SKY_FALL * lo - max(twBig * lo * lo - z, 0.) * twFade) * dens * zz / (zz + twLow);
+        float a = exp(SKY_FALL * lo - max(twBig * lo * lo - z, 0.) * twFade) * dens * zz / (zz + twLow) * (1. - twAir * smoothstep(twDown, twUp, z));
         sky += a;
         band += a * exp((BAND_FALL - SKY_FALL) * lo);
       }
@@ -3131,11 +3132,13 @@ void duskSetUp() {
   twNow = uTwilight.x * (1. - exp(-over / hs));
   // That is the light of the air close over the land, which an eye on the ground looks through. Up in the air the
   // eye sees its own sunset only when the shadow has long covered the land under it, and the air round it and over
-  // it, which is what it looks through, is still in sunlight through the short dusk it has there (twilight() in the
-  // script): the sky's own light lies in the shadow under it, on the land, the sea and the clouds, and its sky goes
-  // from the day's light to the night's as that sunlit air goes, and does not brighten after its sunset. (In full
-  // from AIR_UP metres up, eased in over that height.)
-  twAir = twNow * (1. - smoothstep(0., ${AIR_UP.toFixed(1)}, uAloft));
+  // it is still in sunlight through the short dusk it has there (twilight() in the script): the sky's own light lies
+  // in the shadow under it, on the land, the sea and the clouds and in the low air over them that it looks down
+  // through, and its sky goes from the day's light to the night's as that sunlit air goes, and does not brighten
+  // after its sunset. twAir is how much the air at the eye's height and over it lacks it (in full from AIR_UP metres
+  // up, eased in over that height); the air under it holds it more the lower it lies, all of it at the ground
+  // (atmosphere()), so that the land seen from the ship has it in the air before it as the land seen on foot has.
+  twAir = smoothstep(0., ${AIR_UP.toFixed(1)}, uAloft);
   vec3 air = skyCol();
   float ozone = max(1. - uBeta.r / max(uBeta.b, 1e-6), 0.), grey = GREY * uTwilight.w;
   twSky = sqrt(air);
@@ -3349,9 +3352,10 @@ uniform float uPix;          // the angle between two samples, as SCENE has it
 uniform int uLine[6];        // the characters outlines are drawn with, in this order: [ | ] _ / \\ (see outlined)
 uniform float uSee;          // how far the eye, set for the dusk, makes out dim ground: 1 by day and at night (twilight() in the script)
 uniform vec2 uGrain[${RAMPS.length}];   // for each material, the most the eye set for the dusk brings dim ground up to, and where its characters first go past a blank and a dot (buildAtlas())
+uniform sampler2D uLevel;    // the level the eye is open to (LEVEL)
 const float DITHER = .06, FAR_TONE = .6, EDGE_FAR = .75;
 // how the eye set for the dusk brings up dim ground (below)
-const float KNEE = .8, DEEP = .625, PAST = .03;
+const float CAP = .04, DEEP = .625, PAST = .03;
 layout(location = 0) out vec4 o0;
 layout(location = 1) out vec4 o1;
 layout(location = 2) out vec4 o2;
@@ -3501,25 +3505,34 @@ void main() {
   // the faces of a crystal, where the lines of its facets are drawn, in its lighter characters: it is clear
   if (m == ${CRYSTAL}) tone01 *= mix(1., .6, wide(.5, metres(nearest)));
   // While the eye is set for the dusk it still makes out the grain of the ground in the dim light, and of rock,
-  // spires and the lander: they take heavier characters at the dark end, uSee times the ink over most of it, the
-  // same many times over for lighter and darker ground alike, so they keep their difference, a mottle, a lit face or
-  // a rut in the dust, and the ground keeps its texture, and walking moves it. Toward the top it comes round
-  // smoothly (KNEE: the share of the way from which it does) to where the material's characters last change under
-  // a lit meadow's weight (uGrain), and no further: the most of it is the two characters that meet there, stippled,
-  // and not one even field of the heavier (all of sand's upper scale is ;). The darkest ground, too dim for that to
-  // bring it up out of dots, comes up the more the darker it is (DEEP: as a power of its share of that most, for
-  // each step of uSee over 1), so it is never a field of dots either: but only where that does bring it out of them,
-  // past the material's blank and dot (uGrain's second; it comes in over the last PAST under that). Where even that
-  // would leave it among the dots, as black lava, it comes up no more than the rest does, and keeps the stipple of
-  // blanks and dots its own mottle makes rather than going over to one even field of dots. Nothing is drawn lighter
-  // than it was. Their colour is their own, so they stay as dark as they are. Not the firs, dark masses whose needles
-  // the eye does not make out, nor anything that glows by its own light.
+  // spires and the lander: they take heavier characters, their colour untouched, so they stay as dark as they are.
+  // The eye is open to the light of the ground it looks at (uLevel: the near ground's tone over the whole view, as
+  // the eye has followed it over the last second or so, LEVEL) and brings that up to half a step under where the
+  // material's characters last change under a lit meadow's weight (uGrain), as many times over as it needs and never
+  // more than uSee times: a meadow a sixth of the way up the scale not quite twice, and the same meadow brighter,
+  // early in the dusk or once the lamp is on it, less. Every cell is taken as many times over alike, so the ground
+  // keeps its own light and shade, a mottle, a lit face, a rut in the dust: ground at the level the eye is open to
+  // takes the lighter of the two characters that meet there, and is stippled with the heavier where the ground
+  // itself is lighter, and walking moves the stipple as it moves the grain by day. And as the eye follows the light
+  // slowly, and all of the view at once, ground you stand and look at changes only as the light does. Over the top
+  // it comes round within half a step (CAP: how soon). Ground much darker than the rest of the view, a bank in
+  // shadow or ground beyond the lamp's reach, that this leaves among the dots, comes up the more the darker it is
+  // (DEEP: as a power of its share of that most, for each step of uSee over 1), but only where that brings it out of
+  // them, past the material's blank and dot (uGrain's second; it comes in over the last PAST under that). Where the
+  // ground in view is too dark for the eye to bring past its blank and dot at all, as black lava, it brings it up
+  // only to where the blank gives way to the dot, so that it keeps the stipple of blanks and dots its own mottle
+  // makes and is never one even field of dots. Nothing is drawn lighter than it was. Not the firs, dark masses whose
+  // needles the eye does not make out, nor anything that glows by its own light.
   // (Near ground only: hills a few hundred metres off, in the haze, keep the lighter characters far ground has.)
-  if (uSee > 1. && tone01 < uGrain[m].x && em < .02 && (m >= ${SAND} && m <= ${SNOW} || m == ${ICE} || m == ${SPIRE} || m == ${SHIP})) {
-    float most = uGrain[m].x, past = uGrain[m].y, see = mix(uSee, 1., centre.b), u = tone01 * see / most;
-    u = u < KNEE ? u : KNEE + (1. - KNEE) * (1. - exp((KNEE - u) / (1. - KNEE)));
+  if (uSee > 1. && em < .02 && (m >= ${SAND} && m <= ${SNOW} || m == ${ICE} || m == ${SPIRE} || m == ${SHIP})) {
+    vec4 level = texelFetch(uLevel, ivec2(0), 0);
+    float most = uGrain[m].x, past = uGrain[m].y, see = mix(uSee, 1., centre.b), lv = level.r + level.g / 255.;
+    float about = lv > 0. ? lv : most;
+    float up = clamp((most - .5 / 15.) / about, 1., see), low = clamp(.5 / 15. / about, 1., see);
+    float t = tone01 * mix(low, up, smoothstep(past - PAST, past, about * see)), top = most + .5 / 15., k = top - CAP;
+    t = t < k ? t : top - CAP * exp((k - t) / CAP);
     float deep = most * pow(tone01 / most, 1. / (1. + (see - 1.) * DEEP));
-    tone01 = max(tone01, most * u + max(deep - most * u, 0.) * smoothstep(past - PAST, past, deep));
+    tone01 = max(tone01, t + max(deep - t, 0.) * smoothstep(past - PAST, past, deep));
   }
   // the noise spans a whole step between characters, so one character gives way to the next through a
   // stipple of the two, not along a line
@@ -3774,10 +3787,48 @@ void main() {
 // reads it too, where it works out the boughs of a fir as the scene draws them (grain()).
 const GRAIN = new Uint8Array(32 * 32 * 32);
 { const r = mulberry(7); for (let i = 0; i < GRAIN.length; i++) GRAIN[i] = r() * 256; }
-let scene, cells, final, sceneFbo, cellFbo, glowFbo;
+
+// The level the eye is open to while it is set for the dusk (the cell pass's lift): the mean of the ground's tone at
+// a sample of cells sixteen across and nine down the view, of the ground, rock, spires and the lander only, and
+// nothing that glows, as the cell pass takes each cell's tone, the nearer the more (the lift is for near ground; far
+// ground in the haze is lighter). The eye follows it over about EYE_EASE seconds from the level it was open to the
+// last time it took it (uPrev: the level in two bytes, r and g, and the moment it was taken, b and a, as a share of
+// 256 s): the surf running up a beach and back comes and goes faster than it follows. It takes the ground at once
+// where it has nothing to follow from (no level yet, the view set down anew, uJump, or more than half a second since
+// it last looked), and keeps its level while there is no ground in view.
+const LEVEL = `#version 300 es
+precision highp float;
+uniform sampler2D uScene, uInfo, uPrev;
+uniform vec2 uGrid;
+uniform float uTime, uJump;
+const float FAR_TONE = .6, EASE = 1.5;   // (EYE_EASE in the script)
+out vec4 o;
+void main() {
+  ivec2 per = textureSize(uInfo, 0) / ivec2(uGrid);
+  float sum = 0., n = 0.;
+  for (int j = 0; j < 9; j++) for (int i = 0; i < 16; i++) {
+    vec2 cell = floor((vec2(i, j) + .5) / vec2(16., 9.) * uGrid);
+    vec4 inf = texelFetch(uInfo, ivec2(cell) * per + per / 2, 0);
+    int k = int(inf.r * 255. + .5);
+    if (!(k >= ${SAND} && k <= ${SNOW} || k == ${ICE} || k == ${SPIRE} || k == ${SHIP}) || inf.g >= .02) continue;
+    float l = dot(textureLod(uScene, (cell + .5) / uGrid, 0.).rgb, vec3(.299, .587, .114)), w = pow(1. - inf.b, 4.);
+    sum += min(1., pow(l, 1.5) * 1.15) * mix(1., FAR_TONE, inf.b) * w;
+    n += w;
+  }
+  vec4 prev = texelFetch(uPrev, ivec2(0), 0);
+  if (n <= .01) { o = prev; return; }
+  // (how long since it last looked, the moment it was taken being kept to 1/255 of a second either way: the same
+  // moment drawn again is no time at all, and a clock set back is a gap)
+  float was = prev.r + prev.g / 255., gap = max(mod(uTime - (prev.b + prev.a / 255.) * 256. + .005, 256.) - .005, 0.);
+  float keep = uJump > .5 || was <= 0. || gap > .5 ? 0. : exp(-gap / EASE);
+  float v = clamp(mix(sum / n, was, keep), 1. / 65025., .999), at = fract(uTime / 256.);
+  o = vec4(floor(v * 255.) / 255., fract(v * 255.), floor(at * 255.) / 255., fract(at * 255.));
+}`;
+
+let scene, cells, final, level, sceneFbo, cellFbo, glowFbo, levelFbo;
 function initGL() {
-scene = program(QUAD, SCENE); cells = program(QUAD, CELLS); final = program(QUAD, FINAL);
-[scene, cells, final].forEach(linked);
+scene = program(QUAD, SCENE); cells = program(QUAD, CELLS); final = program(QUAD, FINAL); level = program(QUAD, LEVEL);
+[scene, cells, final, level].forEach(linked);
 gl.disable(gl.DITHER);   // material and glyph ids are stored in colour channels
 texture(0, gl.TEXTURE_CUBE_MAP, gl.LINEAR);                  // height
 texture(1, gl.TEXTURE_CUBE_MAP, gl.LINEAR_MIPMAP_LINEAR);    // normal
@@ -3807,6 +3858,15 @@ gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
 gl.bindFramebuffer(gl.FRAMEBUFFER, cellFbo);
 cellTex.forEach((t, i) => gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, gl.TEXTURE_2D, t, 0));
 gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2]);
+// the level the eye is open to (LEVEL), one texel: taken into the second from the first and copied back
+levelFbo = [texture(18, gl.TEXTURE_2D, gl.NEAREST), texture(19, gl.TEXTURE_2D, gl.NEAREST)].map((t, i) => {
+  gl.activeTexture(gl.TEXTURE18 + i);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+  const f = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+  return f;
+});
 gl.bindVertexArray(gl.createVertexArray());
 }
 
@@ -6097,25 +6157,32 @@ function skyNow() {
 // dark as a dusk does and not in a moment. Up in the air it lasts DUSK_AIR at least (in full from AIR_UP metres up):
 // the ship sees its sunset long after the land under it, its sky still pale with the air round it in sunlight, and
 // that light needs as long to go as a dusk does, or the sky would go from pale to dark in a few seconds. It fades
-// out over the last FADE_OUT of the sun's way under, or over the whole of a dusk shorter than that. That world's
-// sunlit air (dusk() in the scene) goes out with it, and the night's own lights, the aurora and the stars, come out
-// as soon on a hill as they do on the plain. The sky's own light is that world's, the one the sky goes over to after
-// sunset, so it comes in as the sky goes over (night.dusk), in its share, while this world's sunlit air goes out in
-// its own: the one does not come in on top of the other, and the sky does not brighten after sunset.
+// out over the last FADE_OUT of the sun's way under, or over the whole of a dusk shorter than that, steadily as the
+// sun goes down and softly at the last (as the power FADE_END of what is left of that way), so that the blue goes to
+// navy and to black over ten seconds or so and the sky settles into the night rather than dropping into it. That
+// world's sunlit air (dusk() in the scene) goes out with it, and the night's own lights, the aurora and the stars,
+// come out as soon on a hill as they do on the plain. The sky's own light is that world's, the one the sky goes over
+// to after sunset, so it comes in as the sky goes over (night.dusk), in its share, while this world's sunlit air goes
+// out in its own: the one does not come in on top of the other, and the sky does not brighten after sunset.
 // While the sky's own light is the brighter light the eye is set for it, as eyes are in the blue hour: beside it
 // the headlamp hardly shows, held to LAMP_HOLD of its strength with a reach LAMP_SHORT times shorter, and dim ground
-// is still made out in its grain (SEE: how many times the ink, as the cell pass has it). As that light fades and
-// falls to what the lamp gives, the eye opens to the dark, between OPEN[0] and OPEN[1] of the way through its
-// fading, and the lamp comes up to the night's: the land comes up to the lamp's light as the sky goes down to the
-// night's, the lamp's glow in the mist is there before the stars come out, and the dusk never ends in a stretch
-// darker than the night that follows. At dawn the eye comes from the night: it stays as open as the night left it
-// while the sky's light comes back, and the lamp goes with the day as it always has. Only where the sun never gets
-// far enough under for the eye to open, near a pole, is it still set for the dusk when the dawn comes.
+// is still made out in its grain (SEE: how many times the ink at most, as the cell pass has it). As that light fades
+// the eye opens to the dark, a little at first and more the further it has faded (as the power OPENING of how far),
+// and the lamp comes up with it: the land comes up to the lamp's light as the sky goes down to the night's, the
+// lamp's glow in the mist is there before the stars come out, and the dusk never ends in a stretch darker than the
+// night that follows. And the eye is set for the sky's light only as far as the sky is in view (skyInView(): fully
+// where SKY_SEEN[1] of the view is open sky, not at all where SKY_SEEN[0] or less is): looking into a hillside it is
+// set for the land's own dim light instead, and the lamp shows as it does at night, so that where there is no sky
+// beside the land to be dark against, the land does not go darker than the night that follows. At dawn the eye comes
+// from the night: it stays as open as the night left it while the sky's light comes back, and the lamp goes with the
+// day as it always has. Only where the sun never gets far enough under for the eye to open, near a pole, is it still
+// set for the dusk when the dawn comes.
 // Gives how much of the sky's own light is left, how much of that world's sunlit air, how far the eye is still
 // set for the dusk, and how far the sky's own light has gone (0 at sunset, 1 once it is out): none of it by day,
 // and none at night, which comes as the sun gets a little past DUSK under the eye's horizon on a plain, and sooner
 // on a hill or in the ship.
-const DUSK = .28, DUSK_SHORT = .14, DUSK_AIR = .22, FADE_OUT = .13, OPEN = [.25, 1], SEE = 5;
+const DUSK = .30, DUSK_SHORT = .16, DUSK_AIR = .22, FADE_OUT = .17, FADE_END = 1.5, OPENING = 1.5, SEE = 5;
+const SKY_SEEN = [.1, .3];
 // How far up in the air the eye is: metres over the ground or the sea under it, less a walker's eye height. The sky
 // follows it over about a second (SKY_EASE), as it follows the sun's height over the horizon (skyNow() above), so
 // the ship skimming a rough land does not make the dusk come and go.
@@ -6131,6 +6198,46 @@ function aloftNow() {
   aloft.pos = [...cam.pos];
   return aloft.up;
 }
+// How much of the view is open sky: of rays across the picture, nine down each of five columns, the share that pass
+// over the skyline the land makes their way (its heights along the ground out to 520 m, as skyline() reads them).
+// The eye settles to it over about EYE_EASE seconds as it looks round, from the sky to the land and back, and takes
+// it at once where it is set down.
+const EYE_EASE = 1.5, inView = { at: -Infinity, pos: [0, 0, 0], fwd: [0, 0, 0], sky: 1 };
+function skyInView() {
+  const R = planet.R, up = norm(cam.pos), r = len(cam.pos), top = cross(cam.right, cam.fwd);
+  let open = 0;
+  for (let i = -2; i <= 2; i++) {
+    const mid = add(cam.fwd, mul(cam.right, i / 2 * cam.fx)), flat = sub(mid, mul(up, dot(mid, up)));
+    let rise = -Math.PI / 2;
+    if (len(flat) > 1e-6) {
+      const way = norm(flat);
+      for (let x = 2; x < 520; x *= 1.04) {
+        const a = x / R, h = groundAt(add(mul(up, Math.cos(a)), mul(way, Math.sin(a))));
+        rise = Math.max(rise, Math.atan2((R + h) * Math.cos(a) - r, (R + h) * Math.sin(a)));
+      }
+    }
+    for (let j = -4; j <= 4; j++) if (Math.asin(clamp(dot(norm(add(mid, mul(top, j / 4 * cam.fy))), up), -1, 1)) > rise) open++;
+  }
+  const sky = open / 45, gap = time - inView.at, moved = len(sub(cam.pos, inView.pos));
+  if (gap !== 0 || moved !== 0 || len(sub(cam.fwd, inView.fwd)) !== 0) {
+    const follow = gap > 0 && gap < .5 && moved < 1 + 250 * gap;
+    inView.sky = follow ? sky + (inView.sky - sky) * Math.exp(-gap / EYE_EASE) : sky;
+  }
+  inView.at = time;
+  inView.pos = [...cam.pos];
+  inView.fwd = [...cam.fwd];
+  return inView.sky;
+}
+// Whether the eye was set down anew since the last frame (the level the eye is open to, LEVEL): it follows the
+// ground's light as the clock runs and the eye moves no faster than the ship can, and the same moment drawn again is
+// no jump.
+const eyeLevel = { at: -Infinity, pos: [0, 0, 0], fwd: [0, 0, 0] };
+function eyeJump() {
+  const gap = time - eyeLevel.at, moved = len(sub(cam.pos, eyeLevel.pos));
+  const same = gap === 0 && moved === 0 && len(sub(cam.fwd, eyeLevel.fwd)) === 0;
+  eyeLevel.at = time; eyeLevel.pos = [...cam.pos]; eyeLevel.fwd = [...cam.fwd];
+  return !same && !(gap > 0 && gap < .5 && moved < 1 + 250 * gap);
+}
 function twilight(night) {
   if (night.dusk <= 0) return [0, 0, 0, 0];
   const el = Math.asin(clamp(night.eye, -1, 1)), dip = Math.max(night.seen - el, 0);   // how far under level the eye's horizon lies
@@ -6139,14 +6246,16 @@ function twilight(night) {
   const span = clamp(DUSK - (dip - plain), least, DUSK), x = -night.seen, out = Math.min(FADE_OUT, span);
   if (x >= span + .01) return [0, 0, 0, 0];
   // how far through its fading the sky's own light is with the sun that far under the eye's horizon, and how set
-  // for the dusk the eye is then: fully while that light is the brighter, and open by the time it is out
-  const through = at => clamp((at - span + out) / out, 0, 1);
-  const set = at => smooth(0, 1, night.dusk) * (1 - smooth(OPEN[0], OPEN[1], through(at)));
+  // for the dusk the eye is then: fully while that light is at its full, opening as it fades, and only as far as the
+  // sky is in view
+  const through = at => clamp((at - span + out) / out, 0, 1), seeing = smooth(SKY_SEEN[0], SKY_SEEN[1], skyInView());
+  const set = at => smooth(0, 1, night.dusk) * (1 - smooth(0, 1, through(at)) ** OPENING) * seeing;
   // (whether the sun is coming up here, and how far under the eye's horizon it gets at the bottom of its way round,
   // which keeps the same distance from the equator all day: at dawn the eye is as set as it was then)
   const up = norm(cam.pos), s = sunDir(), dawn = dot(up, sunDir(skyTime() + 1)) > dot(up, s);
   const lowest = -Math.asin(clamp(up[1] * s[1] - Math.hypot(s[0], s[2]) * Math.hypot(up[0], up[2]), -1, 1)) - dip;
-  return [night.dusk * (1 - smooth(0, 1, through(x))), 1 - smooth(span - out, span + .01, x), set(dawn ? Math.max(x, lowest) : x), clamp(x / span, 0, 1)];
+  const left = (1 - through(x)) ** FADE_END;
+  return [night.dusk * left, left, set(dawn ? Math.max(x, lowest) : x), clamp(x / span, 0, 1)];
 }
 
 // Sitting, the day goes by. The sky's clock runs SKY_DAY times as fast as the game's by day and SKY_NIGHT times by
@@ -6168,7 +6277,7 @@ function twilight(night) {
 // MOON_NEAR of the way to the sun's disc, and keeps to it while the moon hides any of it. The pace goes by where the
 // sun and the moon stand, and once it is back to the sky's own a moment is drawn the same however it was come to; it
 // comes in as you sit down and goes as you get up.
-const SKY_DAY = 20, SKY_NIGHT = 6, SKY_HOLD = .07, SKY_DARK = .30, SKY_BARE = .035, SKY_TURN = .087, MOON_NEAR = .03;
+const SKY_DAY = 20, SKY_NIGHT = 6, SKY_HOLD = .07, SKY_DARK = .32, SKY_BARE = .035, SKY_TURN = .087, MOON_NEAR = .03;
 // And the pace never picks up or falls by more than SKY_GAIN in a second, from the sky's own to SKY_DAY in a third
 // of a second at the least: where a skyline rises or falls steeply across the sun's way, the sun's height over it
 // changes faster than the sun itself climbs or sinks, and the pace would lurch from one frame to the next.
@@ -7025,6 +7134,20 @@ function drawScene() {
   gl.uniform1f(u.uChorus, done ? 1 : 0);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 
+  // the level the eye is open to, from what was just drawn (LEVEL, eyeJump())
+  gl.bindFramebuffer(gl.FRAMEBUFFER, levelFbo[1]);
+  gl.viewport(0, 0, 1, 1);
+  gl.useProgram(level.p);
+  u = level.u;
+  gl.uniform1i(u.uScene, 4); gl.uniform1i(u.uInfo, 10); gl.uniform1i(u.uPrev, 18);
+  gl.uniform2f(u.uGrid, cols, rows);
+  gl.uniform1f(u.uTime, time);
+  gl.uniform1f(u.uJump, eyeJump() ? 1 : 0);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.bindFramebuffer(gl.READ_FRAMEBUFFER, levelFbo[1]);
+  gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, levelFbo[0]);
+  gl.blitFramebuffer(0, 0, 1, 1, 0, 0, 1, 1, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+
   gl.bindFramebuffer(gl.FRAMEBUFFER, cellFbo);
   gl.viewport(0, 0, cols, rows);
   gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2]);
@@ -7044,6 +7167,7 @@ function drawScene() {
   gl.uniform1f(u.uPix, 2 * cam.fy / (rows * 3));
   gl.uniform1iv(u.uLine, [...LINES].map(c => GLYPHS.indexOf(c)));
   gl.uniform1f(u.uSee, 1 + (SEE - 1) * sky.tw[2]);
+  gl.uniform1i(u.uLevel, 18);
   snowCells();
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   // The glow, one texel a cell, stretched onto texels as tall as they are wide: their mip levels are the
