@@ -1130,16 +1130,18 @@ function scatter() {
 const TB = 4, SB = S / TB, LEVELS = 7;
 const steep = Array.from({ length: 6 }, () => new Float32Array(SB * SB));
 function highGround() {
-  // highest and steepest of each block alone
-  let tops = [], slopes = steep, n = SB;
+  // highest and steepest of each block alone (and the lowest ground of all, for how far under level a horizon can lie)
+  let tops = [], slopes = steep, n = SB, low = Infinity;
   for (let f = 0; f < 6; f++) {
     const H = planet.height[f], C = new Float32Array(n * n).fill(-1e9);
     for (let j = 0; j < S; j++) for (let i = 0, row = (j / TB | 0) * n; i < S; i++) {
       const b = row + (i / TB | 0);
       if (H[j * S + i] > C[b]) C[b] = H[j * S + i];
+      if (H[j * S + i] < low) low = H[j * S + i];
     }
     tops.push(C);
   }
+  planet.low = planet.sea ? Math.max(low, 0) : low;
   planet.tops = [];
   for (let level = 0; level < LEVELS; level++, n /= 2) {
     const size = S / n, own = tops, sl = slopes;
@@ -5159,7 +5161,7 @@ function arrive(at) {
 
 function press(k) {
   if (k === '?' || k === '/') { ui.help = !ui.help; ui.helped = true; ui.chart = ui.journal = false; }
-  if (k === 'tab' && (mode === 'fly' || mode === 'walk')) { ui.chart = !ui.chart; ui.help = ui.journal = false; almanac.at = -Infinity; }
+  if (k === 'tab' && (mode === 'fly' || mode === 'walk')) { ui.chart = !ui.chart; ui.help = ui.journal = false; almanac.at = -Infinity; almanac.fresh = true; }
   if (k === 'j' && mode !== 'loading') { ui.journal = !ui.journal; ui.help = ui.chart = false; }
   if (k === 'escape') ui.help = ui.chart = ui.journal = false;
   // with the journal open, a number goes back to that world
@@ -6171,6 +6173,23 @@ const SKY_DAY = 20, SKY_NIGHT = 6, SKY_HOLD = .07, SKY_DARK = .30, SKY_BARE = .0
 // of a second at the least: where a skyline rises or falls steeply across the sun's way, the sun's height over it
 // changes faster than the sun itself climbs or sinks, and the pace would lurch from one frame to the next.
 const SKY_GAIN = (SKY_DAY - 1) * 3;
+// Where the point (x, y, z) falls on the cube's faces, as cubeUV() has it (face spot.f, place spot.u, spot.v), and the
+// ground there as groundAt() has it and what lies there as matAt() has it: worked out in place, as the soundings do
+// this many times a frame.
+const spot = { f: 0, u: 0, v: 0 };
+function spotAt(x, y, z) {
+  const ax = Math.abs(x), ay = Math.abs(y), az = Math.abs(z);
+  let a, b;
+  if (ax >= ay && ax >= az) { spot.f = x > 0 ? 0 : 1; a = (x > 0 ? -z : z) / ax; b = -y / ax; }
+  else if (ay >= az) { spot.f = y > 0 ? 2 : 3; a = x / ay; b = (y > 0 ? z : -z) / ay; }
+  else { spot.f = z > 0 ? 4 : 5; a = (z > 0 ? x : -x) / az; b = -y / az; }
+  spot.u = (a + 1) * .5 * S - .5; spot.v = (b + 1) * .5 * S - .5;
+}
+function spotGround() {
+  const f = spot.f, i = Math.floor(spot.u), j = Math.floor(spot.v), fx = spot.u - i, fy = spot.v - j;
+  return Math.max(lerp(lerp(texelH(f, i, j), texelH(f, i + 1, j), fx), lerp(texelH(f, i, j + 1), texelH(f, i + 1, j + 1), fx), fy), planet.sea ? 0 : -1e9);
+}
+const spotMat = () => planet.mat[spot.f][clamp(Math.round(spot.v), 0, S - 1) * S + clamp(Math.round(spot.u), 0, S - 1)];
 // The eye's horizons the way `way` goes from over up, found as nightfall() finds them: how high the land's skyline
 // stands over level for an eye r from the planet's middle, and how far under level the edge of the planet's level
 // lies. The dusk and the dawn go by the lower of the two.
@@ -6178,9 +6197,11 @@ function horizon(up, way, r) {
   const p = planet;
   let rise = -Math.PI / 2, level = 0, n = 0;
   for (let x = 8; x < 520; x *= 1.01) {
-    const a = x / p.R, at = add(mul(up, Math.cos(a)), mul(way, Math.sin(a))), m = matAt(at);
+    const a = x / p.R, c = Math.cos(a), s = Math.sin(a);
+    spotAt(up[0] * c + way[0] * s, up[1] * c + way[1] * s, up[2] * c + way[2] * s);
+    const m = spotMat();
     if (m === TREE || m === SPIRE || m === CRYSTAL) continue;
-    const h = groundAt(at);
+    const h = spotGround();
     rise = Math.max(rise, Math.atan2((p.R + h) * Math.cos(a) - r, (p.R + h) * Math.sin(a)));
     if (x > 40 && x < 300) { level += h; n++; }
   }
@@ -6197,59 +6218,99 @@ const wayAt = (up, th) => { const [e, g] = levelAt(up); return add(mul(e, Math.c
 // What the eye sees of the land the way `way` goes from over up, for an eye `eye` from the planet's middle: the most
 // the ground stands over level as the scene draws it, the spikes the height map holds for trees, spires and crystals
 // and all, from a hand's breadth from the eye (every quarter metre to 8 m, then every hundredth of the way) out to
-// 520 m. Where the maps of high ground the ray march reads say that nothing in a stretch ahead stands high enough to
-// be seen over what is already found, the stretch is passed over. (A height under the eye is seen highest where the
-// line to it touches the planet's curve; TEXEL is the least a texel spans anywhere on the cube, toward its corners.)
-const TEXEL = .9 / S;
-function landLine(up, way, eye) {
-  const R = planet.R, at = x => add(mul(up, Math.cos(x / R)), mul(way, Math.sin(x / R)));
-  const seen = (x, h) => Math.atan2((R + h) * Math.cos(x / R) - eye, (R + h) * Math.sin(x / R));
-  let best = -Math.PI / 2;
-  for (let x = .25; x < 8; x += .25) best = Math.max(best, seen(x, groundAt(at(x))));
+// 520 m; or `floor`, where none of it stands as high as that over level (and with `over`, the first height over floor
+// that is found, for where it is enough to know that something stands that high). Where the maps of high ground the
+// ray march reads say that nothing in a stretch ahead stands high enough to be seen over what is already found, or
+// over floor, the stretch is passed over; the points sounded are the same whatever is passed over, so the answer is
+// too. (A height under the eye is seen highest where the line to it touches the planet's curve; TEXEL is the least a
+// texel spans anywhere on the cube, toward its corners.)
+const TEXEL = .9 / S, NEAR_POINTS = 31, SPREAD = Math.log(1.01);
+const pointAt = i => (i < NEAR_POINTS ? (i + 1) / 4 : 8 * Math.exp((i - NEAR_POINTS) * SPREAD));
+const pointPast = x => (x <= 7.75 ? Math.max(0, Math.ceil(x * 4 - 1e-9) - 1) : NEAR_POINTS + Math.max(0, Math.ceil(Math.log(x / 8) / SPREAD - 1e-9)));
+function landLine(up, way, eye, floor = -Math.PI / 2, over = false) {
+  const R = planet.R, seen = (x, h) => Math.atan2((R + h) * Math.cos(x / R) - eye, (R + h) * Math.sin(x / R));
+  const onto = x => { const c = Math.cos(x / R), s = Math.sin(x / R); spotAt(up[0] * c + way[0] * s, up[1] * c + way[1] * s, up[2] * c + way[2] * s); };
+  let best = floor, looked = 0;
   // (From high over the ground, as in the ship, all of it up to where the line of sight touches the planet's curve
   // stands higher in view the further out it is, and none could be passed over: a first look a tenth of the way
   // apart finds about how high the skyline stands, and the maps then pass over the rest of the way.)
-  if (eye - R - groundAt(up) > 5) for (let x = 8; x < 520; x *= 1.1) best = Math.max(best, seen(x, groundAt(at(x))));
-  for (let x = 8, lv = 0; x < 520;) {
-    const q = at(x), [f, u, v] = cubeUV(q), size = TB << lv, n = S / size;
-    const top = planet.tops[lv][f][(clamp(Math.floor((v + .5) / size), 0, n - 1) * n + clamp(Math.floor((u + .5) / size), 0, n - 1)) * 2];
+  if (eye - R - groundAt(up) > 5) for (let x = 8; x < 520; x *= 1.1, looked++) { onto(x); best = Math.max(best, seen(x, spotGround())); }
+  if (!over || best <= floor) for (let i = 0, lv = 0, x = pointAt(0); x < 520; x = pointAt(i), looked++) {
+    onto(x);
+    const size = TB << lv, n = S / size;
+    const top = planet.tops[lv][spot.f][(clamp(Math.floor((spot.v + .5) / size), 0, n - 1) * n + clamp(Math.floor((spot.u + .5) / size), 0, n - 1)) * 2];
     const far = x + size * TEXEL * R, H = R + top, touch = H < eye ? Math.acos(H / eye) * R : 0;
     if ((H >= eye || x >= touch ? seen(x, top) : far <= touch ? seen(far, top) : -Math.acos(H / eye)) <= best) {
-      x = far; lv = Math.min(lv + 1, LEVELS - 1);
+      i = Math.max(i + 1, pointPast(far)); lv = Math.min(lv + 1, LEVELS - 1);
       continue;
     }
     if (lv) { lv--; continue; }
-    best = Math.max(best, seen(x, groundAt(q)));
-    x *= 1.01;
+    best = Math.max(best, seen(x, spotGround()));
+    if (over && best > floor) break;
+    i++;
   }
+  // (each point looked at counts toward what is sounded this frame)
+  sounding.looks += looked;
   return best;
 }
 // The spikes the height map holds within 520 m of the eye at up (`eye` from the planet's middle): the trees, spires
 // and crystals scatter() stamped into it, each with the way it lies from the eye (round from levelAt()'s first way),
 // how far off it stands and its shape, put by that way into bins a degree wide; and the most it can be seen to stand
 // over level. The land's soundings find those they pass over; these are for the ones that stand between two
-// soundings. (Not one the eye stands on.)
-function spikesRound(up, eye) {
-  const R = planet.R, [e, g] = levelAt(up), bins = Array.from({ length: 360 }, () => []), within = Math.cos(520 / R);
+// soundings. (Not one the eye stands on, nor one the sun never comes near: the sun goes round the world's axis at
+// the height of its tilt, so a spike seen from the eye wholly more than SKY_HOLD + SKY_TURN and a little higher or
+// lower than that, as the axis has it, never stands near the sun.) Those of the world's list from `from` to `to`
+// are put in `bins`.
+function spikesRound(up, eye, bins = Array.from({ length: 360 }, () => []), from = 0, to = Infinity) {
+  const R = planet.R, [e, g] = levelAt(up), within = Math.cos(520 / R), P = mul(up, eye), reach = SKY_HOLD + SKY_TURN + .05;
   // (the props once a world as plain numbers, seven to each: the way to its foot, how far out that is, how tall,
-  // how wide, which shape)
-  if (!planet.spikeList || planet.spikeList.of !== planet.trees) {
-    const all = [...planet.trees.map(t => [t.pos, t.h, t.r, 0]), ...planet.spikes.map(s => [s.pos, s.h, s.r, s.flat ? 1 : 2])], list = new Float64Array(all.length * 7);
-    all.forEach(([pos, h, r, kind], i) => { const f = len(pos); list.set([pos[0] / f, pos[1] / f, pos[2] / f, f, h, r, kind], i * 7); });
-    planet.spikeList = { of: planet.trees, list };
+  // how wide, which shape; made as far through the list as it is first wanted)
+  const T = planet.trees, Q = planet.spikes;
+  if (!planet.spikeList || planet.spikeList.of !== T) planet.spikeList = { of: T, list: new Float64Array((T.length + Q.length) * 7), made: 0 };
+  const SL = planet.spikeList, L = SL.list;
+  for (; SL.made < Math.min(to, T.length + Q.length); SL.made++) {
+    const i = SL.made, k = 7 * i, q = i < T.length ? T[i] : Q[i - T.length], f = len(q.pos);
+    L[k] = q.pos[0] / f; L[k + 1] = q.pos[1] / f; L[k + 2] = q.pos[2] / f; L[k + 3] = f; L[k + 4] = q.h; L[k + 5] = q.r;
+    L[k + 6] = i < T.length ? 0 : q.flat ? 1 : 2;
   }
-  const L = planet.spikeList.list;
-  for (let i = 0; i < L.length; i += 7) {
+  for (let i = from * 7, end = Math.min(to * 7, L.length); i < end; i += 7) {
     const c = up[0] * L[i] + up[1] * L[i + 1] + up[2] * L[i + 2], r = L[i + 5];
     if (c < within) continue;
     const D = Math.acos(Math.min(c, 1)) * R;
     if (D <= r) continue;
-    const fx = L[i] - up[0] * c, fy = L[i + 1] - up[1] * c, fz = L[i + 2] - up[2] * c, foot = L[i + 3], h = L[i + 4], top = foot + h;
+    const foot = L[i + 3], h = L[i + 4], top = foot + h;
+    // (from the eye, the line from its foot to its top lies within half its length of the way to its middle: how high
+    // that way stands as the axis has it, and how far from it any of the spike can be, as wide as it is seen)
+    const ax = L[i] * foot - P[0], ay = L[i + 1] * foot - P[1], az = L[i + 2] * foot - P[2], fd = Math.hypot(ax, ay, az);
+    const bx = L[i] * top - P[0], by = L[i + 1] * top - P[1], bz = L[i + 2] * top - P[2], td = Math.hypot(bx, by, bz);
+    const mx = ax / fd + bx / td, my = ay / fd + by / td, mz = az / fd + bz / td, m = Math.hypot(mx, my, mz);
+    if (Math.abs(Math.asin(clamp(my / m, -1, 1)) - planet.tilt) - Math.acos(clamp(m / 2, -1, 1)) - Math.asin(Math.min(r / D, 1)) - .02 > reach) continue;
+    const fx = L[i] - up[0] * c, fy = L[i + 1] - up[1] * c, fz = L[i + 2] - up[2] * c;
     const a = Math.atan2(fx * g[0] + fy * g[1] + fz * g[2], fx * e[0] + fy * e[1] + fz * e[2]), half = Math.asin(r / D);
     const s = { a, D, foot, h, r, kind: L[i + 6], most: Math.atan2(top * Math.cos((D - r) / R) - eye, top * Math.sin((D - r) / R)) };
     for (let k = Math.floor((a - half) * 180 / Math.PI); k <= Math.floor((a + half) * 180 / Math.PI); k++) bins[(k % 360 + 360) % 360].push(s);
   }
   return bins;
+}
+// The spikes round the eye in their bins (spikesRound()): null until all are in while the frame's allowance holds
+// (the sky's pace waits for them), and all of them at once when it does not (the chart's line). spikesAhead() puts in
+// as many more of the world's list as the frame's allowance has room for, each counting a look, and says whether all
+// are in.
+function spikesIn(H) {
+  if (!H.spikes) { H.spikes = Array.from({ length: 360 }, () => []); H.spiked = 0; }
+  const total = planet.trees.length + planet.spikes.length;
+  if (H.spiked < total) {
+    if (sounding.until !== Infinity) return null;
+    spikesRound(H.at, H.eye, H.spikes, H.spiked, total);
+    H.spiked = total;
+  }
+  return H.spikes;
+}
+function spikesAhead(H) {
+  if (!H.spikes) { H.spikes = Array.from({ length: 360 }, () => []); H.spiked = 0; }
+  const to = Math.min(planet.trees.length + planet.spikes.length, H.spiked + Math.max(0, Math.ceil(sounding.until - sounding.looks)));
+  if (to > H.spiked) { spikesRound(H.at, H.eye, H.spikes, H.spiked, to); sounding.looks += to - H.spiked; H.spiked = to; }
+  return !!spikesIn(H);
 }
 // How high over level the eye sees a spike stand the way th goes: its height where that way passes nearest its
 // middle, by the shape scatter() stamped (a tree's cone, a mesa, the point of a spire or a crystal)
@@ -6264,10 +6325,13 @@ function spikeSeen(s, th, eye) {
 // that roughens its boughs (n3() there) and the capped cone it is built of (sdCappedCone() there, from y = -h,
 // radius r1, to y = h, radius r2)
 function grain(p) {
-  const i = p.map(Math.floor), f = p.map((v, k) => { const x = v - i[k]; return x * x * (3 - 2 * x); });
-  const at = (x, y, z) => GRAIN[(((i[2] + z) & 31) * 32 + ((i[1] + y) & 31)) * 32 + ((i[0] + x) & 31)];
-  const row = (y, z) => lerp(at(0, y, z), at(1, y, z), f[0]), sheet = z => lerp(row(0, z), row(1, z), f[1]);
-  return lerp(sheet(0), sheet(1), f[2]) / 255;
+  const x0 = Math.floor(p[0]), y0 = Math.floor(p[1]), z0 = Math.floor(p[2]);
+  let fx = p[0] - x0, fy = p[1] - y0, fz = p[2] - z0;
+  fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy); fz = fz * fz * (3 - 2 * fz);
+  const xa = x0 & 31, xb = (x0 + 1) & 31, ya = ((y0 & 31) << 5), yb = (((y0 + 1) & 31) << 5), za = ((z0 & 31) << 10), zb = (((z0 + 1) & 31) << 10);
+  const row = (y, z) => GRAIN[z + y + xa] + (GRAIN[z + y + xb] - GRAIN[z + y + xa]) * fx;
+  const sheet = z => row(ya, z) + (row(yb, z) - row(ya, z)) * fy, s0 = sheet(za);
+  return (s0 + (sheet(zb) - s0) * fz) / 255;
 }
 function coneDist(x, y, z, h, r1, r2) {
   const qx = Math.hypot(x, z), k2x = r2 - r1, k2y = 2 * h, ax = qx - Math.min(qx, y < 0 ? r1 : r2), ay = Math.abs(y) - h;
@@ -6320,17 +6384,25 @@ function shipDrawn() {
 // and the things to find. Each stands upright over a foot, and is sounded in slabs SLAB high, [bottom, top, out,
 // solid] over its foot: how far out from its upright any of it reaches in the slab, and how far out it is solid all
 // through (0 where it is not: between the tiers of a fir's boughs, round the lander's legs, round a standing stone,
-// the sun's middle may show through or not).
+// the sun's middle may show through or not); and top, the most it is seen to stand over level anywhere. A fir's slabs
+// are only a bound to go by until its outline is found as the scene draws it (firRing()).
 const SLAB = .2;
 function shapesNear(up, eye) {
   const R = planet.R, P = mul(up, eye), [e, g] = levelAt(up), list = [];
-  const take = (foot, base, slabs, fir = null) => {
-    const c = dot(up, foot), flat = sub(foot, mul(up, c)), D = Math.acos(clamp(c, -1, 1)) * R, out = Math.max(...slabs.map(s => s[2]));
-    list.push({ a: Math.atan2(dot(flat, g), dot(flat, e)), D, base, slabs, half: D > out ? Math.asin(out / D) : Math.PI, fir });
+  // (A fir's slabs are made the first time they are wanted (make); until then how far out it reaches, how far it is
+  // solid and how high it stands are known from its size, and the most it is seen to stand over level is at most
+  // its top seen where its outline comes nearest, or furthest where its top is under the eye.)
+  const take = (foot, base, slabs, fir = null, make = null, outer = 0, inner = 0, tall = 0) => {
+    const c = dot(up, foot), flat = sub(foot, mul(up, c)), D = Math.acos(clamp(c, -1, 1)) * R;
+    if (slabs) for (const s of slabs) { outer = Math.max(outer, s[2]); inner = Math.max(inner, s[3]); }
+    const s = { a: Math.atan2(dot(flat, g), dot(flat, e)), D, base, slabs, make, half: D > outer ? Math.asin(outer / D) : Math.PI, fir, outer, inner };
+    if (slabs) s.top = shapeSeen(s, s.a, eye, false);
+    else { const H = base + tall, x = H > eye ? Math.max(D - outer, .01) : D + outer; s.top = Math.atan2(H * Math.cos(x / R) - eye, H * Math.sin(x / R)); }
+    list.push(s);
   };
   const slabs = (y0, y1, f) => { const s = []; for (let y = y0; y < y1 - 1e-6; y += SLAB) s.push([y, Math.min(y + SLAB, y1), ...f(y, Math.min(y + SLAB, y1))]); return s; };
   const close = [];
-  for (const t of planet.trees) { const v = sub(t.pos, P), d2 = dot(v, v); if (d2 < 1600) close.push([d2, t]); }
+  for (const t of planet.trees) { const x = t.pos[0] - P[0], y = t.pos[1] - P[1], z = t.pos[2] - P[2], d2 = x * x + y * y + z * z; if (d2 < 1600) close.push([d2, t]); }
   close.sort((a, b) => a[0] - b[0]);
   const reach = Math.min(38, close.length > 12 ? Math.sqrt(close[12][0]) - .5 : 38);
   for (const [d2, t] of close.slice(0, 12)) {
@@ -6340,14 +6412,21 @@ function shapesNear(up, eye) {
     if (fade <= 0) continue;
     const outline = t.r * 1.2 + .45, n = clamp(Math.floor(t.h / 1.25), 4, 7), low = .3 + t.h * .06, gap = (t.h * .86 - low) / n;
     const core = y => (t.r * .95 + .25) * (1 - y / t.h) + .05 * y / t.h, rough = .04 * t.r + .05;
-    take(tu, len(t.pos), slabs(0, t.h, (y0, y1) => {
+    // Melted part way back into its cone, it reaches no further out than the mean of the cone's outline and the whole
+    // fir's (with the most its grain can add), weighted as the scene mixes the two shapes; and the cone is solid
+    // through (its side is kc as steep as a distance grows out from it).
+    const kc = .6 * t.h / Math.hypot(.6 * t.h, .7 * t.r), cone = y => .7 * t.r * (1 - y / (.6 * t.h));
+    const melt = (out, y) => (fade < 1 ? Math.max((fade * out + (1 - fade) * kc * cone(y)) / (fade + (1 - fade) * kc), 0) : out);
+    const make = () => slabs(0, t.h, (y0, y1) => {
       let out = core(y0);
       for (let i = 0; i < n; i++) {
         const yb = low + gap * i, E = outline * (1 - yb / t.h), tall = Math.max(E * .9, gap * 1.7);
         if (y1 > yb - .18 && y0 < yb + tall) out = Math.max(out, E * (1 - .95 * clamp(y0 - yb, 0, tall) / tall));
       }
-      return [out + rough, fade > .99 ? Math.max(core(y1) - rough, 0) : 0];
-    }), { t, fade, ax, up: tu, az });
+      return [melt(out + rough, y0), fade > .99 ? Math.max(core(y1) - rough, 0) : Math.max(cone(y1), 0)];
+    });
+    take(tu, len(t.pos), null, { t, fade, ax, up: tu, az, thr: .004 * (1 + Math.sqrt(d2)) }, make, melt(Math.max(core(0), outline * (1 - low / t.h)) + rough, 0),
+      fade > .99 ? Math.max(core(SLAB) - rough, 0) : Math.max(cone(SLAB), 0), t.h);
   }
   // the ship: its pads and legs reach 1.75 m from its middle, its stage is solid 1.1 m round over the sloping half
   // under it, the tanks, lamps and porch reach 1.45 m, the cabin, dish and mast 1.25 m, up to the beacon
@@ -6384,8 +6463,13 @@ function shapesNear(up, eye) {
 function shapeSeen(s, th, eye, solid, widen = 0) {
   const da = turned(th - s.a), w = Math.max(0, s.D * Math.abs(Math.sin(da)) + (solid ? widen : -widen)), u = s.D * Math.cos(da), R = planet.R;
   let best = -Math.PI / 2;
-  for (const [, y1, out, inn] of s.slabs) {
-    const rr = solid ? inn : out;
+  if (w >= (solid ? s.inner : s.outer)) return best;
+  if (!s.slabs) s.slabs = s.make();
+  const L = s.slabs;
+  // (each slab looked through counts toward what is sounded this frame, as a quarter of a point of a skyline)
+  sounding.looks += L.length / 4;
+  for (let k = 0; k < L.length; k++) {
+    const y1 = L[k][1], rr = solid ? L[k][3] : L[k][2];
     if (rr <= w) continue;
     const c = Math.sqrt(rr * rr - w * w), H = s.base + y1, x = H > eye ? u - c : u + c;
     if (u + c <= 0) continue;
@@ -6393,76 +6477,271 @@ function shapeSeen(s, th, eye, solid, widen = 0) {
   }
   return best;
 }
+// How far out from its trunk a fir near the eye reaches as the scene draws it (fir() and trees() there), at height y
+// over its foot the way phi goes round it (from its own z toward its x, as fir() counts the way round). From its
+// pieces as fir() builds them: the tiers about that height, whose arms reach out to points and droop at their tips,
+// and the dense middle, the furthest out any reaches; pushed out or in by the grain that roughens the boughs, by as
+// much as the grain there moves the surface; as far out again as the scene's march takes a ray for a hit; and where
+// the eye is close enough that the fir has melted part way back into its cone, from the mean of the two outlines by
+// two steps of Newton on the fir's shape itself. 0 where it does not reach that high. (Within `half` either way round,
+// an arm's tip is taken where it reaches furthest, so a ring a few ways round never passes between two tips.)
+function firReach(f, y, phi, half = 0) {
+  const t = f.t, r = t.r, h = t.h, fade = f.fade, outline = r * 1.2 + .45, n = clamp(Math.floor(h / 1.25), 4, 7), low = .3 + h * .06, gap = (h * .86 - low) / n;
+  const arms = 7 + Math.floor(t.seed - 3 * Math.floor(t.seed / 3)), i0 = clamp(Math.floor((y - low) / gap), 0, n - 1);
+  // (and how steep the side that reaches furthest is there: how much the distance to it grows a metre further out)
+  let rho = 0, k = 1;
+  for (let i = Math.max(i0 - 1, 0); i <= Math.min(i0 + 1, n - 1); i++) {
+    const yb = low + gap * i, E = outline * (1 - yb / h), tall = Math.max(E * .9, gap * 1.7);
+    // (the arm's angle round its tier, from its tip: within half either way of phi, as near the tip as it comes)
+    const w = phi * arms + i * 2.4 + t.seed, c = w - 2 * Math.PI * Math.round(w / (2 * Math.PI));
+    let tip = .5 + .5 * Math.cos(Math.max(Math.abs(c) - half * arms, 0));
+    tip *= tip * tip;
+    const R = E * (.8 + .2 * tip);
+    let x = R * (1 - .95 * (y - yb) / tall);
+    for (let m = 0; m < 4; m++) x = R * (1 - .95 * (y - yb + .18 * tip * smooth(.5, 1, x / E)) / tall);
+    const yc = y - yb + .18 * tip * smooth(.5, 1, x / E);
+    if (yc < 0 || yc > tall || x <= rho) continue;
+    rho = x; k = tall / Math.hypot(tall, .95 * R);
+  }
+  const core = r * .95 + .25, c = core - (core - .05) * y / h;
+  if (c > rho) { rho = c; k = h / Math.hypot(h, core - .05); }
+  if (rho <= 0 || y > h) return 0;
+  const s = Math.sin(phi), z = Math.cos(phi), kc = .6 * h / Math.hypot(.6 * h, .7 * r), slope = (1 - fade) * kc + fade * k;
+  if (fade > .5) rho -= (grain([rho * s * 2.6 + t.seed, y * 2.6 + t.seed, rho * z * 2.6 + t.seed]) - .5) * .08 * r / k;
+  if (fade >= .99) return rho + f.thr / slope;
+  rho = ((1 - fade) * kc * (y < .6 * h ? .7 * r * (1 - y / (.6 * h)) : 0) + fade * k * rho) / slope;
+  for (let m = 0; m < 2 && rho > 0; m++) rho -= (firAt([rho * s, y, rho * z], r, h, fade, t.seed) - f.thr) / slope;
+  return Math.max(rho, 0);
+}
+// A fir near the eye as the scene draws it, seen from the eye: rings of how far it reaches (firReach()), some ways
+// round at each of a set of heights (every SLAB up, and closer about the foot of each tier, where the arms hang lowest
+// at their tips; fewer of both for a fir further off, which is seen smaller), joined round each ring and up each way,
+// and the most of it in each bin of the eye's sky (as binned() counts them, a quarter of a degree apart round from
+// levelAt()'s first way). Worked out a ring at a time (firRing()), as many a frame as soundAhead() allows; until it is
+// whole the fir's slabs stand for it.
+function firRings(f, D) {
+  const t = f.t, h = t.h, n = clamp(Math.floor(h / 1.25), 4, 7), low = .3 + h * .06, gap = (h * .86 - low) / n, ys = [], far = D > FIR_FAR / 4;
+  for (let y = 0; y < h; y += far ? 2 * SLAB : SLAB) ys.push(y);
+  for (let i = 0; i < n; i++) for (const dy of far ? [-.18, -.06, .06] : [-.18, -.12, -.06, 0, .06]) ys.push(low + gap * i + dy);
+  ys.push(h);
+  return [...new Set(ys.filter(y => y >= 0 && y <= h).map(y => Math.round(y * 1e4) / 1e4))].sort((a, b) => a - b);
+}
+function firRing(H, s, k) {
+  const f = s.fir, t = f.t, y = s.ys[k], N = s.ways, ring = new Float32Array(2 * N), up = H.at, e = H.e, g = H.g, ax = f.ax, az = f.az;
+  // (from the eye to the fir's trunk at this height; then out along the way round)
+  const bx = t.pos[0] + f.up[0] * y - up[0] * H.eye, by = t.pos[1] + f.up[1] * y - up[1] * H.eye, bz = t.pos[2] + f.up[2] * y - up[2] * H.eye;
+  for (let j = 0; j < N; j++) {
+    const phi = 2 * Math.PI * j / N, rho = firReach(f, y, phi, Math.PI / N);
+    if (rho <= 0) { ring[2 * j] = NaN; continue; }
+    const sn = rho * Math.sin(phi), cs = rho * Math.cos(phi), vx = bx + ax[0] * sn + az[0] * cs, vy = by + ax[1] * sn + az[1] * cs, vz = bz + ax[2] * sn + az[2] * cs;
+    // the point, from the eye: how far round (in bins) and how high over level
+    const u = Math.atan2(vx * g[0] + vy * g[1] + vz * g[2], vx * e[0] + vy * e[1] + vz * e[2]) / BIN;
+    ring[2 * j] = u < 0 ? u + 1440 : u;
+    ring[2 * j + 1] = Math.asin(clamp((vx * up[0] + vy * up[1] + vz * up[2]) / Math.hypot(vx, vy, vz), -1, 1));
+  }
+  // joined round the ring, and to the ring under it: the most of each join in each bin it crosses
+  const env = s.env, seg = (u0, e0, u1, e1) => {
+    if (Number.isNaN(u0) || Number.isNaN(u1)) return;
+    if (u1 - u0 > 720) u1 -= 1440; else if (u0 - u1 > 720) u1 += 1440;
+    const lo = Math.min(u0, u1), hi = Math.max(u0, u1), slope = hi > lo ? (e1 - e0) / (u1 - u0) : 0;
+    for (let b = Math.floor(lo); b <= hi; b++) {
+      const i = b < 0 ? b + 1440 : b >= 1440 ? b - 1440 : b, ea = e0 + slope * (Math.max(b, lo) - u0), eb = e0 + slope * (Math.min(b + 1, hi) - u0), m = hi > lo ? Math.max(ea, eb) : Math.max(e0, e1);
+      if (m > env[i]) env[i] = m;
+    }
+  };
+  for (let j = 0; j < N; j++) {
+    const m = (j + 1) % N;
+    seg(ring[2 * j], ring[2 * j + 1], ring[2 * m], ring[2 * m + 1]);
+    if (s.ring) seg(s.ring[2 * j], s.ring[2 * j + 1], ring[2 * j], ring[2 * j + 1]);
+  }
+  s.ring = ring;
+}
 // What is sounded round the eye, kept while the eye stays where it is (and the ship where it is drawn): the dusk's
 // horizons a degree apart (ways), the land's skyline a degree apart (lines), the spikes and the shapes near the
 // eye, and, from all of them, how high what hides the sun stands a quarter of a degree apart all round (bins). Each
-// is sounded the first time it is wanted.
-const horizons = { at: null, r: 0, eye: 0, high: 0, ways: [], lines: [], spikes: null, shapes: null, ship: null, bins: null, stamp: 0 };
+// is sounded the first time it is wanted, and only as high as it is wanted (lineAt()); the firs' outlines a little a
+// frame (soundAhead()). (e, g: the level ways the bins are counted round from; outlined: how many firs' outlines are
+// whole, which changes what the sky's pace is from then on. The chart's line, while the eye moves, works on soundings
+// of its own for where the eye was when it began, and pins them while it works: pinned.)
+const horizons = { at: null, r: 0, eye: 0, high: 0, e: null, g: null, ways: [], lines: [], spikes: null, shapes: null, firs: null, ship: null, bins: null, floors: null, stamp: 0, outlined: 0 };
+let soundStamp = 0, pinned = null;
+const soundFor = (up, r, eye, sp, [e, g] = levelAt(up)) => ({ at: up.slice(), r, eye, high: eye - planet.R - groundAt(up), e, g, ways: [], lines: [], spikes: null, shapes: null, firs: null, ship: sp && sp.slice(), bins: null, floors: null, stamp: ++soundStamp, outlined: 0 });
+const movedFrom = (H, up, r, eye) => !H.at || len(sub(H.at, up)) * planet.R > .05 || Math.abs(H.r - r) > .05 || Math.abs(H.eye - eye) > .01;
 function soundings() {
+  if (pinned) return pinned;
   const [up, r, eye] = eyeAt(), H = horizons, sp = shipDrawn();
-  if (!H.at || len(sub(H.at, up)) * planet.R > .05 || Math.abs(H.r - r) > .05 || Math.abs(H.eye - eye) > .01) {
-    Object.assign(H, { at: up.slice(), r, eye, high: eye - planet.R - groundAt(up), ways: [], lines: [], spikes: null, shapes: null, ship: sp && sp.slice(), bins: null, stamp: H.stamp + 1 });
-  } else if (sp ? !H.ship || len(sub(sp, H.ship)) > .2 : H.ship) Object.assign(H, { shapes: null, ship: sp && sp.slice(), bins: null, stamp: H.stamp + 1 });
+  if (movedFrom(H, up, r, eye)) Object.assign(H, soundFor(up, r, eye, sp));
+  else if (sp ? !H.ship || len(sub(sp, H.ship)) > .2 : H.ship) Object.assign(H, { shapes: null, firs: null, ship: sp && sp.slice(), bins: null, floors: null, stamp: ++soundStamp, outlined: 0 });
   return H;
 }
-// the land's skyline a degree apart, sounded the first time it is wanted
-const lineAt = (H, j) => (H.lines[j] !== undefined ? H.lines[j] : (H.lines[j] = landLine(H.at, wayAt(H.at, j * Math.PI / 180), H.eye)));
+// What stands round a seated eye, sounded a little a frame from the moment you sit down, so sitting down does not
+// hold the game up: the shapes near the eye the first frame, which of the firs among them are wanted the next, then
+// within the frame's allowance the spikes (spikesAhead()) and the outlines of those firs as the scene draws them
+// (firRing()), the one nearest the sun first, a ring at a time (each point of a ring counting RING_LOOKS, twice that
+// for a fir melted toward its cone). A fir further off than FIR_FAR is told well enough by its slabs; one nearer
+// than FIR_FAR / 4 is ringed 48 ways round, one nearer than FIR_FAR / 2 32, and the rest 24. When a fir's outline is
+// whole, the bins it stands in are sounded again by it.
+const RING_LOOKS = 3, FIR_FAR = 16;
+function soundAhead() {
+  const H = soundings();
+  if (!H.shapes) { H.shapes = shapesNear(H.at, H.eye); return; }
+  if (!H.firs) { firsNear(H); return; }
+  spikesAhead(H);
+  for (const s of H.firs) {
+    if (s.whole) continue;
+    if (!s.ys) { s.ys = firRings(s.fir, s.D); s.ways = s.D < FIR_FAR / 4 ? 48 : s.D < FIR_FAR / 2 ? 32 : 24; s.next = 0; s.env = new Float32Array(1440).fill(-Math.PI / 2); }
+    for (; s.next < s.ys.length && sounding.looks < sounding.until; s.next++) { firRing(H, s, s.next); sounding.looks += s.ways * RING_LOOKS * (s.fir.fade < .99 ? 2 : 1); }
+    if (s.next < s.ys.length) return;
+    s.whole = true; s.ring = null; s.top = -Math.PI / 2;
+    for (let i = 0; i < 1440; i++) {
+      if (s.env[i] > s.top) s.top = s.env[i];
+      // (what the bins held from its slabs bounds it still, until they are sounded again)
+      if (H.floors && s.env[i] > -Math.PI / 2 && H.floors[i] < Infinity) H.floors[i] = Math.PI;
+    }
+    H.outlined++;
+  }
+  if (sounding.looks < sounding.until && spikesIn(H)) lookAhead(H);
+}
+// While you sit, once the spikes are in and the near firs outlined, the sky's pace looks ahead along the sun's way a
+// little a frame, within the frame's allowance: when the sun next sets or rises (LINE_LOOKS looks of sunScan() a
+// frame at the most) and the pace it will keep until then (PACE_STEPS steps of the pacing table a frame at the most),
+// so the chart's line, opened while you sit, has them to hand. (Looked for again once the sun has set or risen.)
+const PACE_STEPS = 30, ahead = { stamp: -1, scan: null, sun: null, to: 0 };
+function lookAhead(H) {
+  if (ahead.stamp !== H.stamp || ahead.sun && skyTime() >= (ahead.sun.t === null ? ahead.to : ahead.sun.t)) Object.assign(ahead, { stamp: H.stamp, scan: sunScan(), sun: null });
+  if (!ahead.sun) {
+    for (let k = 0; k < LINE_LOOKS && sounding.looks < sounding.until; k++) {
+      const r = ahead.scan.next();
+      if (!r.done) continue;
+      // (as far as the sun's setting or rising, and where the moon crosses the sun, its shadow's coming)
+      const e = planet.moon && planet.moon.crosses && shadowNext();
+      ahead.sun = r.value; ahead.to = Math.max(r.value.t === null ? skyTime() : r.value.t, e ? e.t : 0);
+      break;
+    }
+    return;
+  }
+  paceAhead(ahead.to, PACE_STEPS);
+}
+// The firs near the eye whose outlines are wanted: those within FIR_FAR that the sun's way across the sky comes within
+// reach of (SKY_HOLD + SKY_TURN and a little) at some time of the day. The sun goes round the world's axis at the
+// height of the world's tilt, so how near it comes to a fir is how far the fir stands from that height, less how wide
+// the fir is seen. Nearest first to where the sun stands now. (The rest are never near enough to the sun to matter.)
+function firsNear(H) {
+  const P = mul(H.at, H.eye), s0 = sunDir(), reach = SKY_HOLD + SKY_TURN + .05;
+  H.firs = H.shapes.filter(s => {
+    if (!s.fir || s.D > FIR_FAR) return false;
+    const t = s.fir.t, c = sub(add(t.pos, mul(s.fir.up, t.h / 2)), P), d = len(c), r = Math.hypot(t.h * .56, t.r * 1.3 + .6);
+    s.cone = d > r ? Math.asin(r / d) : Math.PI;
+    s.mid = mul(c, 1 / d);
+    return Math.abs(Math.asin(clamp(s.mid[1], -1, 1)) - planet.tilt) - s.cone < reach;
+  }).sort((a, b) => Math.acos(clamp(dot(a.mid, s0), -1, 1)) - a.cone - Math.acos(clamp(dot(b.mid, s0), -1, 1)) + b.cone);
+}
+// The land's skyline a degree apart, sounded the first time it is wanted and only over `floor`: { at, floor }, at
+// being how high it stands over level, or floor itself where none of it stands over floor (no more is known of it
+// than that, and it is sounded again if a lower floor is wanted)
+function lineAt(H, j, floor = -Math.PI / 2) {
+  const v = H.lines[j];
+  if (v && (v.at > v.floor || v.floor <= floor)) return v;
+  if (sounding.looks >= sounding.until) return null;
+  return (H.lines[j] = { at: landLine(H.at, wayAt(H.at, j * Math.PI / 180), H.eye, floor), floor });
+}
+const known = v => v.at > v.floor;
+// How much has been sounded, in looks (each point a skyline looks at, four slabs of a shape near the eye looked
+// through, each spike put in its bin, SOUND_BIN for each bin, eight bins gone through by apart(), RING_LOOKS for each
+// point of a fir's outline and HORIZON_LOOKS for each way's dusk horizons: about as long each), and how much may have
+// been by the end of this frame (until). The sky's pace, a frame at a time (skyRuns()), sounds no more than
+// SOUND_FRAME (a tenth of that as you begin to sit down, all of it once you are down), and what is sounded ahead of
+// need after it no more than half as much again, so sitting down at a new place does not hold the game up; what is
+// not sounded yet the pace takes as standing as near the sun as it could (apart()). The chart's line, worked out
+// once a second, sounds all it needs (and while the eye moves, SOUND_FRAME a frame: lineAhead()).
+const SOUND_FRAME = 2000, SOUND_BIN = 4, HORIZON_LOOKS = 800, sounding = { looks: 0, until: Infinity };
 // How high what hides the sun stands over level the way th goes, as the eye sees it: the land (between the
 // soundings a degree apart either side of th), a spike, a shape near the eye: [solid, most]. Under the first the sun's
 // middle is out of sight; over the second it is in sight; between, it may show through a gap. widen as shapeSeen().
-function standing(H, th, widen = 0, lo = th, hi = th) {
-  if (!H.spikes) H.spikes = spikesRound(H.at, H.eye);
+// Only what stands over `floor` is looked for: where nothing does, most is floor and nothing is known to be solid.
+// (While the frame's allowance holds, the way a near fir stands waits for its outline where the fir may stand as
+// high as `need`; under that, its slabs do for it until then.)
+function standing(H, th, widen = 0, lo = th, hi = th, floor = -Math.PI / 2, need = floor) {
+  const spikes = spikesIn(H);
+  if (!spikes) return null;
   if (!H.shapes) H.shapes = shapesNear(H.at, H.eye);
-  const deg = (th * 180 / Math.PI + 360) % 360, j = Math.floor(deg), f = deg - j;
-  let solid = lerp(lineAt(H, j), lineAt(H, (j + 1) % 360), f);
-  for (const s of H.spikes[j]) {
-    if (s.most <= solid) continue;
+  if (sounding.until !== Infinity && H.firs) for (const s of H.firs) if (!s.whole && s.top > need && Math.abs(turned(th - s.a)) <= s.half + (hi - lo)) return null;
+  const deg = (th * 180 / Math.PI + 360) % 360, j = Math.floor(deg), f = deg - j, a = lineAt(H, j, floor), b = a && lineAt(H, (j + 1) % 360, floor);
+  if (!b) return null;
+  let most = lerp(a.at, b.at, f), solid = known(a) && known(b) ? most : -Math.PI / 2;
+  for (const s of spikes[j]) {
+    if (s.most <= Math.max(solid, floor)) continue;
     // (the most it stands anywhere from lo to hi round: at its middle's way if that is between)
-    const a = turned(lo - s.a), b = turned(hi - s.a);
-    solid = Math.max(solid, spikeSeen(s, a <= 0 && b >= 0 ? s.a : Math.abs(a) < Math.abs(b) ? lo : hi, H.eye));
+    const u = turned(lo - s.a), v = turned(hi - s.a);
+    solid = Math.max(solid, spikeSeen(s, u <= 0 && v >= 0 ? s.a : Math.abs(u) < Math.abs(v) ? lo : hi, H.eye));
   }
-  let most = solid;
+  most = Math.max(most, solid);
   for (const s of H.shapes) {
-    if (Math.abs(turned(th - s.a)) > s.half + (hi - lo)) continue;
+    if (s.top <= floor || Math.abs(turned(th - s.a)) > s.half + (hi - lo)) continue;
     solid = Math.max(solid, shapeSeen(s, th, H.eye, true, widen * s.D));
-    most = Math.max(most, shapeSeen(s, th, H.eye, false, widen * s.D));
+    // (a fir whose outline is whole by its outline, a quarter degree at a time; until then, by its slabs)
+    most = Math.max(most, s.whole ? s.env[Math.floor(((th % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI)) / BIN) % 1440] : shapeSeen(s, th, H.eye, false, widen * s.D));
   }
   return [solid, Math.max(most, solid)];
 }
 // The bins: what hides the sun a quarter of a degree apart round the eye, each the most of it anywhere in its
-// quarter degree, [solid, most] as standing() has them, and the way to the top of each from the eye (in sky, six to a
-// bin); sounded the first time each is wanted
+// quarter degree, [solid, most] as standing() has them over floor (kept in floors), and the way to the top of each
+// from the eye (in sky, six to a bin); sounded the first time each is wanted, and again when it is wanted over a
+// lower floor. The index of the bin's pair, or -1 where it cannot be sounded this frame.
 const BIN = Math.PI / 720;
-function binned(H, k) {
-  if (!H.bins) { H.bins = new Float32Array(2880).fill(NaN); H.sky = new Float32Array(8640); }
+function binned(H, k, floor = -Math.PI / 2, need = floor) {
+  if (!H.bins) { H.bins = new Float32Array(2880); H.sky = new Float32Array(8640); }
+  if (!H.floors) H.floors = new Float64Array(1440).fill(Infinity);
   const j = (k % 1440 + 1440) % 1440, i = 2 * j;
-  if (Number.isNaN(H.bins[i])) {
-    const th = (j + .5) * BIN, [solid, most] = standing(H, th, Math.sin(BIN / 2), j * BIN, (j + 1) * BIN), [e, g] = levelAt(H.at);
-    H.bins[i] = solid; H.bins[i + 1] = most;
-    [solid, most].forEach((h, n) => H.sky.set(add(mul(H.at, Math.sin(h)), mul(add(mul(e, Math.cos(th)), mul(g, Math.sin(th))), Math.cos(h))), 6 * j + 3 * n));
+  if (H.floors[j] > floor) {
+    // (one sounded over a higher floor still bounds what stands there, until it can be sounded again)
+    const was = H.floors[j] < Infinity ? i : -1;
+    if (sounding.looks >= sounding.until) return was;
+    sounding.looks += SOUND_BIN;
+    const th = (j + .5) * BIN, both = standing(H, th, Math.sin(BIN / 2), j * BIN, (j + 1) * BIN, floor, need), e = H.e, g = H.g;
+    if (!both) return was;
+    // (where nothing is solid over floor, it is taken as solid up to floor: the sun stands well over floor while the
+    // bins serve it, and the side of what stands next to such a bin then reaches down to floor, so the way out from
+    // behind it past that side is reckoned with)
+    const solid = Math.max(both[0], floor), most = Math.max(both[1], solid), c = Math.cos(th), sn = Math.sin(th);
+    H.bins[i] = solid; H.bins[i + 1] = most; H.floors[j] = floor;
+    for (let n = 0; n < 2; n++) {
+      const h = n ? most : solid, u = Math.sin(h), v = Math.cos(h), o = 6 * j + 3 * n;
+      for (let x = 0; x < 3; x++) H.sky[o + x] = H.at[x] * u + (e[x] * c + g[x] * sn) * v;
+    }
   }
   return i;
 }
 // How far the sun's middle is at the sky's time t from where it would go behind something or come out from behind
 // it, as the eye sees it (radians, the nearest way in the sky): over 0 in sight, under 0 hidden, and 0 where it may
 // show through a gap. Looked for among the bins within SKY_HOLD + SKY_TURN of it, as far round as that reaches at
-// its height, with the sky round the sun laid flat (a great circle through it a straight line).
+// its height, with the sky round the sun laid flat (a great circle through it a straight line). Nothing lower than
+// that under the sun can come so near it, so the bins are sounded only over a floor a little lower still (LOOK
+// lower at the least), which serves while the sun goes down so far again.
+const LOOK = .17;
 function apart(t) {
-  const H = soundings(), up = H.at, [e, g] = levelAt(up), s = sunDir(t), cs = dot(up, s), el = Math.asin(clamp(cs, -1, 1)), flat = sub(s, mul(up, cs));
-  const reach = SKY_HOLD + SKY_TURN + .02;
+  const H = soundings(), up = H.at, e = H.e, g = H.g, s = sunDir(t), cs = dot(up, s), el = Math.asin(clamp(cs, -1, 1)), flat = sub(s, mul(up, cs));
+  const reach = SKY_HOLD + SKY_TURN + .02, need = el - reach, floor = (Math.floor(need / LOOK) - 1) * LOOK;
   if (len(flat) < 1e-6) return reach;
   const th = (Math.atan2(dot(flat, g), dot(flat, e)) + 2 * Math.PI) % (2 * Math.PI), x = th / BIN - .5, k = Math.floor(x);
-  const a = binned(H, k), b = binned(H, k + 1), side = el > lerp(H.bins[a + 1], H.bins[b + 1], x - k) ? 1 : el < lerp(H.bins[a], H.bins[b], x - k) ? -1 : 0;
+  const a = binned(H, k, floor, need), b = a < 0 ? -1 : binned(H, k + 1, floor, need);
+  if (b < 0) return 0;
+  const side = el > lerp(H.bins[a + 1], H.bins[b + 1], x - k) ? 1 : el < lerp(H.bins[a], H.bins[b], x - k) ? -1 : 0;
   if (!side) return 0;
-  // (first whether anything in reach stands that high at all)
-  const W = Math.min(Math.PI, reach / Math.max(Math.cos(Math.min(Math.abs(el) + reach, 1.5)), .07)), j0 = Math.floor((th - W) / BIN), j1 = Math.ceil((th + W) / BIN), B = H.bins;
-  let top = -Math.PI;
-  for (let j = j0; j <= j1; j++) {
-    const k = (j % 1440 + 1440) % 1440;
-    if (Number.isNaN(B[2 * k])) binned(H, k);
-    if (B[2 * k + 1] > top) top = B[2 * k + 1];
+  // The bins in reach, out from the sun's way both ways as far as can be sounded now. Where they stop short, what is
+  // not sounded yet may stand as near the sun as the nearest of it could: as near as the upright through the bin.
+  const W = Math.min(Math.PI, reach / Math.max(Math.cos(Math.min(Math.abs(el) + reach, 1.5)), .07)), lo = Math.floor((th - W) / BIN), hi = Math.ceil((th + W) / BIN), B = H.bins;
+  const upright = j => { const d = Math.max(Math.abs(turned((j + .5) * BIN - th)) - BIN / 2, 0); return d >= Math.PI / 2 ? Math.PI / 2 - el : Math.asin(Math.sin(d) * Math.cos(el)); };
+  let j0 = k, j1 = k + 1, near = Infinity;
+  for (let back = true, on = true; back || on;) {
+    if (on) { if (j1 >= hi) on = false; else if (binned(H, j1 + 1, floor, need) < 0) { on = false; near = Math.min(near, upright(j1 + 1)); } else j1++; }
+    if (back) { if (j0 <= lo) back = false; else if (binned(H, j0 - 1, floor, need) < 0) { back = false; near = Math.min(near, upright(j0 - 1)); } else j0--; }
   }
-  if (side > 0 && top < el - reach) return reach;
+  // (the bins gone through count toward what is sounded this frame, eight to a look)
+  sounding.looks += (j1 - j0) / 8;
+  let top = -Math.PI;
+  for (let j = j0; j <= j1; j++) { const i = 2 * ((j % 1440 + 1440) % 1440) + 1; if (B[i] > top) top = B[i]; }
+  if (side > 0 && top < el - reach) return Math.min(reach, near);
   const E1 = norm(cross(up, s)), E2 = cross(s, E1), n = side > 0 ? 3 : 0, Q = H.sky;
   let best = Infinity, px = 0, py = 0, prev = false;
   for (let j = j0; j <= j1; j++) {
@@ -6475,25 +6754,42 @@ function apart(t) {
     } else best = Math.min(best, Math.hypot(qx, qy));
     px = qx; py = qy; prev = true;
   }
-  return side * Math.min(Math.atan(best), reach);
+  return side * Math.min(Math.atan(best), reach, near);
 }
 // Whether the sun's middle is out of sight at the sky's time t, as the scene draws it: behind the land, a spike, the
-// solid of a shape near the eye, or a fir, marched through as the scene marches it. The land is taken from its
-// soundings a degree apart either side, and within a degree or so of them (more where the two differ) it is sounded
-// along the sun's own way.
+// solid of a shape near the eye, or a fir, marched through as the scene marches it. Where the land's skyline a degree
+// apart either side is already known, and the sun stands well over or under both (by more where the two differ), it
+// tells; otherwise the land is sounded along the sun's own way, only as high as the sun stands.
 function hiddenAt(t) {
   const H = soundings(), up = H.at, s = sunDir(t), cs = dot(up, s), el = Math.asin(clamp(cs, -1, 1)), flat = sub(s, mul(up, cs));
   if (len(flat) < 1e-6) return false;
-  const [e, g] = levelAt(up), th = Math.atan2(dot(flat, g), dot(flat, e)), deg = (th * 180 / Math.PI + 360) % 360, j = Math.floor(deg);
-  const a = lineAt(H, j), b = lineAt(H, (j + 1) % 360), land = lerp(a, b, deg - j), near = .02 + Math.abs(a - b) / 2;
-  if (el < land - near) return true;
-  if (!H.spikes) H.spikes = spikesRound(up, H.eye);
+  const th = Math.atan2(dot(flat, H.g), dot(flat, H.e)), deg = (th * 180 / Math.PI + 360) % 360, j = Math.floor(deg), a = H.lines[j], b = H.lines[(j + 1) % 360];
+  let clear = false;
+  if (a && b && known(a) && known(b)) {
+    const land = lerp(a.at, b.at, deg - j), near = .02 + Math.abs(a.at - b.at) / 2;
+    if (el < land - near) return true;
+    clear = el > land + near;
+  }
+  const spikes = spikesIn(H);
   if (!H.shapes) H.shapes = shapesNear(up, H.eye);
-  for (const sp of H.spikes[j]) if (sp.most > el && spikeSeen(sp, th, H.eye) > el) return true;
-  for (const sh of H.shapes) if (Math.abs(turned(th - sh.a)) <= sh.half && shapeSeen(sh, th, H.eye, true) > el) return true;
+  for (const sp of spikes[j]) if (sp.most > el && spikeSeen(sp, th, H.eye) > el) return true;
+  for (const sh of H.shapes) if (sh.top > el && Math.abs(turned(th - sh.a)) <= sh.half && shapeSeen(sh, th, H.eye, true) > el) return true;
+  if (!clear && landLine(up, norm(flat), H.eye, el, true) > el) return true;
   const P = mul(up, H.eye);
-  for (const sh of H.shapes) if (sh.fir && Math.abs(turned(th - sh.a)) <= sh.half && firMet(sh.fir, P, s)) return true;
-  return el <= land + near && el < landLine(up, norm(flat), H.eye);
+  for (const sh of H.shapes) if (sh.fir && sh.top > el && Math.abs(turned(th - sh.a)) <= sh.half && firMet(sh.fir, P, s)) return true;
+  return false;
+}
+// Whether anything the eye sees stands over the height h (radians over level) the way the sun lies at the sky's time
+// t: the land, a spike, or a shape near the eye as far out as any of it may reach
+function overAt(t, h) {
+  const H = soundings(), up = H.at, s = sunDir(t), cs = dot(up, s), flat = sub(s, mul(up, cs));
+  if (len(flat) < 1e-6) return false;
+  const th = (Math.atan2(dot(flat, H.g), dot(flat, H.e)) + 2 * Math.PI) % (2 * Math.PI), j = Math.floor(th * 180 / Math.PI) % 360;
+  const spikes = spikesIn(H);
+  if (!H.shapes) H.shapes = shapesNear(up, H.eye);
+  for (const sp of spikes[j]) if (sp.most > h && spikeSeen(sp, th, H.eye) > h) return true;
+  for (const sh of H.shapes) if (sh.top > h && Math.abs(turned(th - sh.a)) <= sh.half && (sh.whole ? sh.env[Math.floor(th / BIN) % 1440] : shapeSeen(sh, th, H.eye, false)) > h) return true;
+  return landLine(up, norm(flat), H.eye, h, true) > h;
 }
 // The horizons the way the sun lies at the sky's time t, and the sun's height over level: [height, skyline from a
 // standing eye, edge of the level], sounded a degree apart all round the eye (a skyline can rise or fall by several
@@ -6503,7 +6799,8 @@ function sounded(t) {
   const H = soundings(), up = H.at, s = sunDir(t), el = Math.asin(clamp(dot(up, s), -1, 1)), flat = sub(s, mul(up, dot(up, s)));
   if (len(flat) < 1e-6) return [el, 0, 0];
   const [e, g] = levelAt(up), x = (Math.atan2(dot(flat, g), dot(flat, e)) / (2 * Math.PI) * 360 + 360) % 360, k = Math.floor(x);
-  const at = j => H.ways[j] || (H.ways[j] = horizon(up, wayAt(up, j * Math.PI / 180), H.r));
+  // (a way's horizons, sounded the first time they are wanted, count toward what is sounded this frame: HORIZON_LOOKS)
+  const at = j => H.ways[j] || ((sounding.looks += HORIZON_LOOKS), (H.ways[j] = horizon(up, wayAt(up, j * Math.PI / 180), H.r)));
   const a = at(k), b = at((k + 1) % 360), f = x - k;
   return [el, lerp(a[0], b[0], f), lerp(a[1], b[1], f)];
 }
@@ -6532,18 +6829,29 @@ function underGround(t) {
   }
   return false;
 }
+// How far under level the eye's horizon can lie at the most: no lower than where the line of sight touches the curve
+// of the lowest ground there is. Deeper under level than that and SKY_DARK + SKY_TURN more, the sun is wholly in the
+// night (deepNight(), the sky seconds until it can be out of it, and 0 where it is not in it).
+const dipMost = H => Math.acos(clamp((planet.R + planet.low) / Math.max(H.r, planet.R + planet.low + EYE), -1, 1));
+function deepNight(t) {
+  const H = soundings(), el = Math.asin(clamp(dot(H.at, sunDir(t)), -1, 1)), under = -(planet.atmo ? SKY_DARK : SKY_BARE) - SKY_TURN - dipMost(H) - el;
+  return under > 0 ? under / (2 * Math.PI / planet.dayLen) : 0;
+}
 // how many times its own pace the sky runs for someone who sits where the eye is, at the sky's time t
 function hurry(t) {
   const dark = planet.atmo ? SKY_DARK : SKY_BARE, far = SKY_HOLD + SKY_TURN;
+  if (deepNight(t) > 0) return SKY_NIGHT;
   // By day, how clear the sun is of what there is to watch: in sight, of the nearest it could go behind; behind the
   // land or a thing, of where it could come out, and of the eye's horizon, where the dusk comes on and the dawn goes.
   // (Clear of everything by `far`, it stands as high over that horizon at least, which lies under the land's skyline
   // or on it; behind the ground close by and within SKY_HOLD of that horizon or under it, there is nothing else to
   // watch for.)
+  // (The eye's horizon lies under level, so the sun stands at least as high over it as over level: SKY_HOLD +
+  // SKY_TURN over level, it is clear of the dusk and the dawn without sounding the horizon.)
   const behind = underGround(t);
   let o = behind ? sunOver(t) : 0;
   const sight = behind && o <= SKY_HOLD ? -1 : apart(t), free = !behind && sight >= far + .01;
-  if (!behind && !free) o = sunOver(t);
+  if (!behind && !free) o = Math.asin(clamp(dot(soundings().at, sunDir(t)), -1, 1)) >= far ? far : sunOver(t);
   const clear = free ? 1 : o <= SKY_HOLD ? 0 : sight > 0 ? smooth(SKY_HOLD, far, sight) : smooth(-SKY_HOLD, -far, sight) * smooth(SKY_HOLD, far, o);
   const day = clear * (planet.moon ? smooth(0, MOON_NEAR, moonGap(cam.pos, t)) : 1);
   return 1 + ((planet.atmo ? SKY_DAY : SKY_NIGHT) - 1) * day + (SKY_NIGHT - 1) * smooth(-dark, -dark - SKY_TURN, o);
@@ -6551,7 +6859,14 @@ function hurry(t) {
 // The sky's clock, a frame on. While it runs ahead the sky is drawn as it stands each moment, as after a jump
 // (skyNow()); from the moment it is back at its own pace it is drawn as it is for anyone standing there.
 function skyRuns(dt) {
+  // (as you sit down, the look round grows as you settle: a small one at first, so as not to hold the game up)
+  const share = SOUND_FRAME * Math.max(me.sit, .1);
+  sounding.until = sounding.looks + share;
   const seated = me.sit && mode === 'walk', goal = seated ? 1 + smooth(0, 1, me.sit) * (hurry(skyTime()) - 1) : 1;
+  sounding.until = Math.max(sounding.until, sounding.looks + share / 2);
+  if (me.seated && mode === 'walk') soundAhead();
+  if (ui.chart && almanac.job) { sounding.until = sounding.looks + SOUND_FRAME; lineAhead(LINE_LOOKS); }
+  sounding.until = Infinity;
   const rate = seated ? clamp(goal, sky.rate - SKY_GAIN * dt, sky.rate + SKY_GAIN * dt) : 1;
   if (rate !== 1 || sky.rate !== 1) sky.at = -Infinity;
   sky.rate = rate;
@@ -6920,107 +7235,123 @@ function drawText() {
 // a tilted world; and on a world whose moon crosses the sun, when its shadow next passes and where the sun is
 // wholly hidden then, in the bar's words for a signal. It is in the seconds you will wait for it: as the sky runs
 // for you, so faster while you sit. Worked out once a second, and only while the chart is open.
-const almanac = { at: -Infinity, parts: [] };
-// The seconds until the sky's clock comes to t: as many as it has to go, standing; sitting, as many as it will
-// take at the pace it keeps for you (hurry()), a fraction of a second of it at a time; and while that pace changes
-// faster than SKY_GAIN allows, a thirtieth of a second of yours at a time, as skyRuns() goes. What is worked out is
-// kept, [sky time, seconds waited, pace over the step to it], and read again a second later, while it is from the
-// same soundings and the pace now is the one it has for now.
-const pacing = { stamp: -1, rows: [] };
-function waitFor(t) {
-  const now = skyTime();
-  if (!me.seated || mode !== 'walk') return t - now;
-  const H = soundings(), step = (tn, w, pace) => {
-    let h = .4 + .1 * pace;
-    const goal = hurry(tn + h / 2);
-    if (Math.abs(goal - pace) > SKY_GAIN / 30) {
-      pace = clamp(hurry(tn), pace - SKY_GAIN / 30, pace + SKY_GAIN / 30);
-      h = pace / 30;
-    } else pace = goal;
-    return [tn + h, w + h / pace, pace];
-  };
-  // (the row before sky time x, and the seconds waited by then)
-  const before = (rows, x) => { let lo = 0, hi = rows.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (rows[m][0] <= x) lo = m; else hi = m - 1; } return lo; };
-  const at = (rows, x) => { const i = before(rows, x); return rows[i + 1] ? rows[i][1] + (x - rows[i][0]) / rows[i + 1][2] : rows[i][1]; };
+// (fresh: the chart has just been opened; sun: the sun's next setting or rising as last worked out, and from where;
+// job: the line being worked out for where the eye was when it moved)
+const almanac = { at: -Infinity, parts: [], fresh: true, sun: null, from: null, when: 0, job: null };
+const pacing = { stamp: -1, outlined: 0, rows: [] };
+// (a step of the table on from [sky time, seconds waited, pace]; the row before sky time x, and the seconds waited by
+// then)
+function paceStep(tn, w, pace) {
+  // (across the deep night at once, at the night's pace)
+  const deep = pace === SKY_NIGHT ? deepNight(tn) : 0;
+  if (deep > .5) return [tn + deep, w + deep / SKY_NIGHT, SKY_NIGHT];
+  let h = .4 + .1 * pace;
+  const goal = hurry(tn + h / 2);
+  if (Math.abs(goal - pace) > SKY_GAIN / 30) {
+    pace = clamp(hurry(tn), pace - SKY_GAIN / 30, pace + SKY_GAIN / 30);
+    h = pace / 30;
+  } else pace = goal;
+  return [tn + h, w + h / pace, pace];
+}
+const rowBefore = (rows, x) => { let lo = 0, hi = rows.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (rows[m][0] <= x) lo = m; else hi = m - 1; } return lo; };
+const waitedAt = (rows, x) => { const i = rowBefore(rows, x); return rows[i + 1] ? rows[i][1] + (x - rows[i][0]) / rows[i + 1][2] : rows[i][1]; };
+// The table from now on, and on toward the sky's time t by n steps at the most: false where it does not reach t,
+// and where a step would need what is not sounded within the frame's allowance, that step waits for a later frame.
+function paceAhead(t, n = Infinity) {
+  const H = soundings(), now = skyTime();
   let rows = pacing.rows;
-  const k = rows.length ? before(rows, now) : 0;
-  if (pacing.stamp !== H.stamp || !rows.length || now < rows[0][0] || !rows[k + 1]) rows = [[now, 0, sky.rate]];
+  const k = rows.length ? rowBefore(rows, now) : 0;
+  if (pacing.stamp !== H.stamp || pacing.outlined !== H.outlined || !rows.length || now < rows[0][0] || !rows[k + 1]) rows = [[now, 0, sky.rate]];
   else if (Math.abs(rows[k + 1][2] - sky.rate) > .05) {
     // the pace now is not what was worked out: on from here until it is the same again at the same sky time, as it
     // comes to be once it has caught up with hurry(), and from there as before
     const old = rows;
     rows = [[now, 0, sky.rate]];
-    for (let n = 0; n < 400; n++) {
-      const r = step(...rows[rows.length - 1]), i = before(old, r[0]);
+    for (let m = 0; m < 400; m++) {
+      const r = paceStep(...rows[rows.length - 1]), i = rowBefore(old, r[0]);
+      // (where a step needs more than this frame's allowance, the table is left as it was until a later frame)
+      if (sounding.looks >= sounding.until) return false;
       rows.push(r);
       if (old[i + 1] && Math.abs(old[i + 1][2] - r[2]) < .01) {
-        const lift = r[1] - at(old, r[0]);
+        const lift = r[1] - waitedAt(old, r[0]);
         for (let j = i + 1; j < old.length; j++) if (old[j][0] > r[0]) rows.push([old[j][0], old[j][1] + lift, old[j][2]]);
         break;
       }
     }
   } else if (k > 600) rows = rows.slice(k);
-  pacing.rows = rows; pacing.stamp = H.stamp;
-  while (rows[rows.length - 1][0] < t) rows.push(step(...rows[rows.length - 1]));
-  return t > now ? at(rows, t) - at(rows, now) : 0;
+  pacing.rows = rows; pacing.stamp = H.stamp; pacing.outlined = H.outlined;
+  for (let m = 0; m < n && rows[rows.length - 1][0] < t; m++) {
+    const r = paceStep(...rows[rows.length - 1]);
+    if (sounding.looks >= sounding.until) return false;
+    rows.push(r);
+  }
+  return rows[rows.length - 1][0] >= t;
+}
+// The seconds until the sky's clock comes to t: as many as it has to go, standing; sitting, as many as it will
+// take at the pace it keeps for you (hurry()), a fraction of a second of it at a time; and while that pace changes
+// faster than SKY_GAIN allows, a thirtieth of a second of yours at a time, as skyRuns() goes. What is worked out is
+// kept, [sky time, seconds waited, pace over the step to it], and read again a second later, while it is from the
+// same soundings and the pace now is the one it has for now (paceAhead()).
+function waitFor(t) {
+  const now = skyTime();
+  if (!me.seated || mode !== 'walk') return t - now;
+  paceAhead(t);
+  return t > now ? waitedAt(pacing.rows, t) - waitedAt(pacing.rows, now) : 0;
 }
 // When the sun next sets where the eye is, or rises, as the eye sees it: it sets when it goes behind the land (or a
 // thing near the eye) for the night, the last time it goes behind anything before it stands lowest; it rises when it
 // comes out for the day, the first time after that it comes out and then climbs clear of everything (SKY_HOLD +
 // SKY_TURN, as the sky's pace has it: not where it shows a moment between two spires). { rise, t }, t null where it
-// does not set, or does not rise, at all (near a pole of a tilted world). The sun's way is looked along half a
-// degree at a time by what is sounded round the eye (the ground close by first), and where that cannot tell, and at
-// each change from in sight to hidden to a twentieth of a second, by hiddenAt().
-function sunNext() {
+// does not set, or does not rise, at all (near a pole of a tilted world). The sun's way is looked along half a degree
+// at a time (more while it is deep in the night, where it cannot come out), each time asking hiddenAt() unless the sun
+// is under the lowest the eye's horizon can lie, and each change from in sight to hidden is found to a tenth of a
+// second. sunScan() goes a look at a time, so the chart's line can take it in pieces (lineAhead()); sunNext() takes
+// it all at once.
+function* sunScan(C = sunCycle) {
   const T = planet.dayLen, t0 = skyTime(), H = soundings(), up = H.at, step = T / 720;
   // (sunDir() goes round as a = 2 pi t / T + 1, and stands lowest over the eye where a is half a turn from its way)
   const low = (Math.atan2(up[2], up[0]) + Math.PI - 1) / (2 * Math.PI) * T, next = low + Math.ceil((t0 - low) / T) * T;
-  // in sight (1), hidden (-1), or not to be told without looking closely (0): near what stands that way, by more
-  // where the land's two soundings either side differ (one may pass through a spire, and the land between them is
-  // not as they make it)
-  const state = t => {
-    const s = sunDir(t), cs = dot(up, s), el = Math.asin(clamp(cs, -1, 1)), flat = sub(s, mul(up, cs));
-    if (len(flat) < 1e-6) return 0;
-    if (underGround(t)) return -1;
-    const [e, g] = levelAt(up), th = Math.atan2(dot(flat, g), dot(flat, e)), [solid, most] = standing(H, th);
-    const j = Math.floor((th * 180 / Math.PI + 360) % 360), near = .01 + Math.abs(lineAt(H, j) - lineAt(H, (j + 1) % 360)) / 2;
-    return el < solid - near ? -1 : el > most + near ? 1 : 0;
-  };
-  const shown = t => { const c = state(t); return c ? c > 0 : !hiddenAt(t); };
+  const height = t => Math.asin(clamp(dot(up, sunDir(t)), -1, 1)), stride = t => step * clamp((-height(t) * 180 / Math.PI - 6) / 2, 1, 8);
+  // (each look is a step of the scan; under the lowest the eye's horizon can lie, the sun is out of sight without one)
+  const deep = -dipMost(H) - .01;
+  function* hid(t) { if (height(t) < deep) return true; yield; return hiddenAt(t); }
   // where it goes from in sight (at a) to hidden (at b)
-  const change = (a, b) => { while (Math.abs(b - a) > .05) { const m = (a + b) / 2; if (hiddenAt(m)) b = m; else a = m; } return (a + b) / 2; };
+  function* change(a, b) { while (Math.abs(b - a) > .1) { const m = (a + b) / 2; if (yield* hid(m)) b = m; else a = m; } return (a + b) / 2; }
   // the last time it goes behind anything before it stands lowest at tl: false where it is in sight even then, null
   // where it is never in sight
-  const setBefore = tl => {
-    if (!hiddenAt(tl)) return false;
-    for (let t = tl - step, b = tl; t > tl - T; b = t, t -= step) if (shown(t)) return change(t, b);
+  function* setBefore(tl) {
+    if (!(yield* hid(tl))) return false;
+    for (let b = tl, t = tl - stride(tl); t > tl - T; b = t, t -= stride(t)) if (!(yield* hid(t))) return yield* change(t, b);
     return null;
-  };
+  }
   // the first time after tl that it comes out and climbs clear before it goes behind anything again (as high over
   // all that stands its way as the sky's pace looks ahead); or, where it never climbs that clear, the first time it
   // comes out
-  const clearOf = t => {
-    const s = sunDir(t), cs = dot(up, s), flat = sub(s, mul(up, cs)), [e, g] = levelAt(up);
-    return len(flat) < 1e-6 ? Math.PI : Math.asin(clamp(cs, -1, 1)) - standing(H, Math.atan2(dot(flat, g), dot(flat, e)))[1];
-  };
-  const riseAfter = tl => {
+  function* riseAfter(tl) {
     let first = null;
-    for (let t = tl + step, b = tl; t < tl + T; b = t, t += step) {
-      if (!shown(t)) continue;
-      const out = change(t, b);
+    for (let b = tl, t = tl + stride(tl); t < tl + T; b = t, t += stride(t)) {
+      if (yield* hid(t)) continue;
+      const out = yield* change(t, b);
       if (first === null) first = out;
-      for (; t < tl + T && shown(t); t += step) if (clearOf(t) >= SKY_HOLD + SKY_TURN) return out;
+      for (; t < tl + T && !(yield* hid(t)); t += step) if (!overAt(t, height(t) - SKY_HOLD - SKY_TURN)) return out;
     }
     return first;
-  };
+  }
   // (kept for the day while the soundings are the same)
-  const C = sunCycle;
-  if (C.stamp !== H.stamp || C.next !== next) Object.assign(C, { stamp: H.stamp, next, set: setBefore(next), rise: undefined, after: undefined });
+  if (C.stamp !== H.stamp || C.next !== next) Object.assign(C, { stamp: H.stamp, next, set: undefined, rise: undefined, after: undefined });
+  if (C.set === undefined) C.set = yield* setBefore(next);
   if (C.set === false) return { rise: false, t: null };
   if (C.set === null) return { rise: true, t: null };
-  if (t0 >= C.set) return { rise: true, t: C.after === undefined ? (C.after = riseAfter(next)) : C.after };
-  if (C.rise === undefined) C.rise = riseAfter(next - T);
+  if (t0 >= C.set) { if (C.after === undefined) C.after = yield* riseAfter(next); return { rise: true, t: C.after }; }
+  // (with the sun in sight and clear of everything now, or at noon this side of now, it has come out for the day)
+  const up0 = (t, h = height(t)) => !hiddenAt(t) && !overAt(t, h - SKY_HOLD - SKY_TURN), noon = next - T / 2;
+  if (C.rise === undefined && (up0(t0) || noon < t0 && up0(noon))) C.rise = -Infinity;
+  if (C.rise === undefined) C.rise = yield* riseAfter(next - T);
   return C.rise !== null && t0 < C.rise ? { rise: true, t: C.rise } : { rise: false, t: C.set };
+}
+function sunNext() {
+  const scan = sunScan();
+  for (;;) { const r = scan.next(); if (r.done) return r.value; }
 }
 const sunCycle = { stamp: -1, next: NaN, set: null, rise: undefined, after: undefined };
 // Where the middle of the moon's shadow falls at the sky's time t: the point of the datum on the line from the
@@ -7052,11 +7383,23 @@ function shadowNext() {
   return null;
 }
 // the line itself, in parts: the sun's, and the eclipse's where there is one
+// The line is worked out at once when the chart is opened, and while the eye stays where it is (sitting, or standing
+// still, it is mostly kept from the second before). While the eye moves, the sun's part of it is worked out for where
+// the eye was when the second came round, LINE_LOOKS looks a frame at the most from the frames that follow
+// (lineAhead()), and until then the line counts down to the sun's setting or rising as it was last worked out.
+const LINE_LOOKS = 6;
 function skyLine() {
   if (time - almanac.at < 1 && time >= almanac.at) return almanac.parts;
   almanac.at = time;
   const words = w => (w < 5 ? 'now' : w < 55 ? `in ${Math.max(10, Math.round(w / 10) * 10)} s` : `in ${Math.round(w / 60)} min`);
-  const sun = sunNext(), parts = [sun.t === null ? `the sun does not ${sun.rise ? 'rise' : 'set'} here` : `${sun.rise ? 'sunrise' : 'sunset'} ${words(waitFor(sun.t))}`];
+  // (worked out at once, too, where the eye or the clock has jumped since, or the sun has set or risen)
+  const [up, r, eye] = eyeAt(), now = skyTime(), A = almanac;
+  const jumped = !A.sun || !A.from || len(sub(A.from.at, up)) * planet.R > 200 || now < A.when || now - A.when > 30 || A.sun.t !== null && now >= A.sun.t;
+  if (A.fresh || jumped || me.seated || !movedFrom(A.from, up, r, eye)) {
+    A.sun = sunNext(); A.from = { at: up, r, eye }; A.when = now; A.job = null;
+  } else if (!A.job) A.job = { H: soundFor(up, r, eye, shipDrawn()), cycle: {}, scan: null, when: now };
+  A.fresh = false;
+  const sun = almanac.sun, parts = [sun.t === null ? `the sun does not ${sun.rise ? 'rise' : 'set'} here` : `${sun.rise ? 'sunrise' : 'sunset'} ${words(waitFor(sun.t))}`];
   const e = planet.moon && planet.moon.crosses && shadowNext();
   if (e) {
     // (which way, as the bar has it for a signal)
@@ -7065,6 +7408,27 @@ function skyLine() {
     parts.push(`eclipse ${words(waitFor(e.t))}, total ${e.here ? 'here' : `${Math.round(e.far)}m ${way}`}`);
   }
   return (almanac.parts = parts);
+}
+// The line's work while the eye moves, a frame at a time (skyRuns(), while the chart is open), on the soundings of
+// where the eye was: the shapes near it the first frame, then within the frame's allowance the spikes round it
+// (spikesAhead()) and n looks along the sun's way a frame at the most. When it is done, its answer stands in the line
+// from the next second; and where the eye is still there, its soundings are the eye's own from then on.
+function lineAhead(n) {
+  const J = almanac.job;
+  pinned = J.H;
+  try {
+    if (!J.H.shapes) { J.H.shapes = shapesNear(J.H.at, J.H.eye); return; }
+    if (!spikesAhead(J.H)) return;
+    if (!J.scan) J.scan = sunScan(J.cycle);
+    for (let k = 0; k < n && sounding.looks < sounding.until; k++) {
+      const r = J.scan.next();
+      if (!r.done) continue;
+      almanac.sun = r.value; almanac.from = { at: J.H.at, r: J.H.r, eye: J.H.eye }; almanac.when = J.when; almanac.job = null;
+      const [up, rr, eye] = eyeAt();
+      if (!movedFrom(J.H, up, rr, eye)) { Object.assign(horizons, J.H); Object.assign(sunCycle, J.cycle); }
+      break;
+    }
+  } finally { pinned = null; }
 }
 
 // The chart: the whole planet on one disk, laid out round where you are. You are the middle, the way you
@@ -7209,6 +7573,7 @@ async function newPlanet(seed, at) {
     // each world's sky keeps its own clock from the start, and nobody arrives sitting
     Object.assign(sky, { ahead: 0, rate: 1, slots: {} });
     me.seated = false; me.sit = 0;
+    Object.assign(almanac, { sun: null, from: null, job: null, fresh: true });
     design(seed);
     ui.note = `charting ${planet.name}`;
     await nextFrame();
