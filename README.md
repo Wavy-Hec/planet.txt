@@ -27,7 +27,15 @@ With the sound on, the signals you have not read call out from a few hundred met
 closer and in the ear on their side. Each call is a pulse of the beam's light, heard as much later
 as sound takes to come that far, so a beam across a valley is seen to pulse and then heard. Each one
 read rings its note and then holds it in the planet's drone, so the chord fills out as you go and the
-fifth completes it; inside a beam you have read, its note swells with each pulse.
+fifth completes it; inside a beam you have read, its note swells with each pulse. As a signal is read its
+colour leaves the beam while the note rings out: from where you stand it climbs at an even pace, up the column
+from its foot, past your eye and on to the point overhead, until the beam is grey and faint as a read one is.
+
+Each signal tells you something of its world, the rarest things first, by how rare each is over all the
+worlds: a molten world's red aurora; no air; a moon that goes dark in the planet's shadow; the halo
+of a frozen world; the firs of an overgrown one, that glow at night; a meteor shower; a giant planet, and how high
+it stands over that signal; a moon that hides the sun; a ring; an aurora; a moon, each with what was measured
+of it. After those come the world's size, its day, its sea and its highest ground.
 
 A world with every signal read lets you go. Board the ship from beside it (`f lift off`; call it
 first if it is far off) and it climbs by itself, in ten seconds or so, back to the orbit you started
@@ -37,7 +45,10 @@ ship is yours again.
 
 Every planet also has one landform of its own kind: an atoll in the open sea, a lake in a ring of
 hills, a canyon through the desert, a rift in the ice that glows from inside, a volcano with a lake
-of lava, a grove of giant trees, or a great basin on an airless moon.
+of lava, a grove of giant trees, or a great basin on an airless moon. It is on the chart from the start,
+a `+` at its middle, or a line of them along a canyon or a rift. Walk into it and it is measured, as a find
+is (`crater lake: 120 m across, the water 23 m below the rim`); from then on the chart's key names it, and
+the journal keeps its line and counts it with the world's finds.
 
 There is a little more to find. The first signals you read each mark a place on the chart (`tab`)
 where something else stands, three at most: a ring of standing stones, no two alike and one of them
@@ -45,6 +56,15 @@ fallen, with a gap that faces the place where the sun comes up there, and shadow
 the ring at the ends of the day; the wreck of a lander like your own, on scorched ground, one of its
 tanks torn off and lying beside it; a cairn of flat stones on the planet's highest ground. They count
 for nothing; they are there to be walked up to. The rest is looking around.
+
+The chart lays the land on a ground of its own and leaves the sea black, with a dash along the shore where the
+water is shallow enough for the surf to stand up; a lava sea has none. On the land the lower half of it is left
+plain, the hills are dotted and the mountains marked `^`, each character by the height of the ground round it
+and not its own alone, so the land reads in areas; the highest ground has its `^` wherever it stands. The marks
+keep their own inks over it. The journal opens on the world you are on: a small picture of it in the chart's
+characters, seen from over its first signal and lit from the upper left as the tab's icon is, and beside it
+the lines its signals have given. Under that is the list of worlds as before; on a phone a world in it is
+tapped to go back to it.
 
 ![a whole run: down from orbit through the ring, in over fir trees, a walk up to a signal beam, then back out to orbit](shots/run.gif)
 
@@ -62,7 +82,7 @@ for nothing; they are there to be walked up to. The rest is looking around.
 | `tab` | chart of the planet: you in the middle, the way you face at the top |
 | `N` | next planet (press twice if you are partway through a survey) |
 | `T` | today's world: one planet a day, the same for everyone |
-| `J` | journal of the worlds where you have found something; a number goes back to one |
+| `J` | journal: this world's page, and the worlds where you have found something; a number goes back to one |
 | `P` | save the view as a text file |
 | `L` | copy a link to this place and moment |
 | `V` | show the render under the text |

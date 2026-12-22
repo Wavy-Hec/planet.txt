@@ -722,6 +722,7 @@ function placeFinds() {
     for (let k = 0; k < H.length; k++) if (H[k] > top && !taken(M[k])) { top = H[k]; tf = f; tk = k; }
   }
   const peak = [...faceDir(tf, tk % S, tk / S | 0)];
+  planet.highest = peak;   // (the chart marks it: one high point is lost in the mean of the ground round it)
   // a peak is one texel across and the pile is wider: it sits as low as the ground under its rim, though
   // never so low that the tip of the peak shows through it
   const rim = Math.min(...[0, 1, 2, 3, 4, 5, 6, 7].map(k => heightAt(beside(peak, .6, k / 8))));
@@ -774,6 +775,21 @@ const lobes = span => {
     return 1 + k[0] * c2 + k[1] * s2 + k[2] * c3 + k[3] * s3 + k[4] * (c2 * c3 - s2 * s3) + k[5] * (s2 * c3 + c2 * s3);
   };
 };
+// A landform's line is measured on the finished ground, mostly along 144 bearings out from its middle. place(u, v)
+// is the direction u metres along and v across; outTo finds, by halving, how far out along bearing th the edge
+// f(u, v, p) < 0 that the landform's own shape draws first gives way, between lo and hi metres; m10 rounds metres as
+// a person would, whole under a hundred and to tens above.
+const BEARINGS = Array.from({ length: 144 }, (_, i) => i / 144 * Math.PI * 2);
+const outTo = (place, f, th, lo, hi) => {
+  const at = x => { const u = x * Math.cos(th), v = x * Math.sin(th); return f(u, v, place(u, v)); };
+  if (at(lo) >= 0 || at(hi) < 0) return null;
+  for (let i = 0; i < 30; i++) { const m = (lo + hi) / 2; if (at(m) < 0) lo = m; else hi = m; }
+  return (lo + hi) / 2;
+};
+const median = a => [...a].sort((x, y) => x - y)[a.length >> 1];
+// the mean across, from the middle out on each bearing where the edge was found (or the size it was laid out at)
+const widthOf = (rs, r) => 2 * (rs.length ? mean(rs) : r);
+const m10 = x => (x < 99.5 ? Math.round(x) : Math.round(x / 10) * 10);
 // The course of a long landform: for every 4 m along it, whatever line(p, end) says of the point p on its
 // straight middle line, where end runs from 0 at the middle to 1 at either tip. Returns a function of u
 // that reads it back.
@@ -790,8 +806,41 @@ const LANDFORMS = {
   // an atoll: a ring of low islands round a shallow lagoon, on a reef that rises from the open sea
   ocean(span, wob) {
     const r = span(60, 90), out = lobes(span);
+    // metres outside the crest of the ring, the line its islands rise to (shape() below)
+    const crest = (u, v, p) => { const rho = Math.hypot(u, v); return rho * out(u, v, rho) - r + 5 * wob(p, 24, 7); };
     return {
       what: 'atoll', r: (r + 68) / .72,
+      // in it: inside the crest of its ring
+      inside: (u, v, p) => crest(u, v, p) < 0,
+      // How many islands: the pieces of dry ground on the reef, on a grid of 2 m (none of a few square metres); how
+      // wide the reef is at its crest; and how deep the lagoon is, at its deepest 20 m or more inside the crest.
+      measure(place) {
+        const n = Math.ceil((r * 1.3 + 25) / 2), N = 2 * n + 1, dry = new Uint8Array(N * N);
+        let low = 0;
+        for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+          const u = (i - n) * 2, v = (j - n) * 2, p = place(u, v), t = crest(u, v, p), h = heightAt(p);
+          if (t < -20) low = Math.min(low, h);
+          else if (t < 25 && h > 0) dry[j * N + i] = 1;
+        }
+        let islands = 0;
+        for (let k = 0; k < N * N; k++) {
+          if (dry[k] !== 1) continue;
+          let size = 0;
+          const todo = [k];
+          dry[k] = 2;
+          while (todo.length) {
+            const q = todo.pop(), x = q % N, y = (q - x) / N;
+            size++;
+            for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+              const a = x + dx, b = y + dy;
+              if (a >= 0 && b >= 0 && a < N && b < N && dry[b * N + a] === 1) { dry[b * N + a] = 2; todo.push(b * N + a); }
+            }
+          }
+          if (size >= 3) islands++;
+        }
+        const wide = widthOf(BEARINGS.map(th => outTo(place, crest, th, 0, 2.5 * r)).filter(x => x !== null), r);
+        return `atoll: ${count(islands, 'island')} on a reef ${m10(wide)} m across, the lagoon ${m10(-low)} m deep`;
+      },
       // open sea: the shallowest sounding for 250 m around is as deep as it can be
       fit: at => -Math.max(at(0, 0), ...[.7, 1.4, 2.1, 2.9].flatMap(k => around(at, k * r))),
       shape(u, v, h, p) {
@@ -813,8 +862,19 @@ const LANDFORMS = {
     const a = span(50, 66), b = a + span(26, 32), up = span(14, 19), deep = span(7, 10), out = lobes(span);
     const turn = span(0, 6.2832), far = span(.3, .45) * a, iu = Math.cos(turn) * far, iv = Math.sin(turn) * far, ir = span(14, 20), ih = span(5, 8);
     let ref = 0;
+    // how far out the crest of the ring of hills is drawn, against b (shape() below)
+    const crest = (u, v, p) => { const rho = Math.hypot(u, v); return rho * out(u, v, rho) + 5 * wob(p, 30, 7); };
     return {
       what: 'crater lake', r: (1.7 * b + 5) / .72,
+      // in it: inside the crest of its ring of hills
+      inside: (u, v, p) => crest(u, v, p) < b,
+      // How wide the water is, from the middle to its last sounding under the datum on each bearing, and how high the
+      // rim stands over it: the highest ground on each bearing, the median of them.
+      measure(place) {
+        const water = BEARINGS.map(th => { let w = 0; for (let x = 0; x < b; x++) if (heightAt(place(x * Math.cos(th), x * Math.sin(th))) < 0) w = x; return w; });
+        const rim = BEARINGS.map(th => { let top = -1e9; for (let x = a * .8; x < b * 1.2; x++) top = Math.max(top, heightAt(place(x * Math.cos(th), x * Math.sin(th)))); return top; });
+        return `crater lake: ${m10(2 * mean(water))} m across, the water ${m10(median(rim))} m below the rim`;
+      },
       // low land, and no sea inside the ring of hills
       fit(at) {
         const near = [at(0, 0), ...around(at, .6 * b), ...around(at, 1.1 * b)];
@@ -845,6 +905,24 @@ const LANDFORMS = {
     let floor = 0, way;
     return {
       what: 'canyon', r: half, wide: 170,
+      // in it: on its floor, between the feet of its walls, short of where it climbs out at either end (shape() below)
+      inside(u, v, p) {
+        if (Math.abs(u) >= .8 * half) return false;
+        const [mid, width] = way(u);
+        return Math.abs(v - mid) - width + 5 * wob(p, 30, 7) < 0;
+      },
+      // its course, for the chart: the middle of its floor every 8 m
+      course: place => Array.from({ length: Math.floor(1.6 * half / 8) + 1 }, (_, i) => { const u = -.8 * half + i * 8; return place(u, way(u)[0]); }),
+      // How long it is, and how deep: every 10 m along the middle seven tenths of it, the lower of its two rims (the
+      // highest ground 30 to 60 m out from either wall's foot) over its floor, the median of them.
+      measure(place) {
+        const deep = [];
+        for (let u = -.7 * half; u <= .7 * half; u += 10) {
+          const [mid, width] = way(u), rim = s => Math.max(...[30, 40, 50, 60].map(x => heightAt(place(u, mid + s * (width + x)))));
+          deep.push(Math.min(rim(-1), rim(1)) - heightAt(place(u, mid)));
+        }
+        return `canyon: ${m10(2 * half)} m long and ${m10(median(deep))} m deep`;
+      },
       // high ground all the way along: the height that seven tenths of the middle of its course lies above
       fit(at) {
         const hs = [];
@@ -876,6 +954,25 @@ const LANDFORMS = {
     let way;
     return {
       what: 'rift', r: half, wide: 90,
+      // in it: inside its lips (shape() below)
+      inside(u, v) {
+        if (Math.abs(u) >= half) return false;
+        const [mid, open] = way(u);
+        return Math.abs(v - mid) < top * open;
+      },
+      // its course, for the chart: the middle of the crack every 8 m
+      course: place => Array.from({ length: Math.floor(2 * half / 8) }, (_, i) => { const u = -half + 4 + i * 8; return place(u, way(u)[0]); }),
+      // How long it is, and every 4 m along it how wide across its lips and how deep from the higher lip to the bottom
+      // of the crack: the most of each.
+      measure(place) {
+        let wide = 0, deep = 0;
+        for (let u = -half + 4; u <= half - 4; u += 4) {
+          const [mid, open] = way(u), lip = Math.max(heightAt(place(u, mid - top * open)), heightAt(place(u, mid + top * open)));
+          wide = Math.max(wide, 2 * top * open);
+          deep = Math.max(deep, lip - heightAt(place(u, mid)));
+        }
+        return `rift: ${m10(2 * half)} m long, up to ${m10(wide)} m across and ${m10(deep)} m deep`;
+      },
       // low and level ice
       fit(at) {
         const hs = [];
@@ -902,8 +999,19 @@ const LANDFORMS = {
     const r = span(110, 140), rc = span(24, 30), rim = planet.peak * 1.55, lake = rim - span(9, 12), out = lobes(span);
     const lava = hex(planet.K.veins), rock = hex(planet.K.rock), t1 = span(0, 6.2832), t2 = span(0, 6.2832), [ox, oy, oz] = planet.off;
     let base = 0, up = 0, cool = 0;
+    // how far out the foot of the cone is drawn, against r (shape() below)
+    const foot = (u, v, p) => { const rho = Math.hypot(u, v); return rho * out(u, v, rho) + 4 * wob(p, 28, 7); };
     return {
       what: 'volcano', r: (r + 4) / .72,
+      // in it: on its cone
+      inside: (u, v, p) => foot(u, v, p) < r,
+      // How wide the cone is at its foot, and how far the lava lies below the rim: on each bearing the highest ground
+      // within 8 m of the crater's edge, the median of them, over the lake at the middle.
+      measure(place) {
+        const wide = widthOf(BEARINGS.map(th => outTo(place, (u, v, p) => foot(u, v, p) - r, th, 0, 2 * r)).filter(x => x !== null), r);
+        const rims = BEARINGS.map(th => { let top = -1e9; for (let x = rc - 8; x <= rc + 8; x += .5) top = Math.max(top, heightAt(place(x * Math.cos(th), x * Math.sin(th)))); return top; });
+        return `volcano: ${m10(wide)} m across at the foot, the lava ${m10(median(rims) - heightAt(place(0, 0)))} m below the rim`;
+      },
       // low land, with land most of the way round
       fit(at) {
         const hs = [...around(at, .35 * r), ...around(at, .7 * r), ...around(at, r)];
@@ -949,8 +1057,21 @@ const LANDFORMS = {
       const a = span(0, 6.2832), m = 34 * Math.sqrt(span(0, 1)), t = [m * Math.cos(a), m * Math.sin(a), span(3.6, 5), span(28, 40)];
       if (giants.every(g => Math.hypot(g[0] - t[0], g[1] - t[1]) > 15)) giants.push(t);
     }
+    // how far outside the edge of the glade, where the giants have dried it out (shape() below)
+    const glade = (u, v, p) => { const rho = Math.hypot(u, v); return rho * out(u, v, rho) - r + 8 * wob(p, 30, 7); };
     return {
       what: 'grove', r: (r + 22) / .72, giants,
+      // in it: in the glade
+      inside: (u, v, p) => glade(u, v, p) < 0,
+      // How many of the giants stand, as scatter() planted them (one with no room on its ground is not), and how tall
+      // they are; and how wide the glade is.
+      measure(place) {
+        const tall = planet.trees.filter(t => t.h > 25).map(t => t.h).sort((x, y) => x - y), n = tall.length;
+        const wide = widthOf(BEARINGS.map(th => outTo(place, glade, th, 0, 2 * r)).filter(x => x !== null), r);
+        if (!n) return `grove: a glade ${m10(wide)} m across`;
+        const lo = Math.round(tall[0]), hi = Math.round(tall[n - 1]);
+        return `grove: ${count(n, 'tree')} ${lo === hi ? lo : `${lo} to ${hi}`} m tall, in a glade ${m10(wide)} m across`;
+      },
       // forest: ground at the heights the trees keep to and as wet as they want it, all of it in the middle
       // and as much as there is for 100 m around
       fit(at, damp) {
@@ -976,8 +1097,23 @@ const LANDFORMS = {
   airless(span, wob) {
     const a = span(150, 185), depth = span(24, 30), rise = span(7, 10), peak = depth * span(.4, .5), out = lobes(span);
     let ref = 0;
+    // how far out it is, in its own radii: 1 at its rim (shape() below)
+    const rim = (u, v, p) => { const rho = Math.hypot(u, v), q = rho * out(u, v, rho) / a; return q > .4 ? q + 6 * wob(p, 40, 7) / a : q; };
     return {
       what: 'basin', r: (1.6 * a + 6) / .72,
+      // in it: inside its rim
+      inside: (u, v, p) => rim(u, v, p) < 1,
+      // How wide it is at its rim; how deep, from the rim's highest ground on each bearing (the median of them) to its
+      // floor (its mean height three tenths of the way out); and how high the peak in its middle stands over the floor.
+      measure(place) {
+        const ring = (x, th) => heightAt(place(x * Math.cos(th), x * Math.sin(th)));
+        const wide = widthOf(BEARINGS.map(th => outTo(place, (u, v, p) => rim(u, v, p) - 1, th, 0, 2 * a)).filter(x => x !== null), a);
+        const tops = BEARINGS.map(th => { let top = -1e9; for (let x = .85 * a; x < 1.25 * a; x += 2) top = Math.max(top, ring(x, th)); return top; });
+        const floor = mean(BEARINGS.map(th => ring(.3 * a, th)));
+        let mid = -1e9;
+        for (let u = -.15 * a; u <= .15 * a; u += 2) for (let v = -.15 * a; v <= .15 * a; v += 2) mid = Math.max(mid, heightAt(place(u, v)));
+        return `basin: ${m10(wide)} m across and ${m10(median(tops) - floor)} m deep, a peak ${m10(mid - floor)} m high in the middle`;
+      },
       // the most level ground
       fit(at) {
         const hs = [at(0, 0), ...[.3, .6, 1, 1.4].flatMap(k => around(at, k * a))];
@@ -1054,6 +1190,14 @@ function landmark() {
       }
     }
   }
+  // Whether a place is in it, as its own shape draws its extent, within the ground it reaches; where the chart marks
+  // it, at its middle or along its course; and its line, measured once the world is finished (newPlanet()). got:
+  // whether you have stood in it.
+  const place = (u, v) => spot(d, e, g, u, v);
+  M.inside = q => dot(q, d) >= cos && Math.abs(dot(q, g)) <= sin && F.inside(Math.atan2(dot(q, e), dot(q, d)) * R, Math.asin(clamp(dot(q, g), -1, 1)) * R, q);
+  M.course = F.course ? F.course(place) : [d];
+  M.measure = () => F.measure(place);
+  M.got = false;
 }
 
 // trees, spires and crystals are bumps stamped into the height map
@@ -1255,6 +1399,10 @@ function placeBeacons() {
   }
   planet.beacons = list;
 }
+// A signal read gives its colour up in READ seconds, while its note rings out: the colour leaves the beam upward,
+// its edge climbing at an even pace in the eye's sky from the beam's foot to the point overhead, soft for READ_EDGE
+// radians either way (drawScene(), SCENE)
+const READ = 2.5, READ_EDGE = .05;
 
 // ---- gl
 
@@ -1356,6 +1504,7 @@ uniform vec3 uTreeCol, uTreeGlowCol;   // the trees' colour, and the colour they
 uniform float uTreeGlow, uTreeNight;   // how much they glow; 1 if only at night
 uniform vec4 uMark;   // where the giants of a grove light the ground round them: its middle, and the cosine of its reach
 uniform vec4 uBeacon[5];
+uniform vec3 uRead;   // the signal being read (-1 while none is), and the stretch of its beam, in metres up from its foot, its colour's edge spans now
 in vec2 vUv;
 layout(location = 0) out vec4 o;
 layout(location = 1) out vec4 info;
@@ -3318,9 +3467,21 @@ void main() {
       g *= mix(1., g * (.5 - atan((1.5 - sb * bb + dd) / spread) / 3.14159), near);
     }
     float pulse = .75 + .25 * sin(uTime * 3. - sb * .08 + float(i) * (1. - uChorus));
-    col += mix(vec3(.6), uBeaconCol, step(.5, b.w)) * b.w * g * pulse * 2.6 * (1. - smoothstep(reach * .35, reach, sb));
-    glow = max(glow, g * b.w * (1. - near));
-    if (g * b.w > .45) { mat = ${SPIRE}.; seen = min(seen, tb); pid = 0.; }
+    // While a signal is being read its colour leaves the beam upward. Its edge (worked out in drawScene()) climbs at an
+    // even pace in the eye's sky, from the beam's foot to the point overhead over the READ: the one who has just read
+    // it, a few metres off, sees it go up the column in front of them for the first half of the note and on up out of
+    // sight. (The pulse goes up past the few metres of the beam seen from there in a tenth of a second, too fast to be
+    // seen climbing.) Under the edge the beam is as a read one is, over it as it was.
+    float bw = b.w;
+    vec3 bc = mix(vec3(.6), uBeaconCol, step(.5, b.w));
+    if (float(i) == uRead.x) {
+      float k = smoothstep(uRead.y, uRead.z, sb);
+      bw = mix(.25, 1., k);
+      bc = mix(vec3(.6), uBeaconCol, k);
+    }
+    col += bc * bw * g * pulse * 2.6 * (1. - smoothstep(reach * .35, reach, sb));
+    glow = max(glow, g * bw * (1. - near));
+    if (g * bw > .45) { mat = ${SPIRE}.; seen = min(seen, tb); pid = 0.; }
   }
 
   col = 1. - exp(-col * 1.3);
@@ -3747,6 +3908,7 @@ uniform sampler2D uScene, uC0, uC1, uGlow, uAtlas, uText, uFont;
 uniform vec2 uRes, uCell, uGrid, uAtlasGrid, uTextCell;
 uniform float uRaw;
 uniform vec3 uAccent, uBar, uDim;   // the interface's inks, from the world: its signal's colour, its darkest ground, a grey leaning to its land
+uniform vec3 uLand;   // the ground the chart and the journal lay their land on: the dim ink, a quarter as light
 out vec4 o;
 
 float ink(sampler2D atlas, int g, vec2 f) { return textureLod(atlas, (vec2(float(g % 16), float(g / 16)) + f) / uAtlasGrid, 0.).r; }
@@ -3757,12 +3919,14 @@ void main() {
   ivec2 ci = ivec2(cf.x, uGrid.y - 1. - floor(cf.y));
   vec2 uv = vec2(cf.x, uGrid.y - cf.y) / uGrid;
 
-  // interface text, on its own grid. styles: 1 plain, 2 dim, 3 status bar, 4 highlighted block, 5 accent, 6 dim on the bar, 7 accent on the bar, 8 faint
+  // interface text, on its own grid. styles: 1 plain, 2 dim, 3 status bar, 4 highlighted block, 5 accent, 6 dim on the bar, 7 accent on the bar, 8 faint;
+  // and LAND (16) added to one of them, the same ink laid on the land's ground in place of its own
   vec2 tf = px / uTextCell;
   ivec2 tx = ivec2(texelFetch(uText, ivec2(tf), 0).rg * 255. + .5);
   if (tx.y > 0) {
-    vec3 fg = tx.y == 8 ? vec3(.2) : tx.y == 2 || tx.y == 6 ? uDim : tx.y == 4 ? vec3(0.) : tx.y == 5 || tx.y == 7 ? uAccent : vec3(.9);
-    vec3 bg = tx.y == 4 ? uAccent : tx.y == 3 || tx.y >= 6 ? uBar : vec3(0.);
+    int s = tx.y % 16;
+    vec3 fg = s == 8 ? vec3(.2) : s == 2 || s == 6 ? uDim : s == 4 ? vec3(0.) : s == 5 || s == 7 ? uAccent : vec3(.9);
+    vec3 bg = tx.y >= 16 ? uLand : s == 4 ? uAccent : s == 3 || s >= 6 ? uBar : vec3(0.);
     o = vec4(mix(bg, fg, ink(uFont, tx.x, fract(tf))), 1.);
     return;
   }
@@ -4062,9 +4226,10 @@ const held = k => (keys.has(k) ? 1 : 0);
 const ui = { note: '', msg: '', until: 0, minor: false, help: false, helped: false, chart: false, journal: false, told: false, stats: false, leave: -1, padRow: 1e9, padTop: 2 };
 
 // What has been found is kept in the browser, by seed, so a planet you come back to is as you left it:
-// one character for each signal, a dot, one for each of the other things, then the world's name, its
-// kind and the time of the last find, which is what the journal lists. Where the browser gives no
-// storage (a private window) nothing is kept.
+// one character for each signal, a dot, one for each of the other things, a dot and whether you have stood
+// in its landform, a dot and the order its signals were read in (one figure each, '-' where that is not
+// known); then the world's name, its kind and the time of the last find, which is what the journal lists.
+// Where the browser gives no storage (a private window) nothing is kept.
 const kept = Object.create(null);
 const when = v => (typeof v === 'string' && +v.split('|')[3]) || 0;
 const recall = () => {
@@ -4078,9 +4243,12 @@ const recall = () => {
 recall();
 function keep() {
   recall();   // another tab may have found something since, on another planet or on this one
-  const [sig = '', fnd = ''] = typeof kept[planet.seed] === 'string' ? kept[planet.seed].split('|')[0].split('.') : [];
+  const [sig = '', fnd = '', stood = ''] = typeof kept[planet.seed] === 'string' ? kept[planet.seed].split('|')[0].split('.') : [];
   const marks = (list, old) => list.map((x, i) => (x.got || old[i] === '1' ? 1 : 0)).join('');
-  kept[planet.seed] = [`${marks(planet.beacons, sig)}.${marks(planet.finds, fnd)}`, planet.name, planet.K.label, Math.floor(Date.now() / 1000)].join('|');
+  // (signals read in another tab meanwhile were read when this one cannot say)
+  const read = marks(planet.beacons, sig), n = read.split('1').length - 1, order = planet.order.length === n ? planet.order : Array(n).fill(null);
+  kept[planet.seed] = [`${read}.${marks(planet.finds, fnd)}.${planet.mark.got || stood === '1' ? 1 : 0}.${order.map(i => (i === null ? '-' : i)).join('')}`,
+    planet.name, planet.K.label, Math.floor(Date.now() / 1000)].join('|');
   try { localStorage.setItem('planet.txt', JSON.stringify(kept)); } catch (e) { /* no storage */ }
 }
 const count = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
@@ -4089,9 +4257,10 @@ const surveyed = () => signals > 0 && signals === planet.beacons.length;
 // the worlds where something has been found, the latest first
 function journal() {
   return Object.keys(kept).filter(seed => typeof kept[seed] === 'string').map(seed => {
-    const [flags, name, kind, at] = kept[seed].split('|'), [sig, fnd = ''] = flags.split('.');
-    // the name its world has now: names were once made differently, and a stored one may be the old one
-    return { seed, name: name && worldName(seed), kind, of: sig.length, found: sig.split('1').length - 1, finds: fnd.split('1').length - 1, at: +at || 0 };
+    const [flags, name, kind, at] = kept[seed].split('|'), [sig, fnd = '', stood = ''] = flags.split('.');
+    // the name its world has now: names were once made differently, and a stored one may be the old one. Its
+    // landform, stood in, is one more thing found there.
+    return { seed, name: name && worldName(seed), kind, of: sig.length, found: sig.split('1').length - 1, finds: fnd.split('1').length - 1 + (stood === '1' ? 1 : 0), at: +at || 0 };
   }).filter(w => w.name && w.kind).sort((a, b) => b.at - a.at);
 }
 // one world a day, the same for everyone: its seed is the date
@@ -4699,12 +4868,14 @@ function walk(dt) {
   for (const b of planet.beacons) {
     if (b.got || len(sub(cam.pos, b.base)) > 5) continue;
     b.got = true;
+    b.read = time;   // (its colour leaves its beam from now: drawScene())
     signals++;
+    planet.order.push(planet.beacons.indexOf(b));
     keep();
     sing(planet.beacons.indexOf(b));
     // each signal read puts one of the planet's other things on the chart
-    const shows = planet.finds[signals - 1] && !planet.finds[signals - 1].got ? '. it marks a place on the chart' : '';
-    say(signals < planet.beacons.length ? `signal ${signals} of ${planet.beacons.length}: ${facts()[signals - 1]}${shows}`
+    const shows = planet.finds[signals - 1] && !planet.finds[signals - 1].got ? '. a place marked on the chart' : '';
+    say(signals < planet.beacons.length ? `signal ${signals} of ${planet.beacons.length}: ${facts(readAt)[signals - 1]}${shows}`
                                         : `survey of ${planet.name} complete. lift off from the ship, or ${touched ? 'tap new' : 'n'} for another world`, 9);
   }
   for (const f of planet.finds) {
@@ -4714,16 +4885,145 @@ function walk(dt) {
     found();
     say(f.says, 9);
   }
+  // the landform, the first time you stand in it, as its own shape has it: its line, kept as a find is
+  if (!planet.mark.got && planet.mark.inside(m.dir)) {
+    planet.mark.got = true;
+    keep();
+    found();
+    say(planet.mark.line, 9);
+  }
 }
 
-function facts() {
-  const p = planet, flat = Math.round(p.flat * 100);
-  return [
+// What the signals tell of the world: the k-th signal read gives the k-th line of its list, and the last says the
+// survey is complete. First what is rarest about the world, in the order of how rare each is over many worlds: a red
+// aurora (a molten world's; one world in fourteen), no air, the moon eclipsed, a halo, firs that glow, a shower of
+// meteors, a giant planet, the sun eclipsed, a ring, an aurora, a moon (more than half have one); then its size, its
+// day, its sea and its highest ground. Each number is the world's own, or measured on it as it is drawn (sights()).
+// The giant planet's height is as it stands over the signal that tells of it: at(k) is the place of the k-th signal
+// read, or nothing where that is not known.
+function facts(at = () => null) {
+  const p = planet, flat = Math.round(p.flat * 100), deg = x => Math.round(x * 180 / Math.PI), seen = sights(), list = [];
+  // (the curtains hang at theta from either magnetic pole, and .06 and .12 further out, and waver .063 either way:
+  // veil() in the scene)
+  const au = p.aurora && `${deg(p.aurora.theta - .063)} to ${deg(p.aurora.theta + .183)} degrees from the magnetic poles`;
+  if (au && p.K.label === 'molten') list.push(`aurora: red, ${au}`);
+  if (!p.atmo) list.push(`no air: the sky black by day, a jump ${(p.K.jump ** 2 / 2 / p.K.g).toFixed(1)} m high`);
+  if (seen.moon) list.push(`eclipse of the moon: every ${often(seen.moon.every)}, for ${lasts(seen.moon.dark)}`);
+  // (the scene draws the ice's halo .384 radians from the sun: lights())
+  if (p.K.label === 'frozen') list.push('halo: round the sun, 22 degrees from it');
+  if (p.K.label === 'overgrown') {
+    const firs = p.trees.filter(t => t.h < 25).map(t => t.h);
+    list.push(`firs: ${Math.round(Math.min(...firs))} to ${Math.round(Math.max(...firs))} m tall, they glow at night`);
+  }
+  if (seen.meteors) list.push(`meteors: a shower, one every ${seen.meteors.join(' to ')} s at night`);
+  if (p.giant) {
+    // over level, the middle of its disc; on the horizon while any of it may show over it
+    const g = p.giant, across = `giant planet: ${deg(2 * g.size)} degrees across`;
+    list.push(k => {
+      const q = at(k), up = q && Math.asin(clamp(dot(g.dir, q), -1, 1));
+      return !q ? across : `${across}, ${deg(up) >= 1 ? `${count(deg(up), 'degree')} up` : up > -g.size ? 'on the horizon' : 'below the horizon'} here`;
+    });
+  }
+  if (seen.sun) list.push(`eclipse of the sun: every ${often(seen.sun.every)}, total for ${lasts(seen.sun.total)} at most`);
+  if (p.ring) list.push(`ring: ${count(p.ring.dens.filter(x => x > 0).length, 'ringlet')}, ${m10(p.ring.inner - p.R)} to ${m10(p.ring.outer - p.R)} m above the datum`);
+  if (au && p.K.label !== 'molten') list.push(`aurora: ${au}`);
+  if (p.moon) list.push(`moon: ${m10(2 * p.moon.r)} m across, round the sky in ${lasts(2 * Math.PI / p.moon.speed)}`);
+  list.push(
     `radius ${p.R} m, ${Math.round(2 * Math.PI * p.R)} m around`,
     `one day lasts ${Math.floor(Math.round(p.dayLen) / 60)} min ${Math.round(p.dayLen) % 60} s`,
     p.sea === 1 ? `${flat}% of the surface is water` : p.sea ? `${flat}% of the surface is molten` : 'no liquid on the surface',
     `highest ground ${Math.round(Math.max(p.peak, p.mark.top))} m above the datum`,
-  ];
+  );
+  return list.map((line, k) => (typeof line === 'function' ? line(k) : line));
+}
+// where the k-th signal read stands, where that is known
+const readAt = k => { const i = planet.order[k]; return i === null || i === undefined ? null : planet.beacons[i].dir; };
+// how long something lasts, as the day's line has it: seconds, minutes and seconds, or hours and minutes; and how
+// often something comes round, in minutes, or hours and minutes
+const lasts = t => { const s = Math.round(t); return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ''}` : often(s); };
+const often = t => { const n = Math.round(t / 60); return n < 60 ? `${n} min` : `${Math.floor(n / 60)} h${n % 60 ? ` ${n % 60} min` : ''}`; };
+// The scene's moonSunlit(): how much of the sun reaches q, a point of the moon, past the planet
+const sunlit = q => { const s = sunDir(), behind = -dot(q, s); return behind > 0 ? smooth(-1, 1, (len(add(q, mul(s, behind))) - planet.R) / Math.max(behind * SUN_R, 1)) : 1; };
+// What of the world's sky is measured as it is drawn, once a world: how often the moon passes the sun, and the
+// longest the sun is wholly hidden, as sunShows() has it, anywhere along the path of the middle of the moon's shadow
+// while the sun is up there; how often it passes the point of the sky opposite the sun, and how long it is then
+// under half lit at its middle, as the scene's moonSunlit() has it; and, on a world with a meteor shower, the fewest
+// and the most seconds between meteors over a signal in the dark of the night (the sun more than 12 degrees down), as
+// meteorsNow() draws them. The sun and the moon each keep to a circle of their own, so every pass is like the last,
+// and every day too. The clock is moved to look, and put back.
+let sighted = null;
+function sights() {
+  const p = planet;
+  if (sighted && sighted.seed === p.seed) return sighted;
+  const now = time, out = { seed: p.seed, sun: null, moon: null, meteors: null };
+  try {
+    const m = p.moon;
+    if (m) {
+      const every = 2 * Math.PI / Math.abs(m.speed - 2 * Math.PI / p.dayLen), step = every / 720;
+      // the moment of a pass at which the moon is nearest the sun (way 1) or the point opposite it (-1), seen from the
+      // planet's middle: the nearest of 720 looks, narrowed down by thirds
+      const apart = (t, way) => { time = t; return dot(norm(moonPos()), mul(sunDir(), -way)); };
+      const pass = way => {
+        let best = 0;
+        for (let t = step; t < every; t += step) if (apart(t, way) < apart(best, way)) best = t;
+        let a = best - step, b = best + step;
+        for (let i = 0; i < 60; i++) { const x = a + (b - a) / 3, y = b - (b - a) / 3; if (apart(x, way) < apart(y, way)) b = y; else a = x; }
+        return (a + b) / 2;
+      };
+      const tc = pass(1);
+      // How long something lasts that holds once between a and b: from the first tenth of a second it holds to the
+      // last, each end then found by halving to a thousandth of a second
+      const lasting = (holds, a, b) => {
+        let first = null, last = null;
+        for (let i = 0; a + i * .1 <= b; i++) if (holds(a + i * .1)) { if (first === null) first = a + i * .1; last = a + i * .1; }
+        if (first === null) return 0;
+        const edge = (yes, no) => { for (let i = 0; i < 7; i++) { const m = (yes + no) / 2; if (holds(m)) yes = m; else no = m; } return (yes + no) / 2; };
+        return edge(last, last + .1) - edge(first, first - .1);
+      };
+      // how long the sun is wholly hidden, while it is up (behind the planet it is no eclipse), at the place where
+      // the axis of the moon's shadow meets the ground dt seconds from the pass; longest where the sun is low
+      const hidden = dt => {
+        time = tc + dt;
+        const mo = moonPos(), s = sunDir(), b = dot(mo, s), h = b * b - dot(mo, mo) + p.R * p.R;
+        if (h < 0) return 0;
+        const d = norm(sub(mo, mul(s, b - Math.sqrt(h)))), q = mul(d, p.R + groundAt(d));
+        return lasting(t => { time = t; return dot(d, sunDir()) > 0 && sunShows(q) === 0; }, tc + dt - 15, tc + dt + 15);
+      };
+      let total = 0, at = 0;
+      for (let dt = -60; dt <= 60; dt += .5) { const x = hidden(dt); if (x > total) { total = x; at = dt; } }
+      for (let dt = at - .5; dt <= at + .5; dt += .05) total = Math.max(total, hidden(dt));
+      if (total >= .5) out.sun = { every, total };
+      const to = pass(-1), dark = lasting(t => { time = t; return sunlit(moonPos()) < .5; }, to - 900, to + 900);
+      if (dark >= .5) out.moon = { every, dark };
+    }
+    if (p.meteors && p.meteors.shower) {
+      // A shower's meteors come by chance, one in a slot of sh.every seconds with the chance sh.chance, and fly from a
+      // point .12 to .72 radians from its point of the sky, any way round it; one is seen where that point is .08 over
+      // the horizon (meteorsNow()). So over each signal the meteors to be seen in a second are the chance of one in a
+      // second times the share of those points over the horizon there, worked out (and not counted, so that a place
+      // with only a few meteors a night has its true rate), second by second over the dark of a whole day.
+      const sh = p.meteors.shower, gaps = [], low = -Math.sin(12 * Math.PI / 180);
+      for (const b of p.beacons) {
+        let dark = 0, seen = 0;
+        for (let t = 0; t < p.dayLen; t++) {
+          time = t;
+          const s = sunDir();
+          if (dot(b.dir, s) > low) continue;
+          dark++;
+          const from = norm(add(mul(s, -Math.cos(sh.tilt)), [0, sh.pole * Math.sin(sh.tilt), 0])), f = dot(from, b.dir), g = Math.sqrt(Math.max(1 - f * f, 0));
+          let share = 0;
+          for (let k = 0; k < 24; k++) {
+            const a = .12 + .6 * (k + .5) / 24, need = .08 - f * Math.cos(a), w = g * Math.sin(a);
+            share += w < 1e-9 ? (need <= 0 ? 1 : 0) : Math.acos(clamp(need / w, -1, 1)) / Math.PI;
+          }
+          seen += sh.chance / sh.every * share / 24;
+        }
+        if (dark > 20 && seen > 0) gaps.push(dark / seen);
+      }
+      if (gaps.length) out.meteors = [...new Set([Math.round(Math.min(...gaps)), Math.round(Math.max(...gaps))])];
+    }
+  } finally { time = now; }
+  return (sighted = out);
 }
 
 // why the ship cannot land where it is, or '' if it can
@@ -5320,8 +5620,17 @@ function padRows() {
   ui.padTop = pad2.style.display === 'flex' ? Math.ceil(row(pad2.getBoundingClientRect().bottom)) : 2;
 }
 if (touched) showPads();
+// the key of the journal's row of worlds under a touch, if the journal is open and there is one
+function journalRow(t) {
+  if (!ui.journal || mode === 'loading') return null;
+  const k = gl.drawingBufferWidth / innerWidth, x = Math.floor(t.clientX * k / tgrid.cw), y = Math.floor(t.clientY * k / tgrid.ch), row = journalRows.find(r => r[0] === y);
+  return row && x >= 2 && x < row[2] ? row[1] : null;
+}
 canvas.addEventListener('touchstart', e => {
   if (!touched) { touched = true; showPads(); }
+  // a tap on one of the journal's worlds, or on today's, goes there as its key does
+  const row = journalRow(e.changedTouches[0]);
+  if (row) { e.preventDefault(); press(row); return; }
   for (const t of e.changedTouches) fingers.set(t.identifier, { x: t.clientX, y: t.clientY, ox: t.clientX, oy: t.clientY, move: t.clientX < innerWidth / 2 });
   if (mode === 'title') start();
   else if (mode !== 'loading') startAudio();
@@ -7132,6 +7441,21 @@ function drawScene() {
   p.beacons.forEach((b, i) => beams.set([...b.base, b.got && !done ? .25 : 1], i * 4));
   gl.uniform4fv(u.uBeacon, beams);
   gl.uniform1f(u.uChorus, done ? 1 : 0);
+  // The signal being read, if one is (the last one read goes up with the chorus instead), and where on its beam its
+  // colour's edge stands now, in metres up from its foot: in the eye's sky (the eye 2 m out from the beam's middle at
+  // the least) the edge goes at an even pace from under the foot to over the point overhead, READ_EDGE either way
+  const reading = done ? -1 : p.beacons.findIndex(b => time - b.read >= 0 && time - b.read < READ);
+  if (reading < 0) gl.uniform3f(u.uRead, -1, 0, 1);
+  else {
+    const b = p.beacons[reading], v = sub(cam.pos, b.base), up = dot(v, b.dir), out = Math.max(len(sub(v, mul(b.dir, up))), 2);
+    // (the foot is taken no steeper under the eye than twice READ_EDGE short of straight down, as from high over it, so
+    // the edge's lower end starts on this side of straight down; overhead and past it is a million metres, over the top
+    // of any beam; so the lower end is never over the upper)
+    const foot = Math.max(Math.atan2(-up, out), 2 * READ_EDGE - Math.PI / 2);
+    const a = lerp(foot - READ_EDGE, Math.PI / 2 + READ_EDGE, (time - b.read) / READ);
+    const at = x => (x < Math.PI / 2 ? Math.min(up + out * Math.tan(x), 1e6) : 1e6), lo = at(a - READ_EDGE);
+    gl.uniform3f(u.uRead, reading, lo, Math.max(at(a + READ_EDGE), lo) + .001);
+  }
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 
   // the level the eye is open to, from what was just drawn (LEVEL, eyeJump())
@@ -7196,6 +7520,7 @@ function drawScreen() {
   gl.uniform1f(u.uRaw, view.raw ? 1 : 0);
   const ink = planet.ink || { accent: [.85, .85, .8], bar: [.085, .085, .085], dim: [.46, .46, .46] };
   gl.uniform3fv(u.uAccent, ink.accent); gl.uniform3fv(u.uBar, ink.bar); gl.uniform3fv(u.uDim, ink.dim);
+  gl.uniform3fv(u.uLand, ink.dim.map(v => v * LAND_INK));
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
 
@@ -7221,7 +7546,7 @@ const HELP = [
   ['tab', 'chart of the planet'],
   ['n', 'next planet'],
   ['t', "today's world, the same for everyone"],
-  ['j', 'journal of worlds with something found'],
+  ['j', 'journal of worlds, this one first'],
   ['p', 'save the view as a text file'],
   ['l', 'copy a link to this place and moment'],
   ['v', 'show the render under the text'],
@@ -7256,16 +7581,123 @@ function nextSignal() {
   return `next signal ${Math.round(best)}m ${way}`;
 }
 
-// splits a message into lines no wider than width, at spaces
+// splits a message into lines no wider than width, at spaces. Some words stay together: a number and the word after
+// it (23 m), a range (23 to 37 degrees, 4 of 5), a time (5 min 39 s), and 'a' and the word after it. It takes as few
+// lines as it can, and of the ways to lay them out the one whose lines end where the words pause and are most even: a
+// way counts as long as its longest line and an eighth of how much shorter its shortest is, and 6 characters more for
+// each line it ends at a colon, 12 at a comma and 24 in the middle of what is said, but none at a full stop. What is
+// shown is wrapped again every frame it shows, so the last few texts wrapped are kept as they were laid out.
+const wrapped = new Map();
 function wrap(str, width) {
+  const key = `${width} ${str}`;
+  if (wrapped.has(key)) return wrapped.get(key);
+  if (wrapped.size > 64) wrapped.clear();
+  const laid = layOut(str, width);
+  wrapped.set(key, laid);
+  return laid;
+}
+function layOut(str, width) {
+  const words = [];
+  for (const word of str.split(' ')) {
+    const last = words.length ? words[words.length - 1] : '';
+    if (/(^| )([\d.]+%?|a)$/.test(last) || /\d (to|of)$/.test(last) || (/\d (min|h)$/.test(last) && /^\d/.test(word))) words[words.length - 1] += ` ${word}`;
+    else words.push(word);
+  }
+  // as few lines as it can take, filled one after another
   const lines = [];
   let line = '';
-  for (const word of str.split(' ')) {
+  for (const word of words) {
     if (line && line.length + 1 + word.length > width) { lines.push(line); line = word; }
     else line = line ? `${line} ${word}` : word;
   }
   if (line) lines.push(line);
-  return lines;
+  if (lines.length < 2) return lines;
+  // every way to lay the words out in that many lines, from the i-th word on in k lines (no more than a hundred or so
+  // on a phone, and a thousand or so on the narrowest screen)
+  const pause = w => (/\.$/.test(w) ? 0 : /:$/.test(w) ? 6 : /,$/.test(w) ? 12 : 24);
+  let best = null;
+  const lay = (i, k, cost, wide, short, done) => {
+    if (k === 1) {
+      const last = words.slice(i).join(' '), most = Math.max(wide, last.length), all = cost + most + (most - Math.min(short, last.length)) / 8;
+      if (last.length <= width && (!best || all < best[0])) best = [all, [...done, last]];
+      return;
+    }
+    for (let j = i, first = words[i]; j <= words.length - k && first.length <= width; first += ` ${words[++j]}`) {
+      lay(j + 1, k - 1, cost + pause(words[j]), Math.max(wide, first.length), Math.min(short, first.length), [...done, first]);
+    }
+  };
+  lay(0, lines.length, 0, 0, Infinity, []);
+  // (a word wider than the line goes on one of its own)
+  return best ? best[1] : lines;
+}
+
+// The lines the world's signals have given so far, in the order they were read, and the landform's once you have
+// stood in it
+function journalLines() {
+  const p = planet, said = facts(readAt).slice(0, Math.max(0, Math.min(signals, p.beacons.length - 1)));
+  if (p.mark.got) said.push(p.mark.line);
+  return said;
+}
+// The page of the world the journal is open on: its portrait, and beside it (side), or under it on a narrow screen,
+// its name and kind and the lines said. It is drawn from column x and row y, w characters across, in no more than
+// room rows, and takes as many rows as it returns, a blank one under it with them. A portrait has room for 17 rows at
+// most and 7 at the least, or is left out; beside one 17 rows high the lines start 31 characters in.
+function journalPage(x, y, w, room, said, side) {
+  const p = planet;
+  // (the lines keep a character clear of the page's edge, and of the screen's; one that takes more than a line goes on
+  // under itself two characters in, so where one ends and the next begins shows)
+  const edge = Math.min(x + w, Math.floor(gl.drawingBufferWidth / tgrid.cw)) - 1, across = side ? edge - x - 31 : edge - x - 1;
+  const lines = said.flatMap(l => (l.length <= across ? [l] : wrap(l, across - 2).map((s, i) => (i ? `  ${s}` : s))));
+  const ry = Math.min(8, Math.floor(((side ? room : room - 3 - lines.length) - 2) / 2)), P = ry >= 3 ? portraitOf(ry) : null;
+  const h = Math.min(room, (P ? (side ? Math.max(2 * ry + 1, 2 + lines.length) : 2 * ry + 4 + lines.length) : 2 + lines.length) + 1);
+  if (h < 2) return 0;
+  for (let k = 0; k < h; k++) put(x, y + k, ' '.repeat(w), 2);
+  if (P) drawPortrait(P, x + 1 + P.X, y + ry);
+  const tx = P && side ? x + 2 * P.X + 5 : x + 1, ty = P && !side ? y + 2 * ry + 2 : y;
+  put(tx, ty, p.name, 1);
+  put(tx + p.name.length + 3, ty, p.K.label, 2);
+  lines.forEach((l, k) => { if (ty + 2 + k < y + h - 1) put(tx, ty + 2 + k, l, 2); });
+  return h;
+}
+let journalRows = [];   // the journal's rows of worlds as last drawn: the row, its key, and the column it ends at
+// The journal's portrait of a world: a small disc of its land and sea, seen from over its first signal so there is
+// land in the middle, and lit from the upper left, as the tab's icon is (drawIcon()), in the chart's ground. Each
+// character's height is the mean of three by three soundings. Worked out once for a world and a size.
+let portrait = null;
+function portraitOf(ry) {
+  const p = planet, rx = ry * tgrid.ch / tgrid.cw;
+  if (portrait && portrait.seed === p.seed && portrait.ry === ry && portrait.rx === rx) return portrait;
+  const X = Math.ceil(rx), sun = norm([-.5, .5, .7]), inside = (i, j) => Math.hypot(i / (rx + .5), j / (ry + .5)) <= 1;
+  const z = p.beacons.length ? p.beacons[0].dir : [0, 0, 1], x = norm(cross(Math.abs(z[1]) < .9 ? [0, 1, 0] : [1, 0, 0], z)), y = cross(z, x);
+  const cells = [], h = [], lit = [];
+  for (let j = -ry; j <= ry; j++) for (let i = -X; i <= X; i++) {
+    if (!inside(i, j)) continue;
+    const u = i / (rx + .5), v = -j / (ry + .5);
+    let s = 0, n = 0;
+    for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) {
+      const su = (i + a / 3) / (rx + .5), sv = -(j + b / 3) / (ry + .5), q = su * su + sv * sv;
+      if (q > 1) continue;
+      s += heightAt(norm(add(add(mul(x, su), mul(y, sv)), mul(z, Math.sqrt(1 - q)))));
+      n++;
+    }
+    // (and whether it is on the disc's round)
+    cells.push([i, j, !inside(i - 1, j) || !inside(i + 1, j) || !inside(i, j - 1) || !inside(i, j + 1)]);
+    h.push(s / n);
+    lit.push(Math.max(u * sun[0] + v * sun[1] + Math.sqrt(Math.max(0, 1 - u * u - v * v)) * sun[2], 0) * 1.2 + .04);
+  }
+  portrait = { seed: p.seed, ry, rx, X, cells, lit, ground: groundOf(h, nearBy(cells)) };
+  return portrait;
+}
+// The portrait is drawn in the chart's ground where the sun reaches it (lit: as the icon has it), its mountains in
+// the light ink where the sun stands well up on them; the night side is left dark. Where the disc's round on the lit
+// side is open sea, a dot to a character of it draws the round.
+function drawPortrait(P, x0, y0) {
+  P.cells.forEach(([i, j, round], n) => {
+    const g = P.ground[n], lit = P.lit[n];
+    if (lit < .2) return;
+    if (g > 1) put(x0 + i, y0 + j, GROUND[g], g === 4 && lit >= .55 ? LAND + 1 : GROUND_INK[g]);
+    else if (g === 1 || round) put(x0 + i, y0 + j, g === 1 ? GROUND[1] : '.', 2);
+  });
 }
 
 function drawText() {
@@ -7320,15 +7752,23 @@ function drawText() {
     // a name is 15 characters at most; a screen under 50 characters wide has no room for the kind of world
     const top = ui.padTop, kind = w => (cols < 50 ? '' : `${w.kind.padEnd(10)} `);
     const rows = list.slice(0, 9).map((w, i) => [`${i + 1}`, `${w.name.padEnd(15)} ${kind(w)}${w.found === w.of ? 'surveyed' : `${w.found} of ${w.of}`}${w.finds ? `, ${count(w.finds, 'find')}` : ''}`]);
-    if (!touched) rows.push(['t', "today's world"]);
-    const foot = !list.length ? 'nothing found yet' : `${count(list.length, 'world')}, ${done} surveyed${touched ? '' : '. a number goes back to one'}`;
-    const width = Math.max(foot.length - 3, ...rows.map(r => r[1].length)) + 1;
+    rows.push(['t', "today's world"]);
+    const about = !list.length ? 'nothing found yet' : `${count(list.length, 'world')}, ${done} surveyed. ${touched ? 'tap one to go back' : 'a number goes back to one'}`;
+    // The page of this world first, the list of them under it: on a screen wide enough the page's lines beside its
+    // portrait, as wide as the longest of them wants where there is room; on a narrow one under it, the page as wide
+    // as the screen, and the foot on two lines if it is too long for one; and nothing under the status line or the
+    // touch buttons
+    const said = journalLines(), side = cols >= 80, longest = Math.max(p.name.length + 3 + p.K.label.length, ...said.map(l => l.length));
+    const width = Math.max(Math.min(about.length - 3, cols - 9), ...rows.map(r => r[1].length), side ? Math.min(cols - 8, 32 + longest) - 4 : cols - 9) + 1;
+    const foot = wrap(about, width + 2);
     put(2, top, ` ${'journal'.padEnd(width + 3)}`, 1);
+    const y = top + 1 + journalPage(2, top + 1, width + 4, Math.min(bar, ui.padRow) - top - rows.length - foot.length - 1, said, side);
+    journalRows = rows.map(([k], i) => [y + i, k, 2 + width + 4]);
     rows.forEach(([k, what], i) => {
-      put(2, top + 1 + i, ` ${k} `, 1);
-      put(5, top + 1 + i, ` ${what.padEnd(width)}`, 2);
+      put(2, y + i, ` ${k} `, 1);
+      put(5, y + i, ` ${what.padEnd(width)}`, 2);
     });
-    put(2, top + 1 + rows.length, ` ${foot.padEnd(width + 3)}`, 2);
+    foot.forEach((l, i) => put(2, y + rows.length + i, ` ${l.padEnd(width + 3)}`, 2));
   }
   // The touch buttons: a block of the bar's colour with the label in it, drawn over the place each one is,
   // in the accent while it is held
@@ -7561,6 +8001,50 @@ function lineAhead(n) {
 // NEAR), so the ground you can walk to takes up a fair part of the disk and the far side is not stretched
 // over most of it.
 const NEAR = .6;
+// The chart and the journal's portrait of a world draw the ground alike, as one hand would. Each character has a
+// height of its own, the mean of its soundings, and is classed by the mean height round it (nearBy(), groundOf()), so
+// the land reads as areas with clean edges and not as one sounding a character. The land is laid on a ground of its
+// own (LAND: the dim ink at LAND_INK of its lightness, the same on every world); on it the lowland is left plain, the
+// hills are dotted and the mountains marked, in the dim ink. The sea is left black, but for its shallows next to the
+// shore, a dash where it is less than SURF_Z deep and the surf stands up. A sea of lava has none. GROUND and
+// GROUND_INK: the character and the style of open sea, shallows, lowland, hills and mountains.
+const LAND = 16, LAND_INK = .27;
+const GROUND = [' ', '-', ' ', '.', '^'], GROUND_INK = [2, 2, LAND + 2, LAND + 2, LAND + 2];
+// For each character of a disk laid out as cells ([x, y, ...] each): the characters round it and how much each counts
+// (from[k] to from[k + 1] in idx and wt: two either way and one up and down, the nearer counting more, so about as far
+// up as across on the screen), and the characters next to it (touch); with room for groundOf() to work in.
+function nearBy(cells) {
+  const at = new Map(cells.map(([x, y], n) => [x * 4096 + y, n])), n = cells.length, from = new Int32Array(n + 1), idx = [], wt = [], touch = [];
+  cells.forEach(([x, y], k) => {
+    const t = [];
+    from[k] = idx.length;
+    for (let j = -1; j <= 1; j++) for (let i = -2; i <= 2; i++) {
+      const m = at.get((x + i) * 4096 + y + j);
+      if (m === undefined) continue;
+      idx.push(m); wt.push((3 - Math.abs(i)) * (2 - Math.abs(j)));
+      if (Math.abs(i) < 2 && (i || j)) t.push(m);
+    }
+    touch.push(t);
+  });
+  from[n] = idx.length;
+  return { from, idx: Int32Array.from(idx), wt: Float32Array.from(wt), touch, mean: new Float32Array(n), land: new Float32Array(n), ground: new Uint8Array(n) };
+}
+// The ground of each character from the heights h: 0 open sea, 1 shallows, 2 lowland, 3 hills, 4 mountains. The land
+// drawn is parted by the mean height round each character: lowland its lower half, mountains its highest tenth, at the
+// heights that part it (settle() may hold them back from the land drawn now).
+function groundOf(h, round, settle = parts => parts) {
+  const p = planet, n = h.length, { from, idx, wt, mean: m, land, ground } = round, wet = k => p.sea && h[k] < 0;
+  let count = 0;
+  for (let k = 0; k < n; k++) {
+    let s = 0, w = 0;
+    for (let i = from[k]; i < from[k + 1]; i++) { s += h[idx[i]] * wt[i]; w += wt[i]; }
+    m[k] = s / w;
+    if (!wet(k)) land[count++] = m[k];
+  }
+  const sorted = land.subarray(0, count).sort(), [lo, hi] = settle([sorted[count >> 1], sorted[Math.floor(count * .9)]]);
+  for (let k = 0; k < n; k++) ground[k] = wet(k) ? (p.sea === 1 && h[k] > -SURF_Z && round.touch[k].some(j => !wet(j)) ? 1 : 0) : m[k] < lo ? 2 : m[k] < hi ? 3 : 4;
+  return ground;
+}
 let chartPlan = null;   // for each character of the disk, where on the planet its four soundings fall
 function drawChart(cols, bar) {
   const p = planet, ry = Math.min(13, Math.floor((bar - 5) / 2), Math.floor((cols - 2) / 2 * tgrid.cw / tgrid.ch) - 1), rx = ry * tgrid.ch / tgrid.cw;
@@ -7577,27 +8061,49 @@ function drawChart(cols, bar) {
       }
       chartPlan.cells.push([x, y, k]);
     }
+    chartPlan.h = new Float32Array(chartPlan.cells.length);
+    chartPlan.round = nearBy(chartPlan.cells);
   }
   const c0 = Math.floor(cols / 2), r0 = Math.floor((bar - 2) / 2), d = norm(cam.pos), f = mode === 'walk' ? me.fwd : ship.fwd;
   // straight up or down has no heading: looking down, the top of the view is ahead; looking up, it is behind
   let ahead = sub(f, mul(d, dot(f, d)));
   if (len(ahead) < .05) ahead = mul(sub(cam.up, mul(d, dot(cam.up, d))), dot(f, d) < 0 ? 1 : -1);
   ahead = norm(ahead);
-  const right = cross(ahead, d), q = [0, 0, 0];
-  for (const [x, y, k] of chartPlan.cells) {
+  const right = cross(ahead, d), q = [0, 0, 0], h = chartPlan.h;
+  chartPlan.cells.forEach(([x, y, k], n) => {
     // four soundings to a character, so the land does not flicker as you turn
-    let h = 0;
+    h[n] = 0;
     for (let i = 0; i < 12; i += 3) {
       for (let a = 0; a < 3; a++) q[a] = d[a] * k[i] + right[a] * k[i + 1] + ahead[a] * k[i + 2];
-      h += heightAt(q) / 4;
+      h[n] += heightAt(q) / 4;
     }
-    // sea is left empty; land is lowland, hills or mountains, by how much of this planet's land lies below it
-    put(c0 + x, r0 + y, p.sea && h < 0 ? ' ' : h < p.shelf[0] ? '.' : h < p.shelf[1] ? ':' : '^', 2);
-  }
-  const mark = (to, ch, style) => {
+  });
+  // The heights that part the land follow the land drawn over half a second rather than with each frame, so as you go
+  // the edges of its areas move with the land and do not tremble with every small change in what is drawn. (On another
+  // world, or after a second or more without the chart, they start again from the land drawn now.)
+  const ground = groundOf(h, chartPlan.round, parts => {
+    const dt = time - chartPlan.at;
+    chartPlan.parts = chartPlan.parts && chartPlan.seed === p.seed && dt >= 0 && dt < 1 ? chartPlan.parts.map((x, i) => x + (parts[i] - x) * (1 - Math.exp(-dt / .5))) : parts;
+    chartPlan.at = time;
+    chartPlan.seed = p.seed;
+    return chartPlan.parts;
+  });
+  chartPlan.cells.forEach(([x, y], n) => put(c0 + x, r0 + y, GROUND[ground[n]], GROUND_INK[ground[n]]));
+  // a mark keeps its own ink, on the land's ground where it falls on land. spot(): where a place falls on the chart;
+  // taken: the cells that hold a mark, and where on the chart the place each marks falls
+  const onLand = (x, y) => x >= 0 && x < tgrid.cols && y >= 0 && y < tgrid.rows && text[(y * tgrid.cols + x) * 2 + 1] >= LAND;
+  const spot = to => {
     const c = clamp(dot(d, to), -1, 1), t = sub(to, mul(d, c)), far = (Math.acos(c) / Math.PI) ** NEAR / (len(t) || 1);
-    put(c0 + Math.round(dot(t, right) * far * (rx + .5)), r0 - Math.round(dot(t, ahead) * far * (ry + .5)), ch, style);
+    return [c0 + dot(t, right) * far * (rx + .5), r0 - dot(t, ahead) * far * (ry + .5)];
   };
+  const taken = new Map([[r0 * 4096 + c0, [c0, r0]]]);
+  const mark = (to, ch, style, held = true) => {
+    const at = spot(to), x = Math.round(at[0]), y = Math.round(at[1]);
+    put(x, y, ch, style + (onLand(x, y) ? LAND : 0));
+    if (held) taken.set(y * 4096 + x, at);
+  };
+  // the highest ground: ground, in the dim ink
+  mark(p.highest, '^', 2, false);
   for (const b of p.beacons) mark(b.dir, b.got ? 'x' : '!', b.got ? 2 : 5);
   // the other things: found ones, and as many of the rest as signals have been read. They are in plain
   // white, not the accent: that is the signals' own colour
@@ -7605,8 +8111,24 @@ function drawChart(cols, bar) {
   for (const f of shown) mark(f.dir, f.got ? '*' : '?', f.got ? 2 : 1);
   const out = ship.parked || ship.coming || ship.aloft;
   if (out) mark(norm(ship.pos), '&', 1);
-  put(c0, r0, '@', 1);
-  const key = ['@ you', out && '& ship', signals < p.beacons.length && '! signal', signals && 'x read', shown.some(f => !f.got) && '? unknown', shown.some(f => f.got) && '* found'].filter(Boolean);
+  put(c0, r0, '@', 1 + (onLand(c0, r0) ? LAND : 0));
+  // The landform, at its middle or along its course, in the dim ink, where no other mark stands: a course goes on past
+  // a mark on it, and a landform marked at one place (a volcano with the cairn on its rim) has its mark beside the
+  // other, on the side of its middle away from what that other marks, so both are seen
+  for (const at of p.mark.course) {
+    const [fx, fy] = spot(at);
+    let x = Math.round(fx), y = Math.round(fy);
+    const other = taken.get(y * 4096 + x);
+    if (other) {
+      if (p.mark.course.length > 1) continue;
+      const dx = fx - other[0], dy = fy - other[1];
+      if (Math.abs(dx) * tgrid.cw >= Math.abs(dy) * tgrid.ch) x += dx < 0 ? -1 : 1; else y += dy < 0 ? -1 : 1;
+      if (taken.has(y * 4096 + x) || Math.hypot((x - c0) / (rx + .5), (y - r0) / (ry + .5)) > 1) continue;
+    }
+    put(x, y, '+', 2 + (onLand(x, y) ? LAND : 0));
+  }
+  const key = ['@ you', out && '& ship', signals < p.beacons.length && '! signal', signals && 'x read', shown.some(f => !f.got) && '? unknown', shown.some(f => f.got) && '* found',
+    p.mark.got && `+ ${p.mark.what}`].filter(Boolean);
   // on one line if it fits, on more if not
   const lines = [];
   for (const k of key) {
@@ -7716,12 +8238,20 @@ async function newPlanet(seed, at) {
     placeFinds();
     uploadPlanet();
     drawIcon();
+    // what the world's signals will say of it and its landform's line, measured now the world is finished
+    sights();
+    planet.mark.line = planet.mark.measure();
     // what was found here on an earlier visit, or since in another tab, stays found
     recall();
-    const [sig = '', fnd = ''] = typeof kept[seed] === 'string' ? kept[seed].split('|')[0].split('.') : [];
+    const [sig = '', fnd = '', stood = '', order = ''] = typeof kept[seed] === 'string' ? kept[seed].split('|')[0].split('.') : [];
     planet.beacons.forEach((b, i) => { b.got = sig[i] === '1'; });
     planet.finds.forEach((f, i) => { f.got = fnd[i] === '1'; });
     signals = planet.beacons.filter(b => b.got).length;
+    // the landform stood in, and the order the signals were read in, where the record still says (a record written
+    // without it has it all unknown)
+    planet.mark.got = stood === '1';
+    const known = [...order].map(c => (c === '-' ? null : +c));
+    planet.order = known.length === signals && known.every((i, k) => i === null || (planet.beacons[i] && planet.beacons[i].got && known.indexOf(i) === k)) ? known : Array(signals).fill(null);
     ship.parked = ship.aloft = false;
     ship.leaving = ship.coming = ship.down = me.rest = null;
     ui.until = 0;
