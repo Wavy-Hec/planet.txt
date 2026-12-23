@@ -141,7 +141,7 @@ const S = 1024;   // cube map face size
 // Every surface is drawn with its own set of characters, listed light to heavy. Land is dots, commas and
 // crosses. The ones that run together into long lines across the screen (- ~ =) are kept off the land:
 // they are for what really is level and moves, water and lava (dim cloud has ~ too, the lander - and =).
-const VOID = 0, SKY = 1, CLOUD = 2, WATER = 3, SAND = 4, GRASS = 5, DRY = 6, ROCK = 7, SNOW = 8, TREE = 9, LAVA = 10, ICE = 11, CRYSTAL = 12, SPIRE = 13, SHIP = 14, RING = 15, AURORA = 16, METEOR = 17, FOAM = 18;
+const VOID = 0, SKY = 1, CLOUD = 2, WATER = 3, SAND = 4, GRASS = 5, DRY = 6, ROCK = 7, SNOW = 8, TREE = 9, LAVA = 10, ICE = 11, CRYSTAL = 12, SPIRE = 13, SHIP = 14, RING = 15, AURORA = 16, METEOR = 17, FOAM = 18, BEAST = 19;
 const RAMPS = [
   " .'`+*",       // void
   ' .',           // sky
@@ -162,19 +162,20 @@ const RAMPS = [
   " .':!|",       // aurora: its rays are strokes
   ' .-+*',        // meteor
   "':",           // foam: the white water of the surf, in flecks of its own and never in the sea's - ~ =, nor a blank
+  ' .:inmwMW',    // the animals: their coats are the one thing here drawn in letters
 ];
 // how much of the surface colour fills the cell behind the character. high values read as
 // solid shapes with a light texture, low values as loose characters on black. The white water's
 // marks lie on the sea, and what is behind them is the sea's colour, at the sea's share (CELLS)
-const BACKING = [.9, .92, .9, .75, .8, .8, .8, .78, .85, .82, .5, .8, .5, .6, .78, .8, .85, .9, .75];
+const BACKING = [.9, .92, .9, .75, .8, .8, .8, .78, .85, .82, .5, .8, .5, .6, .78, .8, .85, .9, .75, .86];
 // how much brighter than the scene the characters are drawn on a flat surface. low on sky and
 // cloud, so their dots read as a fine grain over the colour rather than a pattern of their own;
 // highest on the white water, whose marks carry all of its light with only the sea behind them:
 // by day they are white at any gain, and at dusk and at night it keeps them lighter than the sea
-const GAIN = [1.45, 1.12, 1.15, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.3, 1.25, 1.45, 2.2];
+const GAIN = [1.45, 1.12, 1.15, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.3, 1.25, 1.45, 2.2, 1.45];
 // how far a material's middle tones are lifted toward its heavier characters (1 for none). Firs are
 // dark, and without it the lit ends of their branches would get the same dots as their shade
-const LIFT = [1, 1, 1, 1, 1, 1, 1, 1, 1, .72, 1, 1, 1, 1, 1, 1, 1, 1, 1];
+const LIFT = [1, 1, 1, 1, 1, 1, 1, 1, 1, .72, 1, 1, 1, 1, 1, 1, 1, 1, 1, .5];
 // On rock, snow and ice the character that shows the light waits for more of it than its ink alone would ask: how much
 // more, as a share of the brightness scale. By its ink it comes in so early that all their ground takes it in daylight,
 // one even field; later, a slope in the sun takes it and one in shade does not, and an ice plain only where it glints.
@@ -3800,6 +3801,7 @@ void main() {
   // (the sleeper's are held at any distance: over 199, which no share of the ring comes to in front of land)
   if (pid > 199.5 && seen >= tEnd) close = true;
   info = vec4(mat / 255., clamp(glow, 0., 1.), 1. - exp(-seen / 120.), close ? pid / 255. : ringSeen);
+  gl_FragDepth = tEnd / (tEnd + 60.);   // (for LIFE_LOOK)
 }`;
 
 // pass 2: one pixel per character cell. picks the character and its two colours
@@ -3891,7 +3893,7 @@ float outline(vec3 a, vec3 b, float crowd, bool down, out bool front, out bool r
     rim = !one || w >= p;
     w = max(w, p);
   }
-  return w * (max(a.y, b.y) >= 200. ? 1. - smoothstep(170., 230., f.x) : max(a.y, b.y) > 0. ? 1. - smoothstep(40., 60., f.x) : 1. - smoothstep(15., 30., f.x));
+  return w * (max(a.y, b.y) >= 224. ? 1. - smoothstep(9., 20., f.x) : max(a.y, b.y) >= 200. ? 1. - smoothstep(170., 230., f.x) : max(a.y, b.y) > 0. ? 1. - smoothstep(40., 60., f.x) : 1. - smoothstep(15., 30., f.x));
 }
 
 void main() {
@@ -4168,9 +4170,11 @@ void main() {
   // cell while it is in the top half and one at the bottom in the bottom half, so it is seen to fall
   // through it
   vec4 fl = texelFetch(uFlakes, ivec2(cell), 0);
+  float spark = 0.;
   if (fl.r > 0. && fl.g < nearest) {
-    glyph = fl.a > .5 ? uFlakeChars.y : fl.a > .2 ? uBirdChars[int(fl.b * 255. + .5)] : fl.b > .5 ? uFlakeChars.x : uFlakeChars.z;
-    fg = vec3(.86, .9, 1.) * fl.r;
+    glyph = fl.a > .8 ? uFlakeChars.y : fl.a > .5 ? (fl.r > .5 ? uFlakeChars.y : uFlakeChars.x) : fl.a > .2 ? uBirdChars[int(fl.b * 255. + .5)] : fl.b > .5 ? uFlakeChars.x : uFlakeChars.z;
+    spark = fl.a > .5 && fl.a < .8 ? fl.r : 0.;   // (a firefly)
+    fg = (spark > 0. ? vec3(1., .92, .42) : vec3(.86, .9, 1.)) * fl.r;
   }
 
   o0 = vec4(fg, float(glyph) / 255.);
@@ -4228,7 +4232,7 @@ void main() {
   // half strength each, and on the sea, with nothing pale behind them, a white tick came out grey, no lighter than the
   // sea's own = beside it.
   o1 = vec4(under * back, m == ${FOAM} && !outlined && !(fl.r > 0. && fl.g < nearest) ? .62 : 1.);
-  o2 = vec4(avg * em, 1.);
+  o2 = vec4(avg * em + vec3(.85, .8, .22) * spark, 1.);
 }`;
 
 // pass 3: stamp the characters at full resolution, add bloom, lay the interface text on top
@@ -4346,10 +4350,98 @@ void main() {
   o = vec4(floor(v * 255.) / 255., fract(v * 255.), floor(at * 255.) / 255., fract(at * 255.));
 }`;
 
-let scene, cells, final, level, sceneFbo, cellFbo, glowFbo, levelFbo;
+// pass 1b: what lives there. An animal is a few rounded pieces, each a ball drawn out between two points, and is drawn the
+// ordinary way, as triangles, over the picture the scene has just been marched into and before that is turned into
+// characters. Marched, every ray would ask after every leg of every one of them, and the game would take longer to start
+// for it; like this a herd costs next to nothing. SCENE leaves how far off everything is in the depth buffer, so what is
+// behind a hill or a tree is hidden by it.
+const LIFE_SHAPE = `#version 300 es
+precision highp float;
+precision highp int;
+layout(location = 0) in vec4 aBall;     // a point of a ball: which way it lies from the middle, and which end it goes with
+layout(location = 1) in vec4 aFrom;     // the one end, from the eye, and its radius
+layout(location = 2) in vec4 aTo;       // and the other
+layout(location = 3) in vec4 aCoat;     // its colour, and the number its outline goes by
+layout(location = 4) in vec4 aLit;      // how much of the sun reaches it, how strongly it glows, its material
+layout(location = 5) in vec4 aGround;   // the ground under it: which way that faces, and how far along it is from the eye
+uniform vec3 uFwd, uRight, uUp, uSun;
+uniform vec2 uFov;
+uniform int uPass;
+out vec3 vAt, vFace;
+flat out vec4 vCoat, vLit;
+void main() {
+  vec3 y = aTo.xyz - aFrom.xyz;
+  float l = length(y);
+  y = l > 1e-3 ? y / l : aGround.xyz;
+  vec3 x = normalize(cross(y, abs(y.y) < .9 ? vec3(0., 1., 0.) : vec3(1., 0., 0.)));
+  vFace = x * aBall.x + y * aBall.y + cross(x, y) * aBall.z;
+  vAt = aBall.w > .5 ? aTo.xyz + vFace * aTo.w : aFrom.xyz + vFace * aFrom.w;
+  if (uPass == 0) {
+    // its shadow: every point of it moved along the sunlight to the ground it stands on. A sun lower than 14 degrees over
+    // that is taken as so high, or the shadow would go on over the horizon
+    vec3 g = aGround.xyz, s = uSun;
+    float high = dot(g, s);
+    if (high < .24) { s = normalize(s + g * (.24 - high)); high = dot(g, s); }
+    vAt -= s * (dot(g, vAt) - aGround.w) / high;
+  }
+  vCoat = aCoat; vLit = aLit;
+  float z = dot(vAt, uFwd);
+  gl_Position = vec4(dot(vAt, uRight) / uFov.x, dot(vAt, uUp) / uFov.y, z - .2, z);
+}`;
+const LIFE_LOOK = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+uniform sampler2D uInfo;
+uniform int uPass;             // 0 its shadow, 1 its colour, 2 what the cell pass is told of it
+uniform vec3 uPos, uSun, uSunL, uSkyL, uBounce, uMoonL, uMoonD;   // the light: the sun's, the sky's, the ground's, the moon's, and where the moon is
+uniform vec4 uTwilight;
+uniform float uMoonUp, uDark, uHaze, uShade;
+in vec3 vAt, vFace;
+flat in vec4 vCoat, vLit;
+out vec4 o;
+// the headlamp, as SCENE has it
+float lamp(float dark, float t) {
+  float open = 1. - uTwilight.z, night = mix(1. / (1. + t * t / 250.), ${MOON_LAMP.toFixed(2)} / (1. + t * t * ${MOON_REACH.toFixed(1)} / 250.), uMoonUp);
+  return dark * mix(${LAMP_HOLD.toFixed(2)} / (1. + t * t * ${LAMP_SHORT.toFixed(1)} / 250.), night, open * open);
+}
+void main() {
+  float t = length(vAt);
+  gl_FragDepth = t / (t + 60.);
+  if (uPass == 0) {
+    // on the ground and on nothing else, and only where the ground is about as far off as the shadow
+    vec4 g = texelFetch(uInfo, ivec2(gl_FragCoord.xy), 0);
+    int m = int(g.r * 255. + .5);
+    float far = -120. * log(max(1. - g.b, .002));
+    if (!(m >= ${SAND} && m <= ${SNOW} || m == ${ICE}) || abs(far - t) > 1.2 + .06 * t) discard;
+    o = vec4(vec3(1. - uShade * vLit.x), 1.);
+    return;
+  }
+  if (uPass == 2) { o = vec4(vLit.z / 255., clamp(vLit.y, 0., 1.), 1. - exp(-t / 120.), vCoat.a / 255.); return; }
+  vec3 rd = vAt / t, n = normalize(vFace), d = normalize(uPos + vAt);
+  vec3 light = uSunL * vLit.x * max(dot(n, uSun) * .78 + .22, 0.) + uSkyL * (.95 + .4 * dot(n, d)) + uBounce * vLit.x * (.5 - .5 * dot(n, d))
+             + uMoonL * max(dot(n, uMoonD), 0.) + vec3(1.5, 1.4, 1.15) * max(dot(n, -rd), 0.) * lamp(uDark, t);
+  vec3 col = vCoat.rgb * (light + vLit.y * 6.);
+  o = vec4(pow(1. - exp(-col * 1.3), vec3(.4545)), exp(-t * uHaze));
+}`;
+// the ball every piece is drawn from: two half balls, one for either end, with the band between them
+function ball(round = 8, rows = 3) {
+  const at = [], tri = [];
+  for (let end = 0; end < 2; end++) for (let i = 0; i <= rows; i++) for (let j = 0; j < round; j++) {
+    const a = (i / rows - (end ? 0 : 1)) * Math.PI / 2, w = j / round * 2 * Math.PI;
+    at.push(Math.cos(a) * Math.cos(w), Math.sin(a), Math.cos(a) * Math.sin(w), end);
+  }
+  for (let i = 0; i < 2 * rows + 1; i++) for (let j = 0; j < round; j++) {
+    const a = i * round + j, b = i * round + (j + 1) % round;
+    tri.push(a, b, a + round, b, b + round, a + round);
+  }
+  return [new Float32Array(at), new Uint16Array(tri)];
+}
+
+let scene, cells, final, level, life, sceneFbo, cellFbo, glowFbo, levelFbo, lifeFbo, lifeShapes;
 function initGL() {
-scene = program(QUAD, SLEEPS ? SCENE.replace('#define SLEEPER 0', '#define SLEEPER 1') : SCENE); cells = program(QUAD, CELLS); final = program(QUAD, FINAL); level = program(QUAD, LEVEL);
-[scene, cells, final, level].forEach(linked);
+scene = program(QUAD, SLEEPS ? SCENE.replace('#define SLEEPER 0', '#define SLEEPER 1') : SCENE); cells = program(QUAD, CELLS); final = program(QUAD, FINAL); level = program(QUAD, LEVEL); life = program(LIFE_SHAPE, LIFE_LOOK);
+[scene, cells, final, level, life].forEach(linked);
 gl.disable(gl.DITHER);   // material and glyph ids are stored in colour channels
 texture(0, gl.TEXTURE_CUBE_MAP, gl.LINEAR);                  // height
 texture(1, gl.TEXTURE_CUBE_MAP, gl.LINEAR_MIPMAP_LINEAR);    // normal
@@ -4389,7 +4481,30 @@ levelFbo = [texture(18, gl.TEXTURE_2D, gl.NEAREST), texture(19, gl.TEXTURE_2D, g
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
   return f;
 });
-gl.bindVertexArray(gl.createVertexArray());
+// the animals: the ball, the pieces of the frame, and the depth the scene leaves them
+lifeShapes = { quad: gl.createVertexArray(), vao: gl.createVertexArray(), pieces: gl.createBuffer(), depth: gl.createRenderbuffer(), count: 0 };
+lifeFbo = sceneTex.map(t => {
+  const f = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+  return f;
+});
+gl.bindRenderbuffer(gl.RENDERBUFFER, lifeShapes.depth);
+for (const f of [sceneFbo, ...lifeFbo]) {
+  gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.RENDERBUFFER, lifeShapes.depth);
+}
+gl.bindVertexArray(lifeShapes.vao);
+const [points, triangles] = ball();
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+gl.bufferData(gl.ARRAY_BUFFER, points, gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0);
+gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, triangles, gl.STATIC_DRAW);
+gl.bindBuffer(gl.ARRAY_BUFFER, lifeShapes.pieces);
+for (let i = 1; i < 6; i++) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 4, gl.FLOAT, false, PIECE * 4, (i - 1) * 16); gl.vertexAttribDivisor(i, 1); }
+lifeShapes.count = triangles.length;
+gl.bindVertexArray(lifeShapes.quad);
 }
 
 function uploadPlanet() {
@@ -4414,13 +4529,14 @@ function uploadPlanet() {
 // ---- characters
 
 // GLYPHS is what the picture may be drawn with: every ramp, plus a few line shapes for edges.
-// No letters or digits, so nothing in the view reads as words. FONT adds the rest of ASCII
+// No letters or digits but the few the animals are drawn in, so nothing else in the view reads as words. FONT adds the rest of ASCII
 // so the interface can write anything.
 const EDGES = '_/\\|()\'",.^-~';
 // The characters outlines are drawn with (CELLS), in the order it takes them: two of them, strokes down one side
 // of the cell, only outlines may use, or every edge on the land could take a bracket.
 const LINES = '[|]_/\\';
-const GLYPHS = [...new Set(RAMPS.join('') + EDGES + LINES)].join('');
+const PLAIN = [...new Set(RAMPS.slice(0, BEAST).join('') + EDGES + LINES)].join('');   // all but the animals'
+const GLYPHS = [...new Set(PLAIN + RAMPS[BEAST] + 'v')].join('');
 const FONT = GLYPHS + Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i)).filter(c => !GLYPHS.includes(c)).join('');
 // The glyphs are chosen by how much ink they have, so the font decides the picture: it is drawn in the
 // one embedded in the page, the one it was made in, and in the system's own only if that will not load.
@@ -4471,18 +4587,18 @@ function buildAtlas() {
     let s = 0;
     for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) s += img[(y * c.width + x) * 4];
     shapes[i * 6 + k] = s /= 255 * (x1 - x0) * (y1 - y0);
-    if (s > max) max = s;
+    if (s > max && i < PLAIN.length) max = s;   // (the animals' letters leave the scale as it is without them)
   }
   // One small table for the cell pass. Rows 0 and 1: each glyph's ink in the top and bottom three regions.
   // Row 2 + m, for material m: in red, the character to use at each of 16 brightness levels; in green,
   // whether the material may use glyph x at all (its own set, plus the line shapes for edges).
   const tw = Math.max(n, 16), data = new Uint8Array(tw * (2 + RAMPS.length) * 4);
   for (let i = 0; i < n; i++) for (let k = 0; k < 6; k++) {
-    const v = shapes[i * 6 + k] / max;
+    const v = Math.min(shapes[i * 6 + k] / max, 1);
     data[((k < 3 ? 0 : tw) + i) * 4 + k % 3] = v * 255;
     mean[i] += v / 6;
   }
-  view.ink = Math.max(...mean);   // the densest glyph is the top of the brightness scale
+  view.ink = Math.max(...mean.slice(0, PLAIN.length));   // the densest glyph is the top of the brightness scale
   view.grain = RAMPS.map(() => [SEEN, 1]);
   view.wait = RAMPS.map(() => [0, 0]);
   RAMPS.forEach((chars, m) => {
@@ -4558,6 +4674,8 @@ function resize() {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
   };
   for (const unit of [4, 10]) alloc(unit, view.cols * 2 * view.ss, view.rows * 3 * view.ss);
+  gl.bindRenderbuffer(gl.RENDERBUFFER, lifeShapes.depth);
+  gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH24_STENCIL8, view.cols * 2 * view.ss, view.rows * 3 * view.ss);
   for (const unit of [6, 7, 8]) alloc(unit, view.cols, view.rows);
   // The bloom is blurred on texels near square, within 12%, with a whole number of 32 of them each way, so
   // that every mip level it reads averages whole blocks of the one below and keeps its light where it was; and
@@ -4728,11 +4846,11 @@ function snowStep(dt) {
 }
 // The flakes into a texture of the cells: how bright, how far, how far up its cell, whether near
 function snowCells() {
-  const { cols, rows } = view, n = cols * rows * 4, count = Math.round(FLAKES * snow.now), birds = flockNow();
-  if (snow.tex.length === n && !count && !birds.length && !snow.drawn) return;   // still empty, and the size of the grid
+  const { cols, rows } = view, n = cols * rows * 4, count = Math.round(FLAKES * snow.now), birds = birdsNow(), sparks = sparksNow();
+  if (snow.tex.length === n && !count && !birds.length && !sparks.length && !snow.drawn) return;   // still empty, and the size of the grid
   if (snow.tex.length !== n) snow.tex = new Uint8Array(n);
   snow.tex.fill(0);
-  snow.drawn = count > 0 || birds.length > 0;
+  snow.drawn = count > 0 || birds.length > 0 || sparks.length > 0;
   const up = cross(cam.right, cam.fwd), day = smooth(-.25, .25, dot(norm(cam.pos), sunDir())), shows = sunShows(cam.pos);
   for (let i = 0; i < count; i++) {
     const r = [flakes[i * 3] - cam.pos[0], flakes[i * 3 + 1] - cam.pos[1], flakes[i * 3 + 2] - cam.pos[2]];
@@ -4754,14 +4872,14 @@ function snowCells() {
     snow.tex[k + 3] = d < 10 ? 255 : 0;
   }
   // and the birds, each in the cell it is in, by how its wings are
-  for (const [at, wings] of birds) {
+  for (const [at, wings, spark] of [...birds, ...sparks.map(([q, lights]) => [q, 0, lights])]) {
     const r = sub(at, cam.pos), z = dot(r, cam.fwd);
-    if (z < 2) continue;
+    if (z < 1) continue;
     const sx = dot(r, cam.right) / z / cam.fx, sy = dot(r, up) / z / cam.fy;
     if (Math.abs(sx) >= 1 || Math.abs(sy) >= 1) continue;
     const k = (Math.floor((sy * .5 + .5) * rows) * cols + Math.floor((sx * .5 + .5) * cols)) * 4, far = 255 * (1 - Math.exp(-len(r) / 120));
     if (snow.tex[k] && snow.tex[k + 1] <= far) continue;
-    snow.tex.set([255 * clamp(.32 + .68 * day * shows, .05, 1), far, wings, 80], k);
+    snow.tex.set(spark < 1.5 ? [255 * spark, far, 0, 160] : [255 * clamp(.32 + .68 * day * shows, .05, 1), far, wings, 80], k);
   }
   gl.activeTexture(gl.TEXTURE14);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, cols, rows, 0, gl.RGBA, gl.UNSIGNED_BYTE, snow.tex);
@@ -6080,6 +6198,386 @@ for (const b of [...pad.children, ...pad2.children]) {
   b.addEventListener('touchcancel', () => keys.delete(k));
 }
 
+// ---- what lives there
+//
+// The animals. Every world with air and ground to live on has a few herds, most of them near its signals, where a walker
+// comes by. They graze, look up as you come, and bolt from whoever runs at them, from the ship low overhead and from the
+// sleeper's feet. Sit down near them and keep still, and they come over to look at you.
+//
+// coat, pale, dark: the colours of the back, of the belly and the horns, and of the legs. The rest are metres: how long a
+// leg is, half the body's length, how thick it is, how long the neck and the horns; on: the ground they live on; low: the
+// pitch of their voice, Hz.
+const BREEDS = {
+  temperate: { coat: '#c26a32', pale: '#ecd9b2', dark: '#6b4227', leg: 1.9, long: .95, girth: .62, neck: 1.9, horn: .75, on: [GRASS, DRY], low: 150 },
+  ocean: { coat: '#cf7d42', pale: '#f6e8c8', dark: '#74492f', leg: 1.6, long: .8, girth: .52, neck: 1.5, horn: .4, on: [GRASS, SAND], low: 190 },
+  overgrown: { coat: '#dccfba', pale: '#fff4e0', dark: '#7a688c', leg: 2.3, long: .9, girth: .56, neck: 2.3, horn: 1, on: [GRASS, DRY], low: 130 },
+  arid: { coat: '#7a4527', pale: '#f3dfc0', dark: '#4a2a1a', leg: 2.9, long: .8, girth: .5, neck: 2.6, horn: 0, on: [SAND, DRY], low: 170 },
+  frozen: { coat: '#80573c', pale: '#d2bda2', dark: '#4c3324', leg: 1.35, long: 1.15, girth: .98, neck: .8, horn: 1, on: [SNOW, ICE], low: 95 },
+};
+const living = { breed: null, herds: [], flocks: [], pace: 0, was: null, told: false, still: 0, songs: 0, n: 0 };
+const gapTo = (a, b) => len(sub(a, b)) * planet.R;   // metres between two places, near enough each other
+const veer = (way, up, a) => add(mul(way, Math.cos(a)), mul(cross(way, up), Math.sin(a)));
+const toward = (d, to) => { const v = sub(to, mul(d, dot(to, d))), l = len(v); return l > 1e-9 ? mul(v, 1 / l) : levelAt(d)[0]; };
+// ground they can walk on, and ground they would stop to graze on, with room round it
+const walkable = d => { const m = matAt(d); return m !== TREE && m !== CRYSTAL && m !== SPIRE && m !== LAVA && (!planet.sea || heightAt(d) > .25) && slopeAt(d) < .85; };
+const pasture = d => living.breed.on.includes(matAt(d)) && walkable(d) && heightAt(d) > (planet.sea ? 1 : -1e9) && slopeAt(d) < .5;
+function meadow(d, m) {
+  if (!pasture(d)) return false;
+  const e = levelAt(d)[0];
+  let bad = 0;
+  for (const far of [m * .5, m]) for (let k = 0; k < 8; k++) if (!pasture(outFrom(d, veer(e, d, k * Math.PI / 4), far))) bad++;
+  return bad < 4;
+}
+
+// Where the herds and the flocks of a new world are, by its seed
+function settle() {
+  const p = planet, r = mulberry(hashStr(p.seed + ' herds')), breed = BREEDS[p.K.label];
+  Object.assign(living, { breed: breed && Object.assign({}, breed, ...['coat', 'pale', 'dark'].map(k => ({ [k]: linear(hex(breed[k])) }))), herds: [], flocks: [], was: null, still: 0 });
+  if (!breed) return;
+  const any = () => { const z = r() * 2 - 1, a = r() * Math.PI * 2, q = Math.sqrt(1 - z * z); return [q * Math.cos(a), z, q * Math.sin(a)]; };
+  const about = (d, near, far) => outFrom(d, veer(levelAt(d)[0], d, r() * 2 * Math.PI), near + (far - near) * r());
+  const look = (near, a, b, ok) => { for (let t = 0; t < 70; t++) { const d = near ? about(near, a, b) : any(); if (ok(d)) return d; } return null; };
+  for (const near of [...p.beacons.map(b => b.dir), null, null]) {
+    const home = look(near, 32, 100, d => meadow(d, 11) && living.herds.every(H => gapTo(H.home, d) > 80));
+    if (!home) continue;
+    const n = 5 + Math.floor(r() * 4), beasts = Array.from({ length: n }, (_, i) => {
+      const kid = i > 1 && r() < .28, d = about(home, 1, 9), at = walkable(d) ? d : home;
+      return { d: at, f: veer(levelAt(at)[0], at, r() * 6.28), v: 0, ph: r() * 6.28, size: kid ? .5 + .1 * r() : .9 + .22 * r(), kid, neck: 0, mode: 'graze', until: r() * 9, to: at, from: at, flee: -1, lit: 0, sun: 0, see: 0, bold: r(), look: null };
+    });
+    living.herds.push({ home, goal: home, mid: home, until: 20 * r(), beasts, call: 10 * r(), beat: 0 });
+  }
+  // the flocks: on the shore, on open ground, or in the snow
+  for (const near of [...p.beacons.map(b => b.dir), ...p.beacons.map(b => b.dir)]) {
+    const home = look(near, 18, 70, d => walkable(d) && slopeAt(d) < .4 && living.flocks.every(F => gapTo(F.home, d) > 45));
+    if (home) living.flocks.push({ home, to: home, since: -1, lasts: 1, n: 9 + Math.floor(r() * 12), seed: r() * 100 });
+  }
+}
+
+// How much of the sun reaches a place, h metres over the ground at d: none from behind a hill, looked for out to 150 m, a
+// quarter through a cloud, and what the moon leaves of it
+function sunOn(d, h = 1.5) {
+  const p = planet, s = sunDir(), mu = dot(d, s), at = mul(d, p.R + heightAt(d) + h);
+  if (mu < -.15) return 0;
+  for (let m = 3; m < 150; m *= 1.35) {
+    const q = add(at, mul(s, m)), l = len(q);
+    if (l > p.R + p.peak + 12) break;
+    if (heightAt(norm(q)) > l - p.R) return 0;
+  }
+  return sunShows(at) * (1 - .75 * cloudOver(norm(add(at, mul(s, p.cloudAlt / Math.max(mu, .2))))));
+}
+
+// One frame of all of them. fears is what they keep away from: where it is, and how near it may come.
+function lifeStep(dt) {
+  const L = living, R = planet.R, t = time;
+  if (!L.breed || !(dt > 0) || mode === 'title' || mode === 'loading') return;
+  const here = norm(cam.pos), foot = mode === 'walk', high = len(cam.pos) - R - groundAt(here);
+  // how fast you go on foot, over the last third of a second; and how long you have sat still
+  const gone = L.was && foot ? gapTo(L.was, me.dir) / dt : 0;
+  L.pace += (Math.min(gone, 12) - L.pace) * (1 - Math.exp(-dt * 6));
+  L.was = foot ? me.dir : null;
+  L.still = foot && me.seated ? L.still + dt : 0;
+  if (high > 420) return;
+  const fears = [];
+  if (foot) fears.push([me.dir, L.still ? 0 : L.pace > 6.5 ? 25 : L.pace > .6 ? 11 : 6]);
+  if (mode === 'fly' && high < 55) fears.push([here, 60 - .6 * high]);
+  if (ship.coming) fears.push([norm(ship.pos), 34]);
+  if (sleeper && sleeper.pose && sleeper.woke !== null) for (const f of sleeper.pose.feet) fears.push([norm(f.toe), 46]);
+  let nearest = 1e9;
+  for (const H of L.herds) {
+    const far = gapTo(H.mid, here);
+    if (far > 330 || dot(H.mid, here) < 0) continue;
+    nearest = Math.min(nearest, far);
+    herdStep(H, dt, fears);
+  }
+  for (const F of L.flocks) if (dot(F.home, here) > 0 && gapTo(F.home, here) < 260) flockStep(F, fears);
+  // (said once: sitting is the way to meet them)
+  if (foot && !L.told && nearest < 42 && t > ui.until && !me.seated && !touched) { L.told = true; say('sit still near them and they come to you. c sits you down', 7, true); }
+  daySongs();
+}
+function herdStep(H, dt, fears) {
+  const t = time, B = living.breed, foot = mode === 'walk';
+  H.mid = norm(H.beasts.reduce((s, b) => add(s, b.d), [0, 0, 0]));
+  // now and then they drift to other grass, near where they live
+  if (t > H.until || H.until > t + 90) {
+    H.until = t + 24 + 30 * Math.random();
+    for (let k = 0; k < 10; k++) { const d = outFrom(H.home, veer(levelAt(H.home)[0], H.home, Math.random() * 6.28), 42 * Math.sqrt(Math.random())); if (meadow(d, 8)) { H.goal = d; break; } }
+  }
+  const guest = foot && living.still > 1.5 && gapTo(me.dir, H.mid) < 75, ranks = guest ? H.beasts.filter(b => !b.kid).sort((a, b) => b.bold - a.bold) : [];
+  let running = 0;
+  H.beasts.forEach((b, i) => {
+    let way = null, pace = 0, neck = 0;
+    b.look = null; b.sniffs = false;
+    const nerve = b.kid ? 1.15 : .85 + .3 * b.bold, scare = fears.find(([at, m]) => gapTo(b.d, at) < m * nerve);
+    if (scare) {
+      // the first to run takes the rest with it, each a moment after
+      if (t > b.flee) for (const o of H.beasts) if (t > o.flee) { o.from = scare[0]; o.flee = t + 2.4 + 2.2 * Math.random(); o.wait = o === b ? 0 : t + .15 + .5 * Math.random(); }
+      b.from = scare[0]; b.flee = Math.max(b.flee, t + 1.6); b.wait = 0;
+    }
+    if (t < b.flee && t >= (b.wait || 0)) {
+      const off = gapTo(b.d, H.mid) > 5 ? mul(toward(b.d, H.mid), .35) : [0, 0, 0];
+      way = norm(add(mul(toward(b.d, b.from), -1), off));
+      pace = (b.kid ? 8.6 : 9.4 + b.bold); neck = .42;
+      running++;
+    } else if (guest) {
+      // someone is sitting there: the boldest come right up, in front of where they look, and the others graze nearer
+      const k = b.kid ? 2 + i : ranks.indexOf(b), stop = B.long + B.neck * .9 + (k < 2 ? 1.5 + 1.6 * k : 5 + 1.6 * k);
+      const spot = outFrom(me.dir, veer(me.fwd, me.dir, (k & 1 ? 1 : -1) * (.2 + .16 * k)), stop), far = gapTo(b.d, spot);
+      if (far > .9 && gapTo(b.d, me.dir) > 2.6 || far > 6) { way = toward(b.d, spot); pace = far > 14 ? 2.6 : 1.15; neck = .55; }
+      else if (k < 3 || Math.sin(t * .4 + i * 2) > .2) { b.look = me.dir; neck = k < 2 ? .27 + .1 * Math.sin(t * .6 + i * 2) : .85; b.sniffs = k < 2; }
+      // (it takes care not to walk through them)
+      if (way && gapTo(b.d, me.dir) < 3) way = norm(add(way, mul(toward(b.d, me.dir), -1.4)));
+    } else {
+      const seen = fears.find(([at, m]) => m > 0 && gapTo(b.d, at) < Math.max(m * 2.3, 20));
+      if (seen && Math.sin(t * .35 + b.ph * 5) > -.55) { b.look = seen[0]; neck = 1; }
+      else {
+        if (t > b.until || b.until > t + 40) {
+          const r = Math.random();
+          if (r < .5 || gapTo(b.d, H.goal) > 14) { b.mode = 'step'; b.to = outFrom(H.goal, veer(levelAt(H.goal)[0], H.goal, Math.random() * 6.28), 9 * Math.sqrt(Math.random())); b.until = t + 14; }
+          else if (r < .72) { b.mode = 'look'; b.until = t + 2 + 3 * Math.random(); }
+          else if (b.kid && r < .9) { b.mode = 'race'; b.until = t + 2.5 + 3 * Math.random(); }
+          else { b.mode = 'graze'; b.until = t + 5 + 9 * Math.random(); }
+        }
+        if (b.mode === 'step') { if (gapTo(b.d, b.to) < .9) { b.mode = 'graze'; b.until = t + 4 + 9 * Math.random(); } else { way = toward(b.d, b.to); pace = 1.15; neck = .45; } }
+        else if (b.mode === 'race') { way = veer(toward(b.d, H.mid), b.d, 1.35); pace = 5.5; neck = .6; }
+        else if (b.mode === 'look') neck = 1;
+      }
+    }
+    // no two in one place
+    for (const o of H.beasts) if (o !== b && way) { const near = gapTo(o.d, b.d); if (near < 2.4 && near > 0) way = norm(add(way, mul(toward(b.d, o.d), -(2.4 - near) * .6))); }
+    // it goes the way it wants or, if it cannot, the nearest to it that it can
+    if (way) {
+      const go = [0, .5, -.5, 1, -1, 1.6, -1.6, 2.3, -2.3].map(a => veer(way, b.d, a)).find(w => walkable(outFrom(b.d, w, 1.4 + pace * .35)));
+      if (go) { const a = Math.atan2(dot(go, cross(b.f, b.d)), dot(go, b.f)), most = (pace > 4 ? 5.5 : 2.2) * dt; b.f = veer(b.f, b.d, clamp(a, -most, most)); if (Math.abs(a) > 1.2) pace *= .35; }
+      else pace = 0;
+    } else if (b.look) { const w = toward(b.d, b.look), a = Math.atan2(dot(w, cross(b.f, b.d)), dot(w, b.f)); if (Math.abs(a) > .9) b.f = veer(b.f, b.d, clamp(a, -1.1 * dt, 1.1 * dt)); }
+    b.v += clamp(pace - b.v, -11 * dt, 8 * dt);
+    if (b.v > .02) {
+      const d = outFrom(b.d, b.f, b.v * dt);
+      if (walkable(d) || !walkable(b.d)) { b.d = d; b.f = toward(d, add(d, b.f)); } else b.v *= .5;
+      b.ph += dt * b.v / (B.leg * b.size) * lerp(1.9, 1.05, smooth(3, 7, b.v));
+    }
+    b.neck += (neck - b.neck) * (1 - Math.exp(-dt * (pace > 4 ? 6 : 3.2)));
+    if (t > b.see || b.see > t + 2) { b.see = t + .35 + .3 * Math.random(); b.sun = sunOn(b.d); if (!b.lit) b.lit = b.sun; }
+    b.lit += (b.sun - b.lit) * (1 - Math.exp(-dt * 3));
+  });
+  herdSounds(H, running);
+}
+
+// The flocks: a few birds on the ground, that go up all together when anyone comes near, wheel round, and come down
+// somewhere else. u: how far through its flight a flock is, 0 to 1, or less than 0 while it is down.
+function flockStep(F, fears) {
+  const t = time;
+  if (F.since > t) F.since = -1;
+  if (F.since >= 0 && t > F.since + F.lasts) { F.home = F.to; F.since = -1; F.calm = t + 4; }
+  if (F.since >= 0 || t < (F.calm || 0)) return;
+  const near = fears.find(([at, m]) => gapTo(at, F.home) < Math.max(m * .9, 5) && m) || living.herds.some(H => H.beasts.some(b => b.v > 5 && gapTo(b.d, F.home) < 9));
+  if (!near) return;
+  for (let k = 0; k < 30; k++) {
+    const d = outFrom(F.home, veer(levelAt(F.home)[0], F.home, Math.random() * 6.28), 40 + 55 * Math.random());
+    if (walkable(d) && slopeAt(d) < .45 && (mode !== 'walk' || gapTo(d, me.dir) > 30)) { F.to = d; break; }
+  }
+  F.since = t; F.lasts = 11 + 9 * Math.random();
+  flutter(mul(F.home, planet.R + groundAt(F.home) + 2), F.n);
+}
+// where each bird in sight is, from the middle of the world, and how its wings are: 0 down, 1 level, 2 up
+function birdsNow() {
+  const L = living, R = planet.R, out = flockNow(), here = norm(cam.pos), t = time;
+  if (!L.breed || len(cam.pos) - R > 260) return out;
+  for (const F of L.flocks) {
+    const far = gapTo(F.home, here), u = F.since >= 0 ? (t - F.since) / F.lasts : -1;
+    if (dot(F.home, here) < 0 || far > (u < 0 ? 75 : 210)) continue;
+    const [e, g] = levelAt(F.home), [e2, g2] = levelAt(F.to), k01 = (i, k) => { const x = Math.sin((i + F.seed) * 127.1 + k * 311.7) * 43758.5453; return x - Math.floor(x); };
+    for (let i = 0; i < F.n; i++) {
+      const ph = k01(i, 1), w = 6.28 * k01(i, 2), r = 5.5 * Math.sqrt(k01(i, 3)), hop = Math.floor(t * .55 + ph * 9), hx = .5 * Math.sin(hop * 12.9 + i), hz = .5 * Math.sin(hop * 7.7 + i * 3);
+      const down = (d, a, b) => { const q = norm(add(mul(d, R), add(mul(a, r * Math.cos(w) + hx), mul(b, r * Math.sin(w) + hz)))); return mul(q, R + groundAt(q) + .2); };
+      if (u < 0) { out.push([down(F.home, e, g), Math.sin(t * 2.2 + i * 5) > .55 ? 0 : 1, 2]); continue; }
+      const mid = norm(add(mul(F.home, 1 - smooth(.08, .92, u)), mul(F.to, smooth(.08, .92, u)))), a = w + t * (.95 + .25 * ph), wide = 4 + 7 * ph;
+      const air = add(mul(mid, R + Math.max(groundAt(mid), 0) + 3 + 15 * Math.sin(Math.PI * u) ** .7 + 2 * Math.sin(t * 1.2 + i)), add(mul(e, wide * Math.cos(a)), mul(g, wide * Math.sin(a))));
+      const up = smooth(0, .13, u - .035 * ph), settled = smooth(.84, .985, u + .015 * ph);
+      const at = add(add(mul(down(F.home, e, g), 1 - up), mul(air, up * (1 - settled))), mul(down(F.to, e2, g2), up * settled));
+      out.push([at, u < .22 || u > .84 || Math.sin(t * .8 + i * 1.9) > -.1 ? [0, 1, 2, 1][Math.floor(t * 10 + i * 1.3) & 3] : 1, 2]);
+    }
+  }
+  return out;
+}
+// Fireflies, on the worlds with grass, once it is dark: each keeps to its own few metres of the meadow, drifting, and
+// lights up for a moment and goes out. They are fixed in the world, one to a few metres, wherever you walk.
+const SPARKS = 150, SPARK_ROOM = 46;
+function sparksNow() {
+  const p = planet, up = norm(cam.pos), dark = smooth(-.07, -.17, dot(up, sunDir())), out = [], t = time;
+  if (!dark || !living.breed || p.K.label === 'frozen' || p.K.label === 'arid' || len(cam.pos) - p.R - groundAt(up) > 60) return out;
+  for (let i = 0; i < SPARKS; i++) {
+    const h = k => { const x = Math.sin(i * 91.7 + k * 47.3) * 43758.5453; return x - Math.floor(x); };
+    const lights = Math.max(Math.sin(t * (.5 + .45 * h(4)) + 6.28 * h(5)), 0) ** 7 * dark;
+    if (lights < .04) continue;
+    const q = [0, 1, 2].map(j => { const v = h(j + 1) * SPARK_ROOM - cam.pos[j]; return cam.pos[j] + v - SPARK_ROOM * Math.round(v / SPARK_ROOM) + 1.3 * Math.sin(t * (.21 + .1 * h(j + 6)) + 6 * h(j + 9)); });
+    const d = norm(q), m = matAt(d);
+    if (m !== GRASS && m !== DRY && m !== TREE || heightAt(d) < .4) continue;
+    out.push([mul(d, p.R + heightAt(d) + (m === TREE ? .3 : .5) + 1.7 * h(9) + .3 * Math.sin(t * .6 + i)), lights]);
+  }
+  return out;
+}
+
+// ---- how they are drawn (LIFE_SHAPE, drawLife()): each piece's two ends from the eye and their radii, its colour and
+// the number its outline goes by, how much sun it has, its glow and its material, and the ground under it
+const PIECE = 20, laid = new Float32Array(PIECE * 1200);
+function piece(a, ra, b, rb, col, part, lit, glow, mat, g, gw) {
+  if ((living.n + 1) * PIECE > laid.length) return;
+  laid.set([a[0], a[1], a[2], ra, b[0], b[1], b[2], rb, col[0], col[1], col[2], part, lit, glow, mat, 0, g[0], g[1], g[2], gw], living.n++ * PIECE);
+}
+function layBeast(b, B, part, far) {
+  const R = planet.R, up = b.d, f = b.f, r = cross(f, up), s = b.size, h = heightAt(up), run = smooth(3, 7, b.v), go = smooth(0, .7, b.v);
+  const o = sub(mul(up, R + h), cam.pos), at = (x, y, z) => [0, 1, 2].map(i => o[i] + r[i] * x + up[i] * y + f[i] * z);
+  // the ground it stands on, by the heights before and behind it and to either side
+  const l = B.long * s, hz = heightAt(outFrom(up, f, l)) - heightAt(outFrom(up, f, -l)), hx = heightAt(outFrom(up, r, .5)) - heightAt(outFrom(up, r, -.5));
+  const lie = clamp(hz / (2 * l), -.7, .7), g = norm(sub(sub(up, mul(f, lie)), mul(r, clamp(hx, -.7, .7)))), gw = dot(g, o);
+  const P = (a, ra, c, rc, col) => piece(a, ra * s, c, rc * s, col, part, b.lit, 0, BEAST, g, gw);
+  const rock = run * .12 * Math.sin(b.ph + .6), bob = (run * .2 * Math.max(Math.sin(b.ph), 0) + .03 * go * Math.sin(b.ph * 2)) * s;
+  const top = (B.leg + B.girth * .5) * s + bob, G = B.girth, rear = at(0, top + (rock - lie) * l, -l), front = at(0, top + (.08 - rock + lie) * l, l);
+  P(rear, G * .9, front, G, B.coat);
+  P(add(rear, mul(up, -.3 * G * s)), G * .78, add(front, mul(up, -.3 * G * s)), G * .86, B.pale);
+  // the legs: walking, each foot in its turn; running, the fore feet together and then the hind
+  for (let k = 0; k < 4; k++) {
+    const z = k < 2 ? .92 : -.92, x = (k & 1 ? 1 : -1) * G * .55, w = b.ph + lerp([0, Math.PI, Math.PI * 1.5, Math.PI * .5][k], [0, .5, Math.PI, Math.PI + .5][k], run);
+    const reach = Math.sin(w) * lerp(.3, .62, run) * B.leg * go, lift = Math.max(Math.cos(w), 0) * lerp(.14, .34, run) * B.leg * go;
+    const zz = (z * B.long + reach) * s, foot = at(x * s, lie * zz + lift * s + .1 * s, zz), hip = at(x * s, B.leg * s + bob + lie * z * l, z * l);
+    if (far < 45) {
+      // (a joint half way, forward before and backward behind)
+      const knee = add(mul(add(hip, foot), .5), mul(f, (k < 2 ? .1 : -.16) * B.leg * s * (.5 + lift)));
+      P(hip, .24 * G + .06, knee, .13, B.coat); P(knee, .12, foot, .1, B.dark);
+    } else P(hip, .24 * G + .06, foot, .12, B.dark);
+  }
+  // the neck, from down in the grass to up and looking round; the head hangs, or is level
+  const a = lerp(-1.02, 1.15, b.neck) + lie * .5, nod = b.neck < .3 ? .05 * Math.sin(time * 2.6 + b.ph) : 0, base = add(front, add(mul(up, .3 * G * s), mul(f, .5 * G * s)));
+  const eye = b.look ? toward(up, b.look) : f, turn = clamp(Math.atan2(dot(eye, r), dot(eye, f)), -1.1, 1.1) * (b.sniffs ? 1 : smooth(.4, .8, b.neck)), way = veer(f, up, turn);
+  const hd = add(base, mul(add(mul(veer(f, up, turn * .4), Math.cos(a + nod)), mul(up, Math.sin(a + nod))), B.neck * s));
+  // (one that has come to look at you looks you in the eye)
+  b.eyed = (b.eyed || 0) + ((b.sniffs ? 1 : 0) - (b.eyed || 0)) * .06;
+  const hang = norm(add(mul(way, lerp(.55, .98, smooth(.1, .6, b.neck))), mul(up, lerp(-.83, -.18, smooth(.1, .6, b.neck))))), face = norm(add(mul(hang, 1 - b.eyed), mul(norm(hd), -b.eyed)));
+  P(base, .42 * G + .06, hd, .17, B.coat);
+  P(hd, .24, add(hd, mul(face, .6 * s)), .15, B.coat);
+  if (far > 70) return;
+  P(add(hd, mul(face, .62 * s)), .15, add(hd, mul(face, .72 * s)), .13, B.dark);
+  const swish = .25 * Math.sin(time * 1.7 + b.ph);
+  P(add(rear, mul(f, -G * .75 * s)), .1, add(rear, add(add(mul(f, -(G * .8 + .3) * s), mul(up, (run * .5 - .62) * s)), mul(r, swish * s))), .07, B.dark);
+  const wide = cross(face, up), crown = add(hd, mul(up, .16 * s)), tall = b.kid ? .22 : Math.max(B.horn, .28);
+  for (const j of [-1, 1]) P(crown, .07, add(crown, add(mul(up, tall * .85 * s), add(mul(wide, j * tall * .5 * s), mul(face, -.25 * tall * s)))), .035, b.kid || !B.horn ? B.coat : B.pale);
+}
+// lays out all there is to draw this frame, and says how many pieces that is
+function lifeNow() {
+  const L = living;
+  L.n = 0;
+  if (!L.breed || mode === 'loading') return 0;
+  L.herds.forEach((H, i) => {
+    if (dot(H.mid, cam.pos) < 0 || len(sub(mul(H.mid, planet.R), cam.pos)) > 330) return;
+    H.beasts.forEach((b, k) => {
+      const v = sub(mul(b.d, planet.R + heightAt(b.d) + 1.5), cam.pos), far = len(v);
+      if (far < 280 && dot(v, cam.fwd) > -4) layBeast(b, L.breed, 224 + (i * 9 + k) % 30, far);
+    });
+  });
+  return L.n;
+}
+// draws them, over the scene as it was just marched
+function drawLife(n, up) {
+  const p = planet, u = life.u, s = sunDir(), d = norm(cam.pos), mu = dot(d, s), tau = p.K.tau, day = smooth(-.25, .25, mu), most = Math.max(...tau, 1e-6), tw = sky.tw;
+  const lit = p.sunCol.map((c, i) => c * Math.exp(-tau[i] * 1.5 / Math.max(mu + .15, .05)) * smooth(-.1, .06, mu));
+  // (after sunset the sky's own light, as near as one colour comes to it)
+  const air = tau.map((v, i) => v / most * .16 * day * (1 - .6 * tw[0]) + [.03, .035, .05][i] + tw[0] * p.sunCol[i] * [.1, .1, .14][i]);
+  const moon = p.moon ? norm(sub(moonPos(), cam.pos)) : d, alt = Math.max(len(cam.pos) - p.R, 0), hs = p.atmo * .25 || 1;
+  gl.useProgram(life.p);
+  gl.bindVertexArray(lifeShapes.vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, lifeShapes.pieces);
+  gl.bufferData(gl.ARRAY_BUFFER, laid.subarray(0, n * PIECE), gl.DYNAMIC_DRAW);
+  gl.uniform3fv(u.uPos, cam.pos); gl.uniform3fv(u.uFwd, cam.fwd); gl.uniform3fv(u.uRight, cam.right); gl.uniform3fv(u.uUp, up);
+  gl.uniform2f(u.uFov, cam.fx, cam.fy);
+  gl.uniform3fv(u.uSun, s); gl.uniform3fv(u.uSunL, lit); gl.uniform3fv(u.uSkyL, air);
+  gl.uniform3fv(u.uMoonL, [.88, 1, 1.16].map(c => c * MOONLIT * 1.2 * (sky.moon || 0))); gl.uniform3fv(u.uMoonD, moon);
+  // (and what the sunlit ground throws up under them, in its own colour)
+  if (!living.ground || Math.abs(time - living.groundAt) > .5) { living.ground = coatOf(d).slice(0, 3); living.groundAt = time; }
+  gl.uniform3fv(u.uBounce, living.ground.map((c, i) => c * lit[i] * Math.max(mu, 0) * .75));
+  gl.uniform4fv(u.uTwilight, tw);
+  gl.uniform1f(u.uMoonUp, sky.moon || 0); gl.uniform1f(u.uDark, 1 - day);
+  gl.uniform1f(u.uHaze, (tau[0] + tau[1] + tau[2]) / 3 / hs * Math.exp(-alt / hs));
+  gl.uniform1f(u.uShade, .5 * smooth(.02, .16, mu));
+  const pass = k => { gl.uniform1i(u.uPass, k); gl.drawElementsInstanced(gl.TRIANGLES, lifeShapes.count, gl.UNSIGNED_SHORT, 0, n); };
+  gl.enable(gl.BLEND);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, lifeFbo[0]);
+  gl.uniform1i(u.uInfo, 10);
+  if (mu > .02) {
+    // the shadows first, each pixel darkened once however many legs' shadows cross there
+    gl.disable(gl.DEPTH_TEST); gl.enable(gl.STENCIL_TEST);
+    gl.stencilFunc(gl.EQUAL, 0, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR);
+    gl.blendFunc(gl.ZERO, gl.SRC_COLOR);
+    pass(0);
+    gl.disable(gl.STENCIL_TEST); gl.enable(gl.DEPTH_TEST);
+  }
+  // then their colour, the air between thinning it into what is behind them; and then what the cell pass goes by
+  gl.depthFunc(gl.LESS);
+  gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+  pass(1);
+  gl.disable(gl.BLEND);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, lifeFbo[1]);
+  gl.uniform1i(u.uInfo, 4);
+  gl.depthFunc(gl.LEQUAL); gl.depthMask(false);
+  pass(2);
+  gl.depthMask(true); gl.disable(gl.DEPTH_TEST);
+  gl.bindVertexArray(lifeShapes.quad);
+}
+
+// ---- how they sound
+const HERD_CALL = .034, HOOVES = .6, WINGS = .22, BIRDSONG = .012;
+const soundsNow = () => ac && ac.state === 'running' && document.hasFocus() && planet.atmo;
+function placed(at, side = .8) { const p = ac.createStereoPanner(); p.pan.value = Math.sin(bearing(at)) * side; p.connect(outside); return p; }
+// a herd: hooves while it runs, and now and then one of them calling, a low soft note that rises a little and falls
+function herdSounds(H, running) {
+  if (!soundsNow()) return;
+  const at = mul(H.mid, planet.R + groundAt(H.mid) + 2), far = len(sub(at, cam.pos)), t = time;
+  if (running && t > H.beat && far < 120) {
+    H.beat = t + (.05 + .07 * Math.random()) * 5 / Math.min(running, 5);
+    puff(95 + 70 * Math.random(), 1.2, HOOVES * (.6 + .5 * Math.random()) / (1 + far / 14), .004, .09, placed(at));
+  }
+  if (H.call > t + 60) H.call = t + 9;
+  if (t < H.call || far > 110) return;
+  H.call = t + (running ? 1.4 : 11) + (running ? 2 : 22) * Math.random();
+  const hz = living.breed.low * (.92 + .2 * Math.random()), secs = running ? .35 : .9 + .5 * Math.random(), now = ac.currentTime + far / 343, vol = HERD_CALL / (1 + far / 25), out = placed(at);
+  for (const [k, part] of [[1, 1], [2, .32], [3, .12]]) {
+    const o = ac.createOscillator();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(hz * k * .86, now); o.frequency.linearRampToValueAtTime(hz * k * 1.08, now + secs * .35); o.frequency.linearRampToValueAtTime(hz * k * .8, now + secs);
+    o.connect(swell(vol * part, secs * .25, secs * .8, now)).connect(out); o.start(now); o.stop(now + secs * 1.1);
+  }
+}
+// a flock going up: wings beating, all at once and then further off
+function flutter(at, n) {
+  if (!soundsNow()) return;
+  const far = len(sub(at, cam.pos)), out = placed(at), vol = WINGS / (1 + far / 12);
+  for (let k = 0; k < 16; k++) {
+    const t = ac.currentTime + k * .055 + .03 * Math.random(), s = ac.createBufferSource(), f = ac.createBiquadFilter();
+    s.buffer = hiss; s.playbackRate.value = .5; f.type = 'bandpass'; f.frequency.value = 700 + 500 * Math.random(); f.Q.value = .8;
+    s.connect(f).connect(swell(vol * (1 - k / 18), .012, .07, t)).connect(out); s.start(t, Math.random() * 1.8); s.stop(t + .1);
+  }
+}
+// By day, among trees, songbirds: one tree and then another, a few quick notes that slide
+function daySongs() {
+  const L = living, t = time, sun = dot(norm(cam.pos), sunDir());
+  if (L.songs > t + 30) L.songs = t + 3;
+  if (t < L.songs || !soundsNow()) return;
+  L.songs = t + 2.5 + 6 * Math.random();
+  if (sun < -.04 || planet.K.label === 'frozen' || planet.K.label === 'arid' || !planet.trees.length) return;
+  const near = planet.trees.filter(q => len(sub(q.pos, cam.pos)) < 48);
+  if (!near.length) return;
+  const tree = near[Math.floor(Math.random() * near.length)], at = mul(norm(tree.pos), len(tree.pos) + tree.h), far = len(sub(at, cam.pos)), out = placed(at, .9);
+  const vol = BIRDSONG * smooth(48, 26, far) / (1 + far / 22), base = 2300 + 1500 * Math.random(), n = 2 + Math.floor(5 * Math.random()), gap = .09 + .12 * Math.random(), slide = Math.random() < .5 ? 1.22 : .8;
+  let hz = base;
+  for (let k = 0; k < n; k++) {
+    const s = ac.currentTime + .05 + k * gap, o = ac.createOscillator(), long = gap * (.55 + .3 * Math.random());
+    o.type = 'sine';
+    o.frequency.setValueAtTime(hz, s); o.frequency.exponentialRampToValueAtTime(hz * slide, s + long);
+    o.connect(swell(vol, .012, long, s)).connect(out); o.start(s); o.stop(s + long + .02);
+    hz = Math.random() < .55 ? hz : base * [1, 1.125, 1.25, .89, 1.5][Math.floor(Math.random() * 5)];
+  }
+}
+
 // ---- the sleeper
 //
 // A hill that gets up. It lies under the ground of one signal, its back a knoll among the others with the signal's beam
@@ -6498,7 +6996,7 @@ let outside, hull;
 //   INSECT_SONG  the insects of a night in the grass
 //   SNOW_HUSH    the pitch, in Hz, that falling snow dulls everything outside down to in the thick of a spell
 //                (at 0 it dulls nothing)
-const BEAM_NOTE = .012, CHORD_SWING = .15, FIR_SOUGH = .016, ICE_SONG = .04, VEIN_ROAR = .11, INSECT_SONG = 0, SNOW_HUSH = 5000;
+const BEAM_NOTE = .012, CHORD_SWING = .15, FIR_SOUGH = .016, ICE_SONG = .04, VEIN_ROAR = .11, INSECT_SONG = .08, SNOW_HUSH = 5000;
 // And the ship's own sounds, each by its one number in the same way:
 //   HUM        its drive, heard from inside
 //   SHIP_OUT   its drive heard from outside, on foot: the ship coming to your call, holding in the air by you,
@@ -8134,6 +8632,9 @@ function drawScene() {
   gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFbo);
   gl.viewport(0, 0, cols * 2 * ss, rows * 3 * ss);
   gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);   // every pixel is about to be written
+  // (the animals in sight, if there are any, go over the scene, which then leaves its depth for them)
+  const alive = lifeNow();
+  if (alive) { gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.ALWAYS); gl.clearStencil(0); gl.clear(gl.STENCIL_BUFFER_BIT); }
   gl.useProgram(scene.p);
   let u = scene.u;
   gl.uniform1i(u.uHeight, 0); gl.uniform1i(u.uNormal, 1); gl.uniform1i(u.uAlbedo, 2); gl.uniform1i(u.uNoise, 3); gl.uniform1i(u.uMat, 11); gl.uniform1i(u.uTops, 12); gl.uniform1i(u.uRingTex, 17);
@@ -8291,6 +8792,7 @@ function drawScene() {
     gl.uniform3f(u.uRead, reading, lo, Math.max(at(a + READ_EDGE), lo) + .001);
   }
   gl.drawArrays(gl.TRIANGLES, 0, 3);
+  if (alive) drawLife(alive, up);
 
   // the level the eye is open to, from what was just drawn (LEVEL, eyeJump())
   gl.bindFramebuffer(gl.FRAMEBUFFER, levelFbo[1]);
@@ -8321,7 +8823,7 @@ function drawScene() {
   gl.uniform2fv(u.uGrain, view.grain.flat());
   gl.uniform2fv(u.uWait, view.wait.flat());
   gl.uniform1i(u.uFlakes, 14);
-  gl.uniform3i(u.uBirdChars, GLYPHS.indexOf('^'), GLYPHS.indexOf('-'), GLYPHS.indexOf('~'));
+  gl.uniform3i(u.uBirdChars, GLYPHS.indexOf('^'), GLYPHS.indexOf('-'), GLYPHS.indexOf('v'));
   gl.uniform3i(u.uFlakeChars, GLYPHS.indexOf("'"), GLYPHS.indexOf('*'), GLYPHS.indexOf(','));
   gl.uniform2f(u.uTreeFade, reach * .66, reach);
   gl.uniform1f(u.uPix, 2 * cam.fy / (rows * 3));
@@ -9152,6 +9654,7 @@ async function newPlanet(seed, at, wake) {
     highGround();
     placeBeacons();
     placeFinds();
+    settle();
     uploadPlanet();
     drawIcon();
     document.title = `${planet.name} - planet.txt`;
@@ -9208,6 +9711,7 @@ function frame(now) {
     else if (mode === 'walk') walk(dt);
     snowStep(dt);
     sleeperStep(dt);
+    lifeStep(dt);
     drawScene();
     soundTick();
   }

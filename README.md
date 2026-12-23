@@ -207,6 +207,13 @@ where you are, behind the land or whatever stands nearer, or rises, in the minut
 or standing; on a world whose moon crosses the sun it says too when the next eclipse comes, and how far off and
 which way it is total.
 
+Things live there. Every world with air and ground to graze on has a few herds, most of them near its signals:
+long-necked ones on the grass, woolly ones with horns on the ice, leggy ones in the dust. Their coats are drawn
+in letters, the only ones in the view. They look up as you come and bolt if you run at them, or if the ship
+comes in low. Sit down near them and keep still, and they come over to look at you. Small flocks feed on open
+ground and go up all together when you get close, songbirds call from the firs by day, and on the worlds with
+grass there are crickets and fireflies once it is dark.
+
 `P` writes the frame out as plain text. This is `?seed=home` at 80 columns:
 
 ````
