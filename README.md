@@ -105,7 +105,7 @@ with the planet's name and the same link. In orbit, before the dive, `L` copies 
 
 | | |
 |---|---|
-| ![sunset over the sea, the planet's ring rising behind the sun](shots/sunset.jpg) | ![the parked lander on a meadow among fir trees](shots/lander.jpg) |
+| ![the sun low over a headland and the sea, the planet's ring standing in the sky beside it](shots/sunset.jpg) | ![the parked lander on a meadow among fir trees](shots/lander.jpg) |
 | `?seed=amber`: sunset over the sea under a ring | `?seed=coral`: the lander parked among firs |
 | ![a desert at dawn, rock spires against the rising sun](shots/desert.jpg) | ![glowing crystals on a frozen plain, the planet's ring across the sky](shots/crystals.jpg) |
 | `?seed=dust`: a desert at dawn | `?seed=glacier`: a crystal field on a frozen world |
