@@ -166,6 +166,13 @@ dusk is shorter, but night comes about as soon as it does on the plain. From the
 sets later still, and the sky there goes from the day's light to the night's in a short dusk of its own.
 Within a minute it is dark enough for the stars.
 
+On a world with a moon it lights the night, from where it stands in the sky and by as much of its face as
+is lit. Hills and craters have a bright side and a dark one; ridges, spires, crystals, the ship and the
+standing stones throw their shadows away from it, and the shadows turn as it goes over. Colours are quieter
+in its light, and your lamp draws in to a pool at your feet, until a cloud or the planet's own shadow takes
+the moon and it opens out again. At new moon, or when it is down, the night is as dark as on a world without
+one. Try `?seed=home` or `?seed=glacier`.
+
 On some worlds the moon's path crosses the sun's, and every half hour or so it passes in front of it.
 Its shadow crosses the planet; where it is total the sky goes dark, the stars come out and the
 horizon glows all the way round. `?seed=coral` and `?seed=dust` are two of them, and the chart says when

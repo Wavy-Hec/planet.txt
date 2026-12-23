@@ -1470,6 +1470,12 @@ void main() {
 // pass 1: ray march the planet into a small buffer, six pixels per character cell
 // The headlamp while the eye is set for the dusk (twilight() below): this much of its strength, and a reach this
 // many times shorter. AIR_UP: how high in the air the eye sees the dusk as from the ship (here and in twilight()).
+// The moon's light on the land (moonlight() in the scene): how many times over the light of its face is laid on ground
+// turned to it, .22 of the sun's at full moon; the grey it is seen in, a little cooler than the face; and how much of
+// their colour things lose in it, as they do to an eye in dim light. And the headlamp by a bright moon: this much of its
+// strength, and a reach this many times shorter (as its square), a pool at your feet, or it would drown the moon's light
+// on all the ground near you.
+const MOONLIT = .75, MOON_GREY = '.88, 1., 1.16', MUTED = .5, MOON_LAMP = .55, MOON_REACH = 5;
 const LAMP_HOLD = .15, LAMP_SHORT = 60, AIR_UP = 20;
 const SCENE = `#version 300 es
 precision highp float;
@@ -1482,6 +1488,7 @@ uniform sampler3D uNoise;
 uniform vec3 uPos, uFwd, uRight, uUp, uSun, uSunCol;
 uniform vec2 uFov;
 uniform float uTime, uR, uTop, uPix, uTexel, uBlock, uAtmo, uAdapt, uEmit;
+uniform float uMoonUp;   // how much the moon lights the night where the eye is, 0 to 1 (moonUp() in the script): the headlamp draws in by it
 uniform float uDay;   // the sky's own clock (skyTime() in the script), which runs ahead while you sit: the clouds drift by it
 uniform vec2 uTurn;   // how far round the sky has turned with the sun, as its cosine and sine: the stars turn by it
 uniform float uEclipse, uSkyLit;   // whether the moon is near the sun at all; how much of the sun the eye sees
@@ -1929,6 +1936,7 @@ float shadow(vec3 p, vec3 dir) {
 }
 
 float cloudAt(vec3 d);
+vec3 moonlight(vec3 d, vec3 md);
 float ringBand(float r);
 vec3 atmosphere(vec3 ro, vec3 rd, float tMax, out vec3 trans);
 // what dims the sun at p besides the terrain: cloud, the ring's shadow, the ship, the things to find
@@ -1954,6 +1962,26 @@ float ringShade(vec3 p) {
   return k > 0. ? 1. - .8 * ringBand(length(p + uSun * k)) : 1.;
 }
 
+// v, how much of a light the way to reaches p, less what stands on the land or flies over it keeps off
+float standing(float v, vec3 p, vec3 to) {
+  // The ship's shadow, where it stands and under it as it flies: a soft patch three metres across. The sun is
+  // no point of light, and from 25 to 75 m behind a hull this size, along the light, its width closes the
+  // shadow up: there is none under a ship flying higher than that, and it comes up to meet one setting down.
+  if (uShip.w > 0.) {
+    vec3 sc = uShip.xyz - p;
+    float along = dot(sc, to);
+    if (along > 0. && along < 75.) v *= mix(.35, 1., max(smoothstep(1.1, 1.8, length(sc - to * along)), smoothstep(25., 75., along)));
+  }
+  // a wreck and a cairn throw a soft patch of shade the same way
+  for (int k = 0; k < 3; k++) {
+    if (uFind[k].w < 1.5) continue;
+    vec3 sc = uFind[k].xyz + normalize(uFind[k].xyz) * .6 - p;
+    float along = dot(sc, to), wide = uFind[k].w < 2.5 ? 1.2 : .5;
+    if (along > 0.) v *= mix(.4, 1., smoothstep(wide, wide + .7, length(sc - to * along)));
+  }
+  return v;
+}
+
 float skyShade(vec3 p) {
   float v = sunShows(p);
   if (uCloud.w > 0. && length(p) < uR + uCloud.y) {
@@ -1961,35 +1989,20 @@ float skyShade(vec3 p) {
     v *= 1. - .75 * uCloud.w * cloudAt(normalize(p + uSun * s.y));
   }
   v *= ringShade(p);
-  // The ship's shadow, where it stands and under it as it flies: a soft patch three metres across. The sun is
-  // no point of light, and from 25 to 75 m behind a hull this size, along the light, its width closes the
-  // shadow up: there is none under a ship flying higher than that, and it comes up to meet one setting down.
-  if (uShip.w > 0.) {
-    vec3 sc = uShip.xyz - p;
-    float along = dot(sc, uSun);
-    if (along > 0. && along < 75.) v *= mix(.35, 1., max(smoothstep(1.1, 1.8, length(sc - uSun * along)), smoothstep(25., 75., along)));
-  }
-  // a wreck and a cairn throw a soft patch of shade the same way
-  for (int k = 0; k < 3; k++) {
-    if (uFind[k].w < 1.5) continue;
-    vec3 sc = uFind[k].xyz + normalize(uFind[k].xyz) * .6 - p;
-    float along = dot(sc, uSun), wide = uFind[k].w < 2.5 ? 1.2 : .5;
-    if (along > 0.) v *= mix(.4, 1., smoothstep(wide, wide + .7, length(sc - uSun * along)));
-  }
-  return v;
+  return standing(v, p, uSun);
 }
-// Standing stones throw bars of shade on the ground, long at the ends of the day. Each stone that stands is an
-// upright slab, as tall, wide and thick as stones() has it and as wide to the sun as it is turned to it; where
-// the light to p passes it lower than its top and nearer than its side, p is in its shade, and no sun comes
-// through a slab: on an airless world, where the ground has little light but the sun's, the bars are black.
-// The edge of a bar is as soft as the sun is wide, more the further the bar has run, until it has thinned
-// away. (The ring is the first of the things to find.)
-float stoneShade(vec3 p) {
+// Standing stones throw bars of shade on the ground, away from a light the way to: the sun's, long at the ends of the
+// day, and the moon's. Each stone that stands is an upright slab, as tall, wide and thick as stones() has it and as wide
+// to the light as it is turned to it; where the light to p passes it lower than its top and nearer than its side, p is in
+// its shade, and none comes through a slab: on an airless world, where the ground has little light but the sun's, the
+// bars are black. The edge of a bar is as soft as the sun is wide (the moon is about as wide), more the further the bar
+// has run, until it has thinned away. (The ring is the first of the things to find.)
+float stoneShade(vec3 p, vec3 to) {
   vec3 c = uFind[0].xyz, o = p - c;
   float v = 1.;
   if (uFind[0].w > .5 && dot(o, o) < 2025.) {
     vec3 up = normalize(c), fw = normalize(uFindB[0].xyz - up * dot(uFindB[0].xyz, up)), rt = cross(up, fw);
-    vec3 P = vec3(dot(o, rt), dot(o, up), dot(o, fw)), S = vec3(dot(uSun, rt), dot(uSun, up), dot(uSun, fw));
+    vec3 P = vec3(dot(o, rt), dot(o, up), dot(o, fw)), S = vec3(dot(to, rt), dot(to, up), dot(to, fw));
     float level = length(S.xz), n = floor(uFindB[0].w / 16.), skip = floor(mod(uFindB[0].w, 16.)), down = fallen(n, skip), cs = cos(6.2832 / n), sn = sin(6.2832 / n);
     vec2 at = vec2(0., ${HENGE.toFixed(1)}), sh = S.xz / max(level, .01);
     for (int i = 0; i < 9; i++) {
@@ -2109,9 +2122,10 @@ vec3 duskLight(vec3 air, vec3 d, vec3 n) {
 // night's, evenly at every distance. It shows little while the eye has only begun to open, and most as it opens the
 // last of the way (as the square of how far it is open): a lamp the full strength of the night's on near ground the
 // eye still sees as at dusk would take that ground out of the grain it is seen in
+// (And by a bright moon it is a pool at your feet: MOON_LAMP of its strength, MOON_REACH.)
 float lamp(float dark, float t) {
-  float open = 1. - uTwilight.z;
-  return dark * mix(${LAMP_HOLD.toFixed(2)} / (1. + t * t * ${LAMP_SHORT.toFixed(1)} / 250.), 1. / (1. + t * t / 250.), open * open);
+  float open = 1. - uTwilight.z, night = mix(1. / (1. + t * t / 250.), ${MOON_LAMP.toFixed(2)} / (1. + t * t * ${MOON_REACH.toFixed(1)} / 250.), uMoonUp);
+  return dark * mix(${LAMP_HOLD.toFixed(2)} / (1. + t * t * ${LAMP_SHORT.toFixed(1)} / 250.), night, open * open);
 }
 
 // Needles: the sun; the sky from above, in its colour; light thrown up from the ground; and with the sun
@@ -2142,6 +2156,7 @@ vec3 cloudLit(vec3 d) {
   vec3 c = uCloudCol * (uSunCol * sunTint(mu, .7) * smoothstep(-.12, .2, mu) * mix(1., .4, thick) * sunShows(p) * ringShade(p)
                       + skyCol() * smoothstep(-.3, .2, mu) * .15 + .01);
   if (uTwilight.x > 0.) c += uCloudCol * duskAt(p) * .3;
+  if (uMoon.w > 0.) c += uCloudCol * moonlight(d, normalize(uMoon.xyz - p)) * mix(.14, .05, thick);
   return c;
 }
 
@@ -2187,6 +2202,34 @@ float moonSunlit(vec3 q) {
   return behind > 0. ? smoothstep(-1., 1., (length(q + uSun * behind) - uR) / max(behind * SUN_R, 1.)) : 1.;
 }
 vec3 moonShade(float sunlit) { return mix(uAtmo > 0. ? vec3(.07, .022, .01) : vec3(0.), vec3(1.), sunlit); }
+// The light of the moon's face as lights() draws it, dark but for that dull copper while the planet's shadow lies on it
+vec3 moonFace() { return vec3(.5, .48, .45) * .6 * uSunCol * moonShade(moonSunlit(uMoon.xyz)); }
+// What the moon gives ground turned to it over d, the way md: by as much of its face as the sun lights, seen from there,
+// so most at full moon and almost nothing at new, and nothing once it is under level. It comes in as the night does, and
+// while the eye is set for the dusk it is held back as the headlamp is, or the land would lighten as the dusk goes down.
+vec3 moonlight(vec3 d, vec3 md) {
+  float open = 1. - uTwilight.z, night = smoothstep(0., -.2, dot(d, uSun)) * open * open;
+  if (uMoon.w <= 0. || night <= 0.) return vec3(0.);
+  return moonFace() * vec3(${MOON_GREY}) * (${MOONLIT.toFixed(2)} * night * (.5 - .5 * dot(uSun, md)) * smoothstep(-.03, .03, dot(md, d)));
+}
+// That light on a face turned to n at p, over d: what the land, the clouds and what stands on the land leave of it there.
+// Their shade is worked out only where there is light enough to show it.
+vec3 moonOn(vec3 p, vec3 d, vec3 n) {
+  vec3 md = normalize(uMoon.xyz - p), ml = moonlight(d, md) * max(dot(n, md), 0.);
+  if (dot(ml, vec3(1.)) < .002) return vec3(0.);
+  float v = shadow(p + n * .3, md);
+  if (uCloud.w > 0. && length(p) < uR + uCloud.y) v *= 1. - .75 * uCloud.w * cloudAt(normalize(p + md * sphere(p, md, uR + uCloud.y).y));
+  return ml * standing(v, p, md);
+}
+// Where a ray ends, what is there says how much of the moon's light it gives back, where it is, which way is up there and
+// which way it faces, and whether the standing stones may shade it (not each other). main() lights it, once: the march
+// for its shadow is long, and asked for by the land, the sea, the firs and each kind of thing in turn it would be built
+// into the shader as many times over, and the game would take a third as long again to start.
+vec3 moonBack, moonP, moonD, moonN;
+bool moonRing;
+void byMoon(vec3 back, vec3 p, vec3 d, vec3 n, bool ring) { moonBack = back; moonP = p; moonD = d; moonN = n; moonRing = ring; }
+// how a colour is seen by it
+vec3 moonSeen(vec3 alb) { return mix(alb, vec3(dot(alb, LUMA)), ${MUTED.toFixed(2)}); }
 
 // The aurora. A curtain of it is a sheet hanging straight down round a magnetic pole: the points at one
 // angle from the pole, the angle wavering along the way round. Along the ray, while it is between the
@@ -2363,8 +2406,9 @@ vec4 mist(vec3 ro, vec3 rd, float tEnd) {
          + skyCol() * smoothstep(-.3, .2, mu) * .3 + .01;
   // the headlamp's light in it, held back while the eye is set for the dusk (lamp(): its light in the mist falls off
   // as the light it throws on the ground does two and a half times further out)
-  if (uTwilight.z > 0.) L += vec3(.1, .1, .09) * lamp(1. - day, a * 2.5);
+  if (uTwilight.z > 0. || uMoonUp > 0.) L += vec3(.1, .1, .09) * lamp(1. - day, a * 2.5);
   else L += vec3(.1, .1, .09) * (1. - day) / (1. + a * a / 40.);
+  if (uMoon.w > 0.) L += moonlight(m, normalize(uMoon.xyz - m * uR)) * .05;
   return vec4(L * vec3(.92, .94, .97) * (1. - T), T);
 }
 
@@ -2605,7 +2649,7 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
   }
   float ndl = max(dot(n, uSun), 0.), vis = 1.;
   if (ndl > 0.) vis = shadow(p + n * .3, uSun);
-  if (ndl > 0. || sea) vis *= skyShade(p) * stoneShade(p);   // a face turned from the sun has no use for it
+  if (ndl > 0. || sea) vis *= skyShade(p) * stoneShade(p, uSun);   // a face turned from the sun has no use for it
   vec3 sun = uSunCol * sunTint(mu, 1.5) * vis;
   vec3 light = sun * ndl + amb;
   // The ship's engine, burning while it is in the air by itself, lights the ground under it once it gets dark,
@@ -2617,7 +2661,7 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
     if (r2 < 64.) light += vec3(1., .55, .22) * 3. * (1. - day) * max(dot(n, v), 0.) / (r2 * sqrt(r2) + .5) * (1. - r2 / 64.);
   }
   // headlamp, only once it gets dark, and hardly while the eye is set for the dusk
-  if (uTwilight.z > 0.) light += vec3(1.5, 1.4, 1.15) * max(dot(n, -rd), 0.) * lamp(1. - day, t);
+  if (uTwilight.z > 0. || uMoonUp > 0.) light += vec3(1.5, 1.4, 1.15) * max(dot(n, -rd), 0.) * lamp(1. - day, t);
   else light += vec3(1.5, 1.4, 1.15) * (1. - day) * max(dot(n, -rd), 0.) / (1. + t * t / 250.);
   for (int i = 0; i < 5; i++) {
     vec4 b = uBeacon[i];
@@ -2667,6 +2711,7 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
     // trees are lit as the near ones are, so a tree does not change as it comes close and is drawn in full
     vec3 lit = mat == ${TREE}. ? needles(alb, n, d, mu, sun, vec3(0.), tips, rd, dusky) + alb * (light - sun * ndl - amb) : alb * light;
     if (dim < 1.) lit *= dim;
+    byMoon(moonSeen(alb) * (mat == ${TREE}. ? .4 + .6 * tips : 1.) * dim, p, d, n, true);
     // What glows only in the dark glows in the trees' glow colour: the trees, and the ground the giants of a
     // grove light. Not the rest of the ground: a tree's glow is blurred onto the ground at its foot by the
     // filtering of the maps, and there it would draw a glowing skirt round every tree.
@@ -2680,6 +2725,7 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
     float ph = dot(p, K) - uSwell[0].w, on = fine(F, 15.) * length(K - d * dot(K, d)) / max(length(K), 1e-6), rising = -cos(ph) * on;
     float crust = smoothstep(.38 + .1 * rising, .6 + .1 * rising, mix(.5, n3(p * .22 + vec3(0., uTime * .02 + .12 * sin(ph) * on, 0.)), fine(F, 4.5)) * .6 + mix(.5, n3(p * .9), fine(F, 1.1)) * .4);
     glow = (1. - crust) * (.3 + .1 * rising);
+    byMoon(vec3(.03, .015, .012) * crust, p, d, n, true);
     return mix(vec3(2.2, .38, .035) * (1. + .25 * rising), vec3(.03, .015, .012) * light, crust);
   }
   vec3 wc = mix(uShallow, uSea.rgb, 1. - exp(hw * .3));
@@ -2885,7 +2931,7 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
   vec3 moon = vec3(0.);
   if (uMoon.w > 0.) {
     vec3 m = uMoon.xyz - p, to = normalize(uMoon.xyz - ro), md = normalize(m);
-    vec3 face = vec3(.5, .48, .45) * .6 * uSunCol * moonShade(moonSunlit(uMoon.xyz));
+    vec3 face = moonFace();
     vec3 ml = face * (.5 - .5 * dot(uSun, to)) * smoothstep(-.03, .03, dot(md, d)) * .1;
     // (where even its brightest dash would be too faint to draw, nothing more is worked out)
     if (dot(ml, vec3(1.)) > 1e-4) {
@@ -2918,6 +2964,10 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
   // within a few degrees of the horizon. Dimmed and brightened by half as each swell went by, a bright image turned its
   // characters over several times as often as the sea round it.)
   if (uRing.z > 0. || uGiant.w > 0.) water += shows * fi * (1. - .5 * pale);
+  // (and what of the moon's light lies on it: as much as it gives back of any light that falls on all of it alike)
+  vec3 back = mix(wc * (1. - fl * (1. - .5 * pale)) * shade, mix(uShallow, vec3(1.), .5) * .45, .85 * pale);
+  back = mix(back, mix(uShallow, vec3(1.), .6) * .8, .5 * streak);
+  byMoon(mix(back, vec3(.95, .97, 1.) * (.4 + .6 * min(thick, 1.)), cover), p, d, d, true);
   return mix(water, foam, cover);
 }
 
@@ -3149,12 +3199,13 @@ bool trees(vec3 ro, vec3 rd, inout float tEnd, out vec3 col) {
     // of a whole tree at arm's length is a wall of light, and its tiers and dark middle do not read.
     float near = 1. - smoothstep(3., 12., ts);
     // the headlamp, held back while the eye is set for the dusk
-    vec3 lamped = uTwilight.z > 0. ? alb * vec3(1.5, 1.4, 1.15) * max(dot(n, -rd), 0.) * lamp(1. - day, ts)
+    vec3 lamped = uTwilight.z > 0. || uMoonUp > 0. ? alb * vec3(1.5, 1.4, 1.15) * max(dot(n, -rd), 0.) * lamp(1. - day, ts)
                                    : alb * vec3(1.5, 1.4, 1.15) * (1. - day) * max(dot(n, -rd), 0.) / (1. + ts * ts / 250.);
     col = needles(alb, n, up, mu, sun, sun, tips, rd, uTwilight.x > 0. ? duskLight(twEye, up, n) : vec3(0.))
         + lamped
         + (uTreeNight > .5 ? uTreeGlowCol * smoothstep(-.05, -.3, mu) * (.4 + .6 * tips) : alb) * uTreeGlow * 3.2 * mix(.25 + 1.5 * tips, 1.2 * tips * tips, near);
     glow = uTreeGlow * (.25 + .75 * tips) * (uTreeNight > .5 ? smoothstep(-.05, -.3, mu) : 1.) * (1. - near);
+    byMoon(moonSeen(alb) * (.4 + .6 * tips), p, up, n, true);
     tEnd = ts;
     mat = ${TREE}.;
     pid = 7. + float(i) * 8. + part;   // which tree, and which of its tiers
@@ -3240,23 +3291,27 @@ void aThing(float what, vec4 at, vec3 face, float more, vec3 ro, vec3 rd, inout 
       // from twenty metres off: nearer, its pale paint would stand as one white shape, with the lit window and
       // the lamps lost in it.
       // (held back while the eye is set for the dusk, as on the land)
-      if (uTwilight.z > 0.) amb += vec3(1.5, 1.4, 1.15) * max(dot(n, -rd), 0.) * min(lamp(1. - day, ts), (1. - day) * (what < .5 ? .4 : 1.));
+      if (uTwilight.z > 0. || uMoonUp > 0.) amb += vec3(1.5, 1.4, 1.15) * max(dot(n, -rd), 0.) * min(lamp(1. - day, ts), (1. - day) * (what < .5 ? .4 : 1.));
       else amb += vec3(1.5, 1.4, 1.15) * (1. - day) * max(dot(n, -rd), 0.) * min(1. / (1. + ts * ts / 250.), what < .5 ? .4 : 1.);
       // In the air by itself the ship's engine burns: its light is on the underside and the legs. Just set down on
       // its pads (at.w a little over 1, sinking back to 1) the engine is out and the bell is still hot from it.
       float burn = what < .5 && at.w > 2.5 ? 1. : 0., heat = what < .5 ? max(burn, clamp((at.w - 1.) * 2.5, 0., 1.) * step(at.w, 1.5)) : 0.;
       if (burn > 0. && q.y < -.3) { vec3 v = vec3(0., -1.1, 0.) - q; amb += vec3(1., .55, .22) * 2.5 * max(dot(nl, normalize(v)), 0.) / (1. + dot(v, v) * 2.); }
       glow = 0.;
+      vec3 paint = vec3(0.);   // (what it gives back of the light on it; nothing where it is a lamp)
       if (what > 2.5) {
         // a cairn: the planet's own rock, each flat stone its own tone, dark where one lies on the next
         float y = bed(q), k = clamp(floor(y / .2), -4., 4.), gap = smoothstep(.36, .5, abs(fract(y / .2) - .5)) * step(y, .98);
-        col = uRock * (1.45 + .5 * jut(floor(laid(turn(q.xz), k)), k)) * (.8 + .4 * n3(q * 3.1)) * mix(1., .55, gap * fine(F, .2)) * (sunL * ndl + amb);
+        paint = uRock * (1.45 + .5 * jut(floor(laid(turn(q.xz), k)), k)) * (.8 + .4 * n3(q * 3.1)) * mix(1., .55, gap * fine(F, .2));
+        col = paint * (sunL * ndl + amb);
       } else if (rock) {
         // a standing stone: the same rock, streaked down its faces, bleached toward its top and dark at its foot
-        col = uRock * (1.1 + .9 * n3(vec3(q.x * 2.5, q.y * .5, q.z * 2.5))) * mix(.9, 1.7, smoothstep(0., 2.6, q.y)) * (sunL * ndl + amb);
+        paint = uRock * (1.1 + .9 * n3(vec3(q.x * 2.5, q.y * .5, q.z * 2.5))) * mix(.9, 1.7, smoothstep(0., 2.6, q.y));
+        col = paint * (sunL * ndl + amb);
       } else if (part == 192.) {
         // the window: dark glass that mirrors the sky and the ground, lit from inside once it gets dark
-        col = vec3(.02, .03, .04) * (sunL * ndl + amb) + (env * (.15 + .8 * fres) + sunL * spec * 1.6) * (1. - .8 * dead)
+        paint = vec3(.02, .03, .04);
+        col = paint * (sunL * ndl + amb) + (env * (.15 + .8 * fres) + sunL * spec * 1.6) * (1. - .8 * dead)
             + vec3(1., .66, .36) * 1.4 * (1. - day) * (1. - dead);
         glow = (1. - day) * (1. - dead) * .45;
       } else if (part == 198.) {
@@ -3286,10 +3341,12 @@ void aThing(float what, vec4 at, vec3 face, float more, vec3 ro, vec3 rd, inout 
         // (the wreck's paint is dusted over, and burnt dark toward its underside; the torn end of its tank
         // is a dark hole)
         if (dead > .5) base = part == 165. ? vec3(.05, .05, .055) : mix(base, uRock * 1.6 + .05, .6) * mix(.4, 1., smoothstep(0., .5, high));
+        paint = base;
         col = base * (sunL * ndl + amb) + env * (.05 + shine * fres) * (1. - dead) + sunL * spec * glint * (1. - .6 * dead);
         // (the bell's lip glows dull orange while the engine burns, and fades through red as it cools)
         if (part == 166.) { float hot = heat * smoothstep(-.7, -1., q.y); col += vec3(1.6, .5 * heat, .12 * heat) * hot; glow = .5 * hot; }
       }
+      byMoon(paint, at.xyz + up * (what > 2.5 ? 1.4 : .6), up, n, false);
       tEnd = ts;
       mat = what > 2.5 ? ${ROCK}. : rock ? ${SPIRE}. : ${SHIP}.;
       // (The bell is drawn as one with the underside it hangs from. The legs, their pads and the ladder have
@@ -3357,7 +3414,7 @@ void main() {
   float t = march(ro, rd), tEnd = t > 0. ? t : 1e5;
   vec3 col, st = vec3(0.), mt = vec3(0.);   // st: starlight; mt: a meteor's
   glow = pid = 0.;
-  icy = mirrored = skyM = vec3(0.);
+  icy = mirrored = skyM = moonBack = vec3(0.);
   mat = ${VOID}.;
   if (trees(ro, rd, tEnd, col)) {}
   else if (t > 0.) col = surface(ro, rd, t);
@@ -3369,6 +3426,8 @@ void main() {
   aThing(1., uFind[0], uFindB[0].xyz, uFindB[0].w, ro, rd, tEnd, col, st, mt);
   aThing(2., uFind[1], uFindB[1].xyz, uFindB[1].w, ro, rd, tEnd, col, st, mt);
   aThing(3., uFind[2], uFindB[2].xyz, 0., ro, rd, tEnd, col, st, mt);
+  // the moon's light on whatever that leaves the ray at (byMoon())
+  if (uMoon.w > 0. && dot(moonBack, vec3(1.)) > 0.) col += moonBack * moonOn(moonP, moonD, moonN) * (moonRing ? stoneShade(moonP, normalize(uMoon.xyz - moonP)) : 1.);
 
   // The mist lies low. From over the clouds it is under them and goes in now; from under them it is in
   // front of them, and goes in after them.
@@ -4477,7 +4536,8 @@ function snowCells() {
     // lit by the day, or at night a little by the sky and close by by the headlamp
     // (the moon's shadow takes the daylight; the headlamp goes by the sun's height alone, as it does in the picture)
     // (held back while the eye is set for the dusk, as the headlamp is: lamp() in the scene)
-    const lamp = sky.tw[2] > 0 ? (1 - day) * 1.2 * lerp(LAMP_HOLD / (1 + d * d * LAMP_SHORT / 40), 1 / (1 + d * d / 40), (1 - sky.tw[2]) ** 2) : (1 - day) * 1.2 / (1 + d * d / 40);
+    const night = sky.moon ? lerp(1 / (1 + d * d / 40), MOON_LAMP / (1 + d * d * MOON_REACH / 40), sky.moon) : 1 / (1 + d * d / 40);
+    const lamp = (1 - day) * 1.2 * (sky.tw[2] > 0 ? lerp(LAMP_HOLD / (1 + d * d * LAMP_SHORT / 40), night, (1 - sky.tw[2]) ** 2) : night);
     snow.tex[k] = 255 * clamp((.4 + .6 * day * shows + lamp) * (d < 10 ? 1 : .75), .05, 1);
     snow.tex[k + 1] = far;
     snow.tex[k + 2] = 255 * (cy % 1);
@@ -5054,6 +5114,24 @@ const readAt = k => { const i = planet.order[k]; return i === null || i === unde
 const lasts = t => { const s = Math.round(t); return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ''}` : often(s); };
 const often = t => { const n = Math.round(t / 60); return n < 60 ? `${n} min` : `${Math.floor(n / 60)} h${n % 60 ? ` ${n % 60} min` : ''}`; };
 // The scene's moonSunlit(): how much of the sun reaches q, a point of the moon, past the planet
+// The cloud over d now, 0 to 1, as the scene has it (cloudAt() there)
+function cloudOver(d) {
+  const p = planet, t = skyTime(), q = d.map((v, i) => v * p.cloudF + p.cloudAt[i] + t * [.006, 0, .004][i]), finer = v => v.map(x => x * 2.03 + 7.1);
+  if (p.cover >= 1) return 0;
+  const layers = (v, first) => { let s = .5 * first, a = .25; for (let i = 0; i < 3; i++) { v = finer(v); s += a * grain(v); a *= .5; } return s / .9375; };
+  const bend = q.map(v => v * .6 + 11), lies = grain(bend), w = layers(bend, lies), x = lerp(Math.max(p.cover, .5), p.cover, smooth(.3, .7, lies)), at = q.map(v => v + w * 1.4);
+  return smooth(x, x + .2, layers(at, Math.min(grain(at), 1.875 * x - .25)));
+}
+// How much the moon lights the night where the eye is, 0 to 1, by what it gives level ground there (moonlight() in the
+// scene), against a full moon half way up a clear sky: the headlamp draws in by it, and out again as a cloud covers the moon.
+function moonUp() {
+  const p = planet, up = norm(cam.pos), s = sunDir(), night = smooth(0, -.2, dot(up, s)) * (1 - sky.tw[2]) ** 2;
+  if (!p.moon || !night) return 0;
+  const m = moonPos(), to = norm(sub(m, cam.pos)), high = dot(to, up);
+  if (high <= 0) return 0;
+  const r = len(cam.pos), top = p.R + p.cloudAlt, b = dot(cam.pos, to), deck = r < top ? cloudOver(norm(add(cam.pos, mul(to, Math.sqrt(b * b - r * r + top * top) - b)))) : 0;
+  return night * smooth(0, .65, high * (.5 - .5 * dot(s, to)) * sunlit(m) * (1 - .75 * deck));
+}
 const sunlit = q => { const s = sunDir(), behind = -dot(q, s); return behind > 0 ? smooth(-1, 1, (len(add(q, mul(s, behind))) - planet.R) / Math.max(behind * SUN_R, 1)) : 1; };
 // What of the world's sky is measured as it is drawn, once a world: how often the moon passes the sun, and the
 // longest the sun is wholly hidden, as sunShows() has it, anywhere along the path of the middle of the moon's shadow
@@ -7462,6 +7540,7 @@ function drawScene() {
   gl.uniform1f(u.uDusk, night.dusk);
   sky.tw = twilight(night);
   gl.uniform4fv(u.uTwilight, sky.tw);
+  gl.uniform1f(u.uMoonUp, sky.moon = moonUp());
   gl.uniform1f(u.uAloft, aloftNow());
   // the aurora, while some of the sky in view can be dark
   const au = p.aurora, dim = au && (alt > p.atmo * .5 || dot(norm(cam.pos), sunDir()) < .35);
