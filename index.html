@@ -175,6 +175,11 @@ const GAIN = [1.45, 1.12, 1.15, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 1.45, 
 // how far a material's middle tones are lifted toward its heavier characters (1 for none). Firs are
 // dark, and without it the lit ends of their branches would get the same dots as their shade
 const LIFT = [1, 1, 1, 1, 1, 1, 1, 1, 1, .72, 1, 1, 1, 1, 1, 1, 1, 1, 1];
+// On rock, snow and ice the character that shows the light waits for more of it than its ink alone would ask: how much
+// more, as a share of the brightness scale. By its ink it comes in so early that all their ground takes it in daylight,
+// one even field; later, a slope in the sun takes it and one in shade does not, and an ice plain only where it glints.
+const WAIT = [];
+WAIT[ROCK] = .1; WAIT[SNOW] = .1333; WAIT[ICE] = .1;
 
 // heights are metres, colour stops run from the shore (0) to the highest peak (1),
 // tau is how much red/green/blue light the air scatters straight overhead,
@@ -3545,9 +3550,15 @@ uniform vec2 uTreeFade;      // where the firs drawn in full go over into the pl
 uniform float uPix;          // the angle between two samples, as SCENE has it
 uniform int uLine[6];        // the characters outlines are drawn with, in this order: [ | ] _ / \\ (see outlined)
 uniform float uSee;          // how far the eye, set for the dusk, makes out dim ground: 1 by day and at night (twilight() in the script)
+uniform vec2 uWait[${RAMPS.length}];   // for rock, snow and ice, where the character that shows the light would take over by its ink, and where it does (WAIT)
 uniform vec2 uGrain[${RAMPS.length}];   // for each material, the most the eye set for the dusk brings dim ground up to, and where its characters first go past a blank and a dot (buildAtlas())
 uniform sampler2D uLevel;    // the level the eye is open to (LEVEL)
 const float DITHER = .06, FAR_TONE = .6, EDGE_FAR = .75;
+const ivec2 ABOUT = ivec2(3, 2);   // how many cells to either side, and up and down, the light on rock, snow and ice is taken over
+// The open sky's dots go by how pale the air behind them is: clear low down, round the sun and near cloud, and all but
+// gone in the deep sky overhead, where a dot to every cell was a grid laid over the picture. The brightness between
+// which they come up, how bright they are drawn at either end of it, and how much of the colour is behind them there.
+const vec2 PALE = vec2(.3, .8), DOTS = vec2(1.02, 1.24), AIR = vec2(.95, .9);
 // how the eye set for the dusk brings up dim ground (below)
 const float CAP = .04, DEEP = .625, PAST = .03;
 layout(location = 0) out vec4 o0;
@@ -3691,6 +3702,21 @@ void main() {
   edge *= streak ? 1. : 1. - EDGE_FAR * nearest;
   // (not the surf's white, which has no colour behind its marks to carry its light: below)
   float tone01 = pow(clamp(mean / uInk, 0., 1.), uLift[m]) * (sky || m == ${FOAM} ? 1. : mix(1., FAR_TONE, centre.b));
+  // Rock, snow and ice go by the light on the ground about the cell and not by the cell's own, so that what shows is
+  // the lie of the land and its shadows: their grain, finer than that, crossed from one character to the next and back
+  // at every pace. (Only the same ground, about as far off: not what stands in front of it or behind.)
+  if (uWait[m].y > 0.) {
+    float sum = 0., n = 0., here = metres(centre.b);
+    for (int y = -ABOUT.y; y <= ABOUT.y; y++) for (int x = -ABOUT.x; x <= ABOUT.x; x++) {
+      ivec2 at = clamp(ivec2(cell) + ivec2(x, y), ivec2(0), ivec2(uGrid) - 1);
+      vec4 there = texelFetch(uInfo, at * per + per / 2, 0);
+      float away = metres(there.b);
+      if (int(there.r * 255. + .5) != m || max(here, away) > 1.6 * min(here, away) + .5) continue;
+      sum += min(1., pow(dot(textureLod(uScene, (vec2(at) + .5) / uGrid, 0.).rgb, vec3(.299, .587, .114)), 1.5) * 1.15);
+      n++;
+    }
+    if (n > 0.) tone01 = sum / n * mix(1., FAR_TONE, centre.b);
+  }
   // Where the surf's white fills the cell, as white all over as at its whitest, it takes its heavier mark however dim it
   // is: by brightness alone, in low light it was all ticks, in rows, and the whole of a line was drawn as its thin ends
   // are. (Only where it is that even: a line runs through a cell in a few frames, and a looser rule turns its marks over
@@ -3731,6 +3757,9 @@ void main() {
   // the noise spans a whole step between characters, so one character gives way to the next through a
   // stipple of the two, not along a line
   int level = int(clamp(tone01 + dither * (sky ? .08 : DITHER) * smoothstep(0., .05, tone01), 0., 1.) * 15. + .5);
+  // (rock, snow and ice keep the character before it until there is as much light as this one waits for: WAIT)
+  int heldAt = int(uWait[m].x * 15.);
+  if (level > heldAt && tone01 + dither * DITHER < uWait[m].y) level = heldAt;
   int tone = int(texelFetch(uTables, ivec2(level, 2 + m), 0).r * 255. + .5), glyph = tone;
   float best = 1e9;
   for (int i = 0; i < uCount; i++) {
@@ -3752,7 +3781,8 @@ void main() {
   fg /= w;
   // ink covers a fraction of the cell, so it is drawn brighter than the scene: a little inside
   // a surface, where it is only texture, and a lot along an edge, where it is the outline
-  fg = max(mix(vec3(dot(fg, vec3(.299, .587, .114))), fg, 1.2), 0.) * mix(uGain[m], 2., edge);
+  float airy = m == ${SKY} ? smoothstep(PALE.x, PALE.y, tone01) : 0.;   // how pale the open sky is here
+  fg = max(mix(vec3(dot(fg, vec3(.299, .587, .114))), fg, 1.2), 0.) * mix(m == ${SKY} ? mix(DOTS.x, DOTS.y, airy) : uGain[m], 2., edge);
   fg /= max(1., max(fg.r, max(fg.g, fg.b)));
 
   // Outlines. Within 40 m or so a cell draws the line where what it holds changes: the edge of a thing against what
@@ -3877,7 +3907,7 @@ void main() {
   o0 = vec4(fg, float(glyph) / 255.);
   // lighter characters carry less of the brightness, so far off the colour behind them carries more
   // (space behind a star stays black; behind the ring's thin edge it takes the ring's light as it falls off)
-  float back = sky ? uBack[m] : mix(uBack[m], max(uBack[m], .9), centre.b);
+  float back = m == ${SKY} ? mix(AIR.x, AIR.y, airy) : sky ? uBack[m] : mix(uBack[m], max(uBack[m], .9), centre.b);
   vec3 under = m == ${VOID} && ring == 0. ? dark : avg;
   // The surf's white is its marks alone, over the colour of what it lies on. Behind the character of a cell it only
   // partly covers is the colour of the cell's samples it leaves clear. Behind a mark of the white itself is the mean of
@@ -4159,6 +4189,7 @@ function buildAtlas() {
   }
   view.ink = Math.max(...mean);   // the densest glyph is the top of the brightness scale
   view.grain = RAMPS.map(() => [SEEN, 1]);
+  view.wait = RAMPS.map(() => [0, 0]);
   RAMPS.forEach((chars, m) => {
     const row = (2 + m) * tw * 4;
     // The sea's heaviest character, =, has two fifths of the ink of the densest glyph: scaled against that, all
@@ -4181,6 +4212,17 @@ function buildAtlas() {
     // its dim ground up to; and where they first go past a blank and a dot (CELLS)
     for (let level = 1; level <= SEEN * 15; level++) if (data[row + level * 4] !== data[row + level * 4 - 4]) view.grain[m][0] = (level - .5) / 15;
     for (let level = 15; level > 0; level--) if (!' .'.includes(GLYPHS[data[row + level * 4]])) view.grain[m][1] = (level - .5) / 15;
+    // where the character that shows the light would take over by its ink on rock, snow and ice, and where it does
+    // (WAIT). It is the last to come in up to the middle of the scale: found by its place and not by name, because
+    // which of + and * is the heavier depends on the size they are drawn at. The eye set for the dusk opens to where
+    // it does.
+    if (WAIT[m]) {
+      let at = 8;
+      while (at > 1 && data[row + at * 4] === data[row + at * 4 - 4]) at--;
+      const from = (at - .5) / 15;
+      view.wait[m] = [from, from + WAIT[m]];
+      view.grain[m][0] = from + WAIT[m];
+    }
     // (the ring has no upright stroke: across a ringlet's border, which runs level, it would stand as a bar)
     // (nor does foam take the sea's long strokes, - and ~, along its edges, or stand a bar at the end of a streak, or
     // a row of brackets where the front of a wave steps from one row of the picture to the next; nor does the sea
@@ -7528,6 +7570,7 @@ function drawScene() {
   gl.uniform1fv(u.uGain, GAIN);
   gl.uniform1fv(u.uLift, LIFT);
   gl.uniform2fv(u.uGrain, view.grain.flat());
+  gl.uniform2fv(u.uWait, view.wait.flat());
   gl.uniform1i(u.uFlakes, 14);
   gl.uniform3i(u.uFlakeChars, GLYPHS.indexOf("'"), GLYPHS.indexOf('*'), GLYPHS.indexOf(','));
   gl.uniform2f(u.uTreeFade, reach * .66, reach);

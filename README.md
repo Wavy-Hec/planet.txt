@@ -279,6 +279,12 @@ Three things keep the picture steady.
   water of the surf has marks of its own (`'` `:`), drawn over the colour of the sea it lies on, so
   it is white only where its marks are. Far ground gets lighter characters than near ground, and
   one character gives way to the next through a stipple of the two.
+- On rock, snow and ice the character that shows the light waits for more of it than its ink alone
+  would ask, or all their ground in daylight would take it, one even field. So a slope in the sun
+  stands apart from one in shade. It goes by the light over the cells around, not by each cell's own,
+  because the grain of the ground would cross that step at every pace and flicker.
+- The open sky's dots go by how pale the air behind them is: clear low down, round the sun and beside
+  cloud, and all but gone in the deep sky overhead, where they would lay a grid over the picture.
 
 The height map is too coarse for anything small. So the lander, the things to find and the
 dozen trees nearest you are drawn as real shapes, signed distance functions marched in the same shader. Each tree
