@@ -429,6 +429,11 @@ function design(seed) {
   // point of the night sky.
   const me = mulberry(hashStr(seed + ' meteors'));
   planet.meteors = K.atmo > 0 && { every: 4, chance: .45, shower: me() < .3 && { every: 1.3, chance: .6, tilt: .3 + me() * .6, pole: me() < .5 ? 1 : -1 } };
+  // The clouds of every world are read out of the one noise (cloudAt() in the scene), each world at a place of
+  // its own in it: read at the same place, every world has the same clouds over the same side at the same hour.
+  // (The noise comes round again every 32 of its cells.) A random stream of its own.
+  const cl = mulberry(hashStr(seed + ' cloud'));
+  planet.cloudAt = [cl() * 32, cl() * 32, cl() * 32];
   // Mist on the wetter worlds, more on some than others: how thick it is, and how high its top is on
   // the whole, by the height of the plains
   const mi = mulberry(hashStr(seed + ' mist')), wet = { temperate: 1, ocean: .8, overgrown: 1.2, frozen: .35 }[K.label] || 0;
@@ -1489,6 +1494,7 @@ uniform vec4 uGiant, uGiantB;   // a giant planet in the sky: which way and how 
 uniform vec3 uGiantCol[3];   // the colours of its bands
 uniform vec3 uBeta, uShallow, uCloudCol, uRingN, uBeaconCol;
 uniform vec4 uSea, uCloud, uMoon;
+uniform vec3 uCloudAt;   // where in the noise this world's clouds are read (design() in the script)
 uniform vec4 uShip;   // where the ship is, and how it is seen: 0 not at all, 1 standing on its legs (up to 1.4 as its bell cools), 2 from inside (its shadow only), 3 in the air by itself
 uniform vec3 uRing;   // the ring's inner and outer radius, metres, and its alpha (0: no ring)
 uniform vec4 uSwell[3];   // the sea's swells: each one's way times 2 pi over its length, and how far through its cycle it is now
@@ -1997,10 +2003,27 @@ float stoneShade(vec3 p) {
 }
 
 // (the clouds drift on the sky's clock, so their shadows cross the land as fast as the sun goes over it)
+// The weather comes in systems. The clouds' shapes are bent by a slower, wider pattern, and the slowest layer of
+// that, the size of a continent and drifting with them, says where a system lies. Inside a system the cloud is as
+// thick as the world has it; between two the sky opens, until a fifth of it is cloud, so that from orbit the land
+// and the sea show there, and from the ground a heavy sky and an open one follow one another, a few minutes each.
+// (A world with less cloud than that has nothing to gather, and its sky is the same all round.)
 float cloudAt(vec3 d) {
-  vec3 q = d * uCloud.z + vec3(uDay * .006, 0., uDay * .004);
-  float w = fbm(q * .6 + 11.);
-  return smoothstep(uCloud.x, uCloud.x + .2, fbm(q + w * 1.4));
+  vec3 q = d * uCloud.z + uCloudAt + vec3(uDay * .006, 0., uDay * .004);
+  // (the bending pattern, layer by layer as fbm() adds them up, so that its first and slowest can be kept: lies)
+  vec3 p = q * .6 + 11.;
+  float lies = n3(p), w = .5 * lies, a = .25;
+  for (int i = 0; i < 3; i++) { p = p * 2.03 + 7.1; w += a * n3(p); a *= .5; }
+  w /= .9375;
+  float x = mix(max(uCloud.x, .5), uCloud.x, smoothstep(.3, .7, lies));
+  // The shapes themselves, layer by layer too. Where the slowest layer alone would close the sky it counts for no more
+  // than leaves the finer ones a say, so a great mass has lanes and bays through it where the sea shows, not one flat
+  // white middle.
+  p = q + w * 1.4;
+  float shape = .5 * min(n3(p), 1.875 * x - .25);
+  a = .25;
+  for (int i = 0; i < 3; i++) { p = p * 2.03 + 7.1; shape += a * n3(p); a *= .5; }
+  return smoothstep(x, x + .2, shape / .9375);
 }
 vec3 sunTint(float mu, float k) { return exp(-uBeta * uAtmo * .25 * k / max(mu + .15, .05)); }
 vec3 skyCol() { return uBeta / max(max(uBeta.r, uBeta.g), max(uBeta.b, 1e-6)) * uSkyLit; }
@@ -2312,6 +2335,15 @@ vec4 mist(vec3 ro, vec3 rd, float tEnd) {
   float when = max(smoothstep(0., -.35, mu) * mix(.45, 1., late), late * (1. - smoothstep(-.05, .45, mu)));
   float lie = smoothstep(.25, .6, n3(m * uR * .03 + vec3(uTime * .01, 0., uTime * .007)));   // in patches
   if (when * lie <= 0.) return vec4(0., 0., 0., 1.);
+  // It forms over ground that cools in the night, and not over the open sea: over the land, and out over the
+  // shallows as far as the sea is four metres deep. How much of the ray's way through it lies over such ground is
+  // read at three places along that way, so the mist on a beach thins toward the open water and has no edge.
+  if (uSea.a > .5) {
+    float land = 0.;
+    for (int k = 0; k < 3; k++) land += smoothstep(-4., -.5, textureLod(uHeight, ro + rd * mix(a, b, (float(k) + .5) / 3.), 0.).r);
+    lie *= land / 3.;
+    if (lie <= 0.) return vec4(0., 0., 0., 1.);
+  }
   float top = uMist.y * (.4 + 1.2 * n3(m * uR * .012 + 40.)), inside = 0.;
   for (int k = 0; k < 3; k++) {
     vec2 q = sphere(ro, rd, uR + top + float(k - 1));
@@ -7336,6 +7368,7 @@ function drawScene() {
   gl.uniform3fv(u.uAlong, p.swell ? p.swell.along.flat() : new Float32Array(6));
   gl.uniform3fv(u.uShallow, linear(hex(p.K.shallow)));
   gl.uniform4f(u.uCloud, p.cover, p.cloudAlt, p.cloudF, p.cover < 1 ? 1 : 0);
+  gl.uniform3fv(u.uCloudAt, p.cloudAt);
   gl.uniform3fv(u.uCloudCol, linear(hex(p.K.cloudCol)));
   const ring = p.ring;
   gl.uniform3f(u.uRing, ring ? ring.inner : 0, ring ? ring.outer : 0, ring ? ring.alpha : 0);
