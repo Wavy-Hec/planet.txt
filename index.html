@@ -486,6 +486,7 @@ function design(seed) {
 // point at d over sea floor z metres deep: how far through its cycle the last wave to get there is, 0 to 1, and
 // which wave it is.
 const SURF_Z = 5, SURF_C = 2.2;
+const DAYLINE = .13;   // how far the sun must stand up on the ground of the journal's portrait for its day side (as a sine)
 function surfAt(d, z, t = time) {
   const s = planet.swell, p = mul(d, planet.R);
   const ph = t / s.every % 256 - .12 * (Math.sin(dot(p, s.along[0])) + Math.sin(dot(p, s.along[1]))) - SURF_C * (Math.sqrt(SURF_Z) - Math.sqrt(Math.max(z, 0))) / s.every;
@@ -3971,10 +3972,28 @@ uniform sampler2D uScene, uC0, uC1, uGlow, uAtlas, uText, uFont;
 uniform vec2 uRes, uCell, uGrid, uAtlasGrid, uTextCell;
 uniform float uRaw;
 uniform vec3 uAccent, uBar, uDim;   // the interface's inks, from the world: its signal's colour, its darkest ground, a grey leaning to its land
-uniform vec3 uLand;   // the ground the chart and the journal lay their land on: the dim ink, a quarter as light
+// The disc the chart and the journal's portrait are drawn on (plot): the height of the ground under it, where on the
+// text's grid that lies (its corner, its size), the disc's middle and radii, the way its light comes from and how dark
+// its night side is, how light its open sea, its shallows and its land are as shares of the dim ink, what its sea is
+// (0 none, 1 water, 2 lava), and whether black or the picture is behind it
+uniform sampler2D uPlot;
+uniform vec4 uPlotAt, uDisc, uLight;
+uniform vec3 uTones;
+uniform vec2 uSea;
 out vec4 o;
 
 float ink(sampler2D atlas, int g, vec2 f) { return textureLod(atlas, (vec2(float(g % 16), float(g / 16)) + f) / uAtlasGrid, 0.).r; }
+
+// the disc at a point of the text's grid: areas of flat ink with clean edges, as a printed chart has them
+vec4 disc(vec2 at) {
+  vec2 q = (at - uDisc.xy) / uDisc.zw;
+  float r = dot(q, q);
+  if (r > 1.) return vec4(0.);
+  float h = textureLod(uPlot, (at - uPlotAt.xy) / uPlotAt.zw, 0.).r;
+  float k = uSea.x < .5 || h >= 0. ? uTones.z : uSea.x < 1.5 && h > -${SURF_Z.toFixed(1)} ? uTones.y : uTones.x;
+  if (dot(vec3(q.x, -q.y, sqrt(1. - r)), uLight.xyz) < ${DAYLINE}) k *= uLight.w;
+  return vec4(uDim * k, 1.);
+}
 
 void main() {
   vec2 px = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
@@ -3983,17 +4002,24 @@ void main() {
   vec2 uv = vec2(cf.x, uGrid.y - cf.y) / uGrid;
 
   // interface text, on its own grid. styles: 1 plain, 2 dim, 3 status bar, 4 highlighted block, 5 accent, 6 dim on the bar, 7 accent on the bar, 8 faint;
-  // and LAND (16) added to one of them, the same ink laid on the land's ground in place of its own
+  // and DISC (16) added to one of them, the same ink laid on the disc in place of its own ground
   vec2 tf = px / uTextCell;
   ivec2 tx = ivec2(texelFetch(uText, ivec2(tf), 0).rg * 255. + .5);
+  vec4 over = vec4(0.);   // what is drawn over the picture, and how much of it that covers
   if (tx.y > 0) {
     int s = tx.y % 16;
     vec3 fg = s == 8 ? vec3(.2) : s == 2 || s == 6 ? uDim : s == 4 ? vec3(0.) : s == 5 || s == 7 ? uAccent : vec3(.9);
-    vec3 bg = tx.y >= 16 ? uLand : s == 4 ? uAccent : s == 3 || s >= 6 ? uBar : vec3(0.);
-    o = vec4(mix(bg, fg, ink(uFont, tx.x, fract(tf))), 1.);
-    return;
+    if (tx.y < 16) {
+      vec3 bg = s == 4 ? uAccent : s == 3 || s >= 6 ? uBar : vec3(0.);
+      o = vec4(mix(bg, fg, ink(uFont, tx.x, fract(tf))), 1.);
+      return;
+    }
+    // (nine points to a pixel, so its edges are smooth; round it, where it covers a character in part, is what is behind)
+    for (int i = 0; i < 9; i++) over += disc(tf + (vec2(i % 3, i / 3) - 1.) / (3. * uTextCell)) / 9.;
+    over = mix(vec4(over.rgb, max(over.a, uSea.y)), vec4(fg, 1.), ink(uFont, tx.x, fract(tf)));
+    if (over.a > .998) { o = vec4(over.rgb, 1.); return; }
   }
-  if (uRaw > .5) { o = vec4(textureLod(uScene, uv, 0.).rgb, 1.); return; }
+  if (uRaw > .5) { o = vec4(textureLod(uScene, uv, 0.).rgb * (1. - over.a) + over.rgb, 1.); return; }
   vec4 a = texelFetch(uC0, ci, 0);
   // the colour behind the characters is blended between cell centres, so it has no steps (and its alpha, the cell's own,
   // is what the ink is divided by: CELLS. It is never under .5 there, and before the first cells are drawn it is 0)
@@ -4007,7 +4033,7 @@ void main() {
   col += bl / (1. + 1.5 * bl);
   // half a step of noise breaks up the banding a smooth 8-bit gradient would show
   col += (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))) - .5) / 255.;
-  o = vec4(col, 1.);
+  o = vec4(col * (1. - over.a) + over.rgb, 1.);
 }`;
 
 // The grain the scene's noise is made of (n3() there): 32 cubed random bytes, the same every time. The script
@@ -4073,6 +4099,7 @@ texture(14, gl.TEXTURE_2D, gl.NEAREST);                      // snowflakes, by c
 snow.tex = new Uint8Array(4);                                // so it is filled in again at the size of the grid
 texture(15, gl.TEXTURE_2D, gl.NEAREST);                      // interface font
 texture(17, gl.TEXTURE_2D, gl.LINEAR);                       // the ring across its width
+texture(20, gl.TEXTURE_2D, gl.LINEAR);                       // the ground under the chart's disc, or the journal's
 gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
 gl.activeTexture(gl.TEXTURE3);
 gl.texImage3D(gl.TEXTURE_3D, 0, gl.R8, 32, 32, 32, 0, gl.RED, gl.UNSIGNED_BYTE, GRAIN);
@@ -5708,7 +5735,7 @@ if (touched) showPads();
 function journalRow(t) {
   if (!ui.journal || mode === 'loading') return null;
   const k = gl.drawingBufferWidth / innerWidth, x = Math.floor(t.clientX * k / tgrid.cw), y = Math.floor(t.clientY * k / tgrid.ch), row = journalRows.find(r => r[0] === y);
-  return row && x >= 2 && x < row[2] ? row[1] : null;
+  return row && x >= row[2] && x < row[3] ? row[1] : null;
 }
 canvas.addEventListener('touchstart', e => {
   if (!touched) { touched = true; showPads(); }
@@ -7594,6 +7621,11 @@ function drawScreen() {
   const { cols, rows, cw, ch } = view, u = final.u;
   gl.activeTexture(gl.TEXTURE13);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, tgrid.cols, tgrid.rows, 0, gl.RG, gl.UNSIGNED_BYTE, text);
+  if (plot.z) {
+    gl.activeTexture(gl.TEXTURE20);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, plot.w, plot.h, 0, gl.RED, gl.FLOAT, plot.z);
+    plot.z = null;   // (until it is drawn again)
+  }
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
   gl.useProgram(final.p);
@@ -7606,7 +7638,9 @@ function drawScreen() {
   gl.uniform1f(u.uRaw, view.raw ? 1 : 0);
   const ink = planet.ink || { accent: [.85, .85, .8], bar: [.085, .085, .085], dim: [.46, .46, .46] };
   gl.uniform3fv(u.uAccent, ink.accent); gl.uniform3fv(u.uBar, ink.bar); gl.uniform3fv(u.uDim, ink.dim);
-  gl.uniform3fv(u.uLand, ink.dim.map(v => v * LAND_INK));
+  gl.uniform1i(u.uPlot, 20);
+  gl.uniform4fv(u.uPlotAt, plot.at); gl.uniform4fv(u.uDisc, plot.disc); gl.uniform4fv(u.uLight, plot.light); gl.uniform3fv(u.uTones, TONES);
+  gl.uniform2f(u.uSea, planet.sea || 0, plot.behind);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
 
@@ -7733,64 +7767,62 @@ function journalLines() {
 }
 // The page of the world the journal is open on: its portrait, and beside it (side), or under it on a narrow screen,
 // its name and kind and the lines said. It is drawn from column x and row y, w characters across, in no more than
-// room rows, and takes as many rows as it returns, a blank one under it with them. A portrait has room for 17 rows at
-// most and 7 at the least, or is left out; beside one 17 rows high the lines start 31 characters in.
-function journalPage(x, y, w, room, said, side) {
-  const p = planet;
+// room rows. The list of worlds, rest rows of it and as wide as wide, goes under the lines beside the portrait where
+// there is room, and under the page where there is not. It returns the row and the column the list starts at and the row
+// under it all. A portrait has room for 17 rows at most and 7 at the least, or is left out.
+function journalPage(x, y, w, room, said, side, rest, wide) {
   // (the lines keep a character clear of the page's edge, and of the screen's; one that takes more than a line goes on
   // under itself two characters in, so where one ends and the next begins shows)
-  const edge = Math.min(x + w, Math.floor(gl.drawingBufferWidth / tgrid.cw)) - 1, across = side ? edge - x - 31 : edge - x - 1;
-  const lines = said.flatMap(l => (l.length <= across ? [l] : wrap(l, across - 2).map((s, i) => (i ? `  ${s}` : s))));
-  const ry = Math.min(8, Math.floor(((side ? room : room - 3 - lines.length) - 2) / 2)), P = ry >= 3 ? portraitOf(ry) : null;
-  const h = Math.min(room, (P ? (side ? Math.max(2 * ry + 1, 2 + lines.length) : 2 * ry + 4 + lines.length) : 2 + lines.length) + 1);
-  if (h < 2) return 0;
+  const p = planet, edge = Math.min(x + w, Math.floor(gl.drawingBufferWidth / tgrid.cw)) - 1;
+  const fit = rows => { const ry = Math.min(8, Math.floor((rows - 2) / 2)); return ry < 3 ? 0 : ry; }, inset = ry => (ry ? 2 * halfWide(ry) + 5 : 1);
+  const laid = across => said.flatMap(l => (l.length <= across ? [l] : wrap(l, across - 2).map((s, i) => (i ? `  ${s}` : s))));
+  let ry = side ? fit(room) : 0, lines = laid(edge - x - inset(ry));
+  const text = 2 + lines.length + (lines.length ? 1 : 0), beside = ry > 0 && wide <= edge - x - inset(ry) && text + rest <= room;
+  if (!beside) {
+    if (side) lines = laid(edge - x - inset(ry = fit(room - rest))); else ry = fit(room - rest - 3 - lines.length);
+  }
+  const page = beside ? room : room - rest, tall = 2 * ry + 1, P = ry ? portraitOf(ry) : null;
+  const h = Math.min(page, 1 + (beside ? Math.max(tall, text + rest) : !P ? 2 + lines.length : side ? Math.max(tall, 2 + lines.length) : tall + 3 + lines.length));
+  const tx = x + (side ? inset(ry) : 1), ty = P && !side ? y + tall + 1 : y;
+  if (h < 2) return [y, x + 1, y];
   for (let k = 0; k < h; k++) put(x, y + k, ' '.repeat(w), 2);
   if (P) drawPortrait(P, x + 1 + P.X, y + ry);
-  const tx = P && side ? x + 2 * P.X + 5 : x + 1, ty = P && !side ? y + 2 * ry + 2 : y;
   put(tx, ty, p.name, 1);
   put(tx + p.name.length + 3, ty, p.K.label, 2);
-  lines.forEach((l, k) => { if (ty + 2 + k < y + h - 1) put(tx, ty + 2 + k, l, 2); });
-  return h;
+  lines.forEach((l, k) => { if (ty + 2 + k < y + h - (beside ? 0 : 1)) put(tx, ty + 2 + k, l, 2); });
+  return beside ? [ty + text, tx, y + h] : [y + h, x + 1, y + h];
 }
-let journalRows = [];   // the journal's rows of worlds as last drawn: the row, its key, and the column it ends at
-// The journal's portrait of a world: a small disc of its land and sea, seen from over its first signal so there is
-// land in the middle, and lit from the upper left, as the tab's icon is (drawIcon()), in the chart's ground. Each
-// character's height is the mean of three by three soundings. Worked out once for a world and a size.
+let journalRows = [];   // the journal's rows of worlds as last drawn: the row, its key, and the columns it starts and ends at
+// The journal's portrait of a world: a small globe of its land and sea, seen from over its first signal so there is
+// land in the middle, and lit from the upper left, as the tab's icon is (drawIcon()), drawn as the chart is, with three
+// by three soundings to a character. Worked out once for a world and a size.
+const PORTRAIT_SUN = norm([-.5, .5, .7]);
 let portrait = null;
 function portraitOf(ry) {
-  const p = planet, rx = ry * tgrid.ch / tgrid.cw;
-  if (portrait && portrait.seed === p.seed && portrait.ry === ry && portrait.rx === rx) return portrait;
-  const X = Math.ceil(rx), sun = norm([-.5, .5, .7]), inside = (i, j) => Math.hypot(i / (rx + .5), j / (ry + .5)) <= 1;
-  const z = p.beacons.length ? p.beacons[0].dir : [0, 0, 1], x = norm(cross(Math.abs(z[1]) < .9 ? [0, 1, 0] : [1, 0, 0], z)), y = cross(z, x);
-  const cells = [], h = [], lit = [];
-  for (let j = -ry; j <= ry; j++) for (let i = -X; i <= X; i++) {
-    if (!inside(i, j)) continue;
-    const u = i / (rx + .5), v = -j / (ry + .5);
-    let s = 0, n = 0;
-    for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) {
-      const su = (i + a / 3) / (rx + .5), sv = -(j + b / 3) / (ry + .5), q = su * su + sv * sv;
-      if (q > 1) continue;
-      s += heightAt(norm(add(add(mul(x, su), mul(y, sv)), mul(z, Math.sqrt(1 - q)))));
-      n++;
-    }
-    // (and whether it is on the disc's round)
-    cells.push([i, j, !inside(i - 1, j) || !inside(i + 1, j) || !inside(i, j - 1) || !inside(i, j + 1)]);
-    h.push(s / n);
-    lit.push(Math.max(u * sun[0] + v * sun[1] + Math.sqrt(Math.max(0, 1 - u * u - v * v)) * sun[2], 0) * 1.2 + .04);
-  }
-  portrait = { seed: p.seed, ry, rx, X, cells, lit, ground: groundOf(h, nearBy(cells)) };
+  const p = planet;
+  if (portrait && portrait.seed === p.seed && portrait.D.ry === ry && portrait.D.RX === (ry + .5) * tgrid.ch / tgrid.cw) return portrait;
+  const D = discOf(ry, 3), z = p.beacons.length ? p.beacons[0].dir : [0, 0, 1], x = norm(cross(Math.abs(z[1]) < .9 ? [0, 1, 0] : [1, 0, 0], z)), y = cross(z, x);
+  D.each((u, v, n) => {
+    // (past its edge the ground at the edge carries on, so the edge is clean)
+    const r = Math.max(Math.hypot(u, v), 1), a = u / r, b = -v / r;
+    D.z[n] = heightAt(norm(add(add(mul(x, a), mul(y, b)), mul(z, Math.sqrt(Math.max(0, 1 - a * a - b * b))))));
+  });
+  const lit = D.cells.map(([i, j]) => {
+    const u = i / D.RX, v = -j / D.RY;
+    return Math.max(u * PORTRAIT_SUN[0] + v * PORTRAIT_SUN[1] + Math.sqrt(Math.max(0, 1 - u * u - v * v)) * PORTRAIT_SUN[2], 0);
+  });
+  D.plot();
+  portrait = { seed: p.seed, D, lit, X: D.X, ground: groundOf(D.h, nearBy(D.cells)) };
   return portrait;
 }
-// The portrait is drawn in the chart's ground where the sun reaches it (lit: as the icon has it), its mountains in
-// the light ink where the sun stands well up on them; the night side is left dark. Where the disc's round on the lit
-// side is open sea, a dot to a character of it draws the round.
+// The portrait is drawn as the chart is, its hills and mountains where the sun reaches them, the mountains in the light
+// ink where it stands well up on them. The night side is the same ground in darker inks, so the disc keeps its round.
 function drawPortrait(P, x0, y0) {
-  P.cells.forEach(([i, j, round], n) => {
-    const g = P.ground[n], lit = P.lit[n];
-    if (lit < .2) return;
-    if (g > 1) put(x0 + i, y0 + j, GROUND[g], g === 4 && lit >= .55 ? LAND + 1 : GROUND_INK[g]);
-    else if (g === 1 || round) put(x0 + i, y0 + j, g === 1 ? GROUND[1] : '.', 2);
+  P.D.cells.forEach(([i, j, on, dry], n) => {
+    const g = on && dry && P.lit[n] > DAYLINE + .1 ? P.ground[n] : 0;
+    put(x0 + i, y0 + j, GROUND[g], DISC + (g === 3 && P.lit[n] >= .43 ? 1 : 2));
   });
+  P.D.lay(x0, y0, [...PORTRAIT_SUN, NIGHT], 1);
 }
 
 function drawText() {
@@ -7848,21 +7880,21 @@ function drawText() {
     const rows = list.slice(0, 9).map((w, i) => [`${i + 1}`, `${w.name.padEnd(15)} ${kind(w)}${w.found === w.of ? 'surveyed' : `${w.found} of ${w.of}`}${w.finds ? `, ${count(w.finds, 'find')}` : ''}`]);
     rows.push(['t', "today's world"]);
     const about = !list.length ? 'nothing found yet' : `${count(list.length, 'world')}, ${done} surveyed. ${touched ? 'tap one to go back' : 'a number goes back to one'}`;
-    // The page of this world first, the list of them under it: on a screen wide enough the page's lines beside its
-    // portrait, as wide as the longest of them wants where there is room; on a narrow one under it, the page as wide
-    // as the screen, and the foot on two lines if it is too long for one; and nothing under the status line or the
-    // touch buttons
-    const said = journalLines(), side = cols >= 80, longest = Math.max(p.name.length + 3 + p.K.label.length, ...said.map(l => l.length));
-    const width = Math.max(Math.min(about.length - 3, cols - 9), ...rows.map(r => r[1].length), side ? Math.min(cols - 8, 32 + longest) - 4 : cols - 9) + 1;
-    const foot = wrap(about, width + 2);
-    put(2, top, ` ${'journal'.padEnd(width + 3)}`, 1);
-    const y = top + 1 + journalPage(2, top + 1, width + 4, Math.min(bar, ui.padRow) - top - rows.length - foot.length - 1, said, side);
-    journalRows = rows.map(([k], i) => [y + i, k, 2 + width + 4]);
+    // The page of this world first, and the list of them: on a screen wide enough beside its portrait, as wide as the
+    // longest line wants where there is room; on a narrow one under it, the page as wide as the screen, and the foot on
+    // two lines if it is too long for one; and nothing under the status line or the touch buttons
+    const said = journalLines(), side = cols >= 80, inset = 2 * halfWide(8) + 5, most = 3 + Math.max(...rows.map(r => r[1].length));
+    const w = side ? Math.min(cols - 4, inset + 1 + Math.max(most, about.length, p.name.length + 3 + p.K.label.length, ...said.map(l => l.length))) : Math.max(cols - 4, most + 2);
+    const foot = wrap(about, w - 3 - (side ? inset : 0));
+    put(2, top, ` ${'journal'.padEnd(w - 1)}`, 1);
+    const [y, x, end] = journalPage(2, top + 1, w, Math.min(bar, ui.padRow) - top - 1, said, side, rows.length + foot.length, most);
+    if (y === end) for (let i = 0; i < rows.length + foot.length; i++) put(2, y + i, ' '.repeat(w), 2);
+    journalRows = rows.map(([k], i) => [y + i, k, x - 1, 2 + w]);
     rows.forEach(([k, what], i) => {
-      put(2, y + i, ` ${k} `, 1);
-      put(5, y + i, ` ${what.padEnd(width)}`, 2);
+      put(x, y + i, k, 1);
+      put(x + 3, y + i, what, 2);
     });
-    foot.forEach((l, i) => put(2, y + rows.length + i, ` ${l.padEnd(width + 3)}`, 2));
+    foot.forEach((l, i) => put(x, y + rows.length + i, l, 2));
   }
   // The touch buttons: a block of the bar's colour with the label in it, drawn over the place each one is,
   // in the accent while it is held
@@ -8099,37 +8131,92 @@ function lineAhead(n) {
 // NEAR), so the ground you can walk to takes up a fair part of the disk and the far side is not stretched
 // over most of it.
 const NEAR = .6;
-// The chart and the journal's portrait of a world draw the ground alike, as one hand would. Each character has a
-// height of its own, the mean of its soundings, and is classed by the mean height round it (nearBy(), groundOf()), so
-// the land reads as areas with clean edges and not as one sounding a character. The land is laid on a ground of its
-// own (LAND: the dim ink at LAND_INK of its lightness, the same on every world); on it the lowland is left plain, the
-// hills are dotted and the mountains marked, in the dim ink. The sea is left black, but for its shallows next to the
-// shore, a dash where it is less than SURF_Z deep and the surf stands up. A sea of lava has none. GROUND and
-// GROUND_INK: the character and the style of open sea, shallows, lowland, hills and mountains.
-const LAND = 16, LAND_INK = .27;
-const GROUND = [' ', '-', ' ', '.', '^'], GROUND_INK = [2, 2, LAND + 2, LAND + 2, LAND + 2];
-// For each character of a disk laid out as cells ([x, y, ...] each): the characters round it and how much each counts
-// (from[k] to from[k + 1] in idx and wt: two either way and one up and down, the nearer counting more, so about as far
-// up as across on the screen), and the characters next to it (touch); with room for groundOf() to work in.
+// The chart and the journal's portrait of a world draw the ground alike, as one hand would, on a disc of the
+// interface's own (DISC, added to a character's ink, lays it on the disc: disc() in FINAL). The land is one flat ink,
+// the dim one at TONES of its lightness, and the sea another, darker, with its shallows, where it is less than SURF_Z
+// deep and the surf stands up, between the two. Their edges are where the ground itself crosses the level of the sea,
+// not the edges of the characters. On the land the lowland is left plain, the hills are dotted and the mountains marked:
+// each character has a height of its own, the mean of its soundings, and is classed by the mean height round it
+// (nearBy(), groundOf()), so the land reads as areas. A character the sea comes into has no mark.
+const DISC = 16, TONES = [.1, .19, .34], NIGHT = .38;
+const GROUND = [' ', ' ', '.', '^'];   // sea, lowland, hills, mountains
+const plot = { z: null, w: 1, h: 1, at: [0, 0, 1, 1], disc: [0, 0, 1, 1], light: [0, 0, 0, 1], behind: 0 };   // the disc being drawn, as FINAL takes it
+// A disc ry rows high either side of its middle, with S by S soundings to a character. cells: every character it
+// touches, [x, y, whether it is all on the disc, whether it is all land]; z: the soundings' heights, which
+// each(what) calls what(u, v, n) for, u and v its place on the disc (1 at its edge); h: the characters' mean heights.
+// plot() works out the rest from z; lay() sets the disc to be drawn with its middle at the character x0, y0.
+const halfWide = ry => Math.ceil((ry + .5) * tgrid.ch / tgrid.cw - .5);   // how many characters a disc ry rows high reaches either side of its middle
+function discOf(ry, S) {
+  const RY = ry + .5, RX = RY * tgrid.ch / tgrid.cw, X = halfWide(ry), w = (2 * X + 1) * S, h = (2 * ry + 1) * S;
+  const cells = [], z = new Float32Array(w * h);
+  for (let y = -ry; y <= ry; y++) for (let x = -X; x <= X; x++) {
+    if (Math.hypot(Math.max(Math.abs(x) - .5, 0) / RX, Math.max(Math.abs(y) - .5, 0) / RY) < 1) cells.push([x, y, Math.hypot((Math.abs(x) + .5) / RX, (Math.abs(y) + .4) / RY) <= 1, true]);
+  }
+  const D = { ry, RX, RY, X, cells, z, h: new Float32Array(cells.length) }, fine = finer(w, h);
+  D.each = what => { for (let j = 0, n = 0; j < h; j++) for (let i = 0; i < w; i++, n++) what(((i + .5) / S - X - .5) / RX, ((j + .5) / S - RY) / RY, n); };
+  D.plot = () => {
+    cells.forEach((c, k) => {
+      let sum = 0, low = Infinity;
+      for (let b = 0; b < S; b++) for (let a = 0; a < S; a++) { const v = z[((c[1] + ry) * S + b) * w + (c[0] + X) * S + a]; sum += v; low = Math.min(low, v); }
+      D.h[k] = sum / S / S;
+      c[3] = !planet.sea || low >= 0;
+    });
+    D.drawn = fine(z);
+  };
+  D.lay = (x0, y0, light, behind) => Object.assign(plot, { ...D.drawn, at: [x0 - X, y0 - ry, 2 * X + 1, 2 * ry + 1], disc: [x0 + .5, y0 + .5, RX, RY], light, behind });
+  return D;
+}
+// A disc's soundings drawn finer, FINER to each across and down, on curves through them (Catmull and Rom's), so the
+// edges cut from them run smooth. Heights past LIMIT either way count as that much: it is the ground near the sea's
+// level that says where the shore runs, not how high the cliff behind it is. finer(w, h) lays out the work for a disc of
+// w by h soundings, and what it returns does it, over the same room each time.
+const FINER = 2, LIMIT = 8;
+function finer(w, h) {
+  // for each of the finer points along n soundings, the four it lies among and how much each counts
+  const along = n => {
+    const at = new Int32Array(n * FINER * 4), by = new Float32Array(n * FINER * 4);
+    for (let i = 0; i < n * FINER; i++) {
+      const t = (i + .5) / FINER - .5, b = Math.floor(t), f = t - b;
+      [(-f + 2 * f * f - f * f * f) / 2, (2 - 5 * f * f + 3 * f * f * f) / 2, (f + 4 * f * f - 3 * f * f * f) / 2, (f * f * f - f * f) / 2].forEach((v, k) => {
+        at[i * 4 + k] = clamp(b + k - 1, 0, n - 1);
+        by[i * 4 + k] = v;
+      });
+    }
+    return [at, by];
+  };
+  const W = w * FINER, H = h * FINER, cut = new Float32Array(w * h), across = new Float32Array(W * h), out = new Float32Array(W * H), [ax, bx] = along(w), [ay, by] = along(h);
+  return z => {
+    for (let n = 0; n < cut.length; n++) cut[n] = z[n] > LIMIT ? LIMIT : z[n] < -LIMIT ? -LIMIT : z[n];
+    for (let y = 0, n = 0; y < h; y++) {
+      const o = y * w;
+      for (let i = 0; i < W * 4; i += 4) across[n++] = cut[o + ax[i]] * bx[i] + cut[o + ax[i + 1]] * bx[i + 1] + cut[o + ax[i + 2]] * bx[i + 2] + cut[o + ax[i + 3]] * bx[i + 3];
+    }
+    for (let y = 0, n = 0; y < H * 4; y += 4) {
+      const p = ay[y] * W, q = ay[y + 1] * W, r = ay[y + 2] * W, s = ay[y + 3] * W, a = by[y], b = by[y + 1], c = by[y + 2], d = by[y + 3];
+      for (let x = 0; x < W; x++) out[n++] = across[p + x] * a + across[q + x] * b + across[r + x] * c + across[s + x] * d;
+    }
+    return { z: out, w: W, h: H };
+  };
+}
+// For each character of a disc (cells): the characters round it and how much each counts (from[k] to from[k + 1] in
+// idx and wt: two either way and one up and down, the nearer counting more, so about as far up as across on the
+// screen); with room for groundOf() to work in.
 function nearBy(cells) {
-  const at = new Map(cells.map(([x, y], n) => [x * 4096 + y, n])), n = cells.length, from = new Int32Array(n + 1), idx = [], wt = [], touch = [];
+  const at = new Map(cells.map(([x, y], n) => [x * 4096 + y, n])), n = cells.length, from = new Int32Array(n + 1), idx = [], wt = [];
   cells.forEach(([x, y], k) => {
-    const t = [];
     from[k] = idx.length;
     for (let j = -1; j <= 1; j++) for (let i = -2; i <= 2; i++) {
       const m = at.get((x + i) * 4096 + y + j);
       if (m === undefined) continue;
       idx.push(m); wt.push((3 - Math.abs(i)) * (2 - Math.abs(j)));
-      if (Math.abs(i) < 2 && (i || j)) t.push(m);
     }
-    touch.push(t);
   });
   from[n] = idx.length;
-  return { from, idx: Int32Array.from(idx), wt: Float32Array.from(wt), touch, mean: new Float32Array(n), land: new Float32Array(n), ground: new Uint8Array(n) };
+  return { from, idx: Int32Array.from(idx), wt: Float32Array.from(wt), mean: new Float32Array(n), land: new Float32Array(n), ground: new Uint8Array(n) };
 }
-// The ground of each character from the heights h: 0 open sea, 1 shallows, 2 lowland, 3 hills, 4 mountains. The land
-// drawn is parted by the mean height round each character: lowland its lower half, mountains its highest tenth, at the
-// heights that part it (settle() may hold them back from the land drawn now).
+// The ground of each character from the heights h: 0 sea, 1 lowland, 2 hills, 3 mountains. The land drawn is parted by
+// the mean height round each character: lowland its lower half, mountains its highest tenth, at the heights that part
+// it (settle() may hold them back from the land drawn now).
 function groundOf(h, round, settle = parts => parts) {
   const p = planet, n = h.length, { from, idx, wt, mean: m, land, ground } = round, wet = k => p.sea && h[k] < 0;
   let count = 0;
@@ -8140,56 +8227,51 @@ function groundOf(h, round, settle = parts => parts) {
     if (!wet(k)) land[count++] = m[k];
   }
   const sorted = land.subarray(0, count).sort(), [lo, hi] = settle([sorted[count >> 1], sorted[Math.floor(count * .9)]]);
-  for (let k = 0; k < n; k++) ground[k] = wet(k) ? (p.sea === 1 && h[k] > -SURF_Z && round.touch[k].some(j => !wet(j)) ? 1 : 0) : m[k] < lo ? 2 : m[k] < hi ? 3 : 4;
+  for (let k = 0; k < n; k++) ground[k] = wet(k) ? 0 : m[k] < lo ? 1 : m[k] < hi ? 2 : 3;
   return ground;
 }
-let chartPlan = null;   // for each character of the disk, where on the planet its four soundings fall
+let chartPlan = null;   // the chart's disc, and where on the planet each of its soundings falls: a mix of three directions, straight down from you, to your right, and ahead
 function drawChart(cols, bar) {
-  const p = planet, ry = Math.min(13, Math.floor((bar - 5) / 2), Math.floor((cols - 2) / 2 * tgrid.cw / tgrid.ch) - 1), rx = ry * tgrid.ch / tgrid.cw;
+  const p = planet, ry = Math.min(13, Math.floor((bar - 5) / 2), Math.floor((cols - 2) / 2 * tgrid.cw / tgrid.ch) - 1);
   if (ry < 4) return;
-  if (!chartPlan || chartPlan.ry !== ry || chartPlan.rx !== rx) {
-    chartPlan = { ry, rx, cells: [] };
-    for (let y = -ry; y <= ry; y++) for (let x = -Math.ceil(rx); x <= Math.ceil(rx); x++) {
-      if (Math.hypot(x / (rx + .5), y / (ry + .5)) > 1) continue;
-      // a sounding is a mix of three directions: straight down from you, to your right, and ahead
-      const k = [];
-      for (const [i, j] of [[-.25, -.25], [.25, -.25], [-.25, .25], [.25, .25]]) {
-        const u = (x + i) / (rx + .5), v = (y + j) / (ry + .5), rho = Math.min(Math.hypot(u, v), 1), th = Math.PI * rho ** (1 / NEAR), s = rho ? Math.sin(th) / rho : 0;
-        k.push(Math.cos(th), u * s, -v * s);
-      }
-      chartPlan.cells.push([x, y, k]);
-    }
-    chartPlan.h = new Float32Array(chartPlan.cells.length);
-    chartPlan.round = nearBy(chartPlan.cells);
+  if (!chartPlan || chartPlan.D.ry !== ry || chartPlan.D.RX !== (ry + .5) * tgrid.ch / tgrid.cw) {
+    const D = discOf(ry, 2), k = new Float32Array(D.z.length * 3);
+    D.each((u, v, n) => {
+      const rho = Math.min(Math.hypot(u, v), 1), th = Math.PI * rho ** (1 / NEAR), s = rho ? Math.sin(th) / rho : 0;
+      k.set([Math.cos(th), u * s, -v * s], n * 3);
+    });
+    chartPlan = { D, k, round: nearBy(D.cells) };
   }
+  const { D, k } = chartPlan, rx = D.RX - .5;
   const c0 = Math.floor(cols / 2), r0 = Math.floor((bar - 2) / 2), d = norm(cam.pos), f = mode === 'walk' ? me.fwd : ship.fwd;
   // straight up or down has no heading: looking down, the top of the view is ahead; looking up, it is behind
   let ahead = sub(f, mul(d, dot(f, d)));
   if (len(ahead) < .05) ahead = mul(sub(cam.up, mul(d, dot(cam.up, d))), dot(f, d) < 0 ? 1 : -1);
   ahead = norm(ahead);
-  const right = cross(ahead, d), q = [0, 0, 0], h = chartPlan.h;
-  chartPlan.cells.forEach(([x, y, k], n) => {
-    // four soundings to a character, so the land does not flicker as you turn
-    h[n] = 0;
-    for (let i = 0; i < 12; i += 3) {
-      for (let a = 0; a < 3; a++) q[a] = d[a] * k[i] + right[a] * k[i + 1] + ahead[a] * k[i + 2];
-      h[n] += heightAt(q) / 4;
-    }
-  });
+  // four soundings to a character, so the land does not flicker as you turn. (Those past the edge all fall on the one
+  // point on the far side.)
+  const right = cross(ahead, d), q = [0, 0, 0], far = heightAt(mul(d, -1));
+  for (let n = 0, i = 0; n < D.z.length; n++, i += 3) {
+    if (k[i] === -1) { D.z[n] = far; continue; }
+    for (let a = 0; a < 3; a++) q[a] = d[a] * k[i] + right[a] * k[i + 1] + ahead[a] * k[i + 2];
+    D.z[n] = heightAt(q);
+  }
+  D.plot();
   // The heights that part the land follow the land drawn over half a second rather than with each frame, so as you go
   // the edges of its areas move with the land and do not tremble with every small change in what is drawn. (On another
   // world, or after a second or more without the chart, they start again from the land drawn now.)
-  const ground = groundOf(h, chartPlan.round, parts => {
+  const ground = groundOf(D.h, chartPlan.round, parts => {
     const dt = time - chartPlan.at;
     chartPlan.parts = chartPlan.parts && chartPlan.seed === p.seed && dt >= 0 && dt < 1 ? chartPlan.parts.map((x, i) => x + (parts[i] - x) * (1 - Math.exp(-dt / .5))) : parts;
     chartPlan.at = time;
     chartPlan.seed = p.seed;
     return chartPlan.parts;
   });
-  chartPlan.cells.forEach(([x, y], n) => put(c0 + x, r0 + y, GROUND[ground[n]], GROUND_INK[ground[n]]));
-  // a mark keeps its own ink, on the land's ground where it falls on land. spot(): where a place falls on the chart;
+  D.cells.forEach(([x, y, on, dry], n) => put(c0 + x, r0 + y, on && dry ? GROUND[ground[n]] : ' ', DISC + 2));
+  D.lay(c0, r0, [0, 0, 0, 1], 0);
+  // a mark keeps its own ink, on the disc. spot(): where a place falls on the chart;
   // taken: the cells that hold a mark, and where on the chart the place each marks falls
-  const onLand = (x, y) => x >= 0 && x < tgrid.cols && y >= 0 && y < tgrid.rows && text[(y * tgrid.cols + x) * 2 + 1] >= LAND;
+  const on = (x, y) => (x >= 0 && x < tgrid.cols && y >= 0 && y < tgrid.rows && text[(y * tgrid.cols + x) * 2 + 1] >= DISC ? DISC : 0);
   const spot = to => {
     const c = clamp(dot(d, to), -1, 1), t = sub(to, mul(d, c)), far = (Math.acos(c) / Math.PI) ** NEAR / (len(t) || 1);
     return [c0 + dot(t, right) * far * (rx + .5), r0 - dot(t, ahead) * far * (ry + .5)];
@@ -8197,7 +8279,7 @@ function drawChart(cols, bar) {
   const taken = new Map([[r0 * 4096 + c0, [c0, r0]]]);
   const mark = (to, ch, style, held = true) => {
     const at = spot(to), x = Math.round(at[0]), y = Math.round(at[1]);
-    put(x, y, ch, style + (onLand(x, y) ? LAND : 0));
+    put(x, y, ch, style + on(x, y));
     if (held) taken.set(y * 4096 + x, at);
   };
   // the highest ground: ground, in the dim ink
@@ -8209,24 +8291,36 @@ function drawChart(cols, bar) {
   for (const f of shown) mark(f.dir, f.got ? '*' : '?', f.got ? 2 : 1);
   const out = ship.parked || ship.coming || ship.aloft;
   if (out) mark(norm(ship.pos), '&', 1);
-  put(c0, r0, '@', 1 + (onLand(c0, r0) ? LAND : 0));
-  // The landform, at its middle or along its course, in the dim ink, where no other mark stands: a course goes on past
-  // a mark on it, and a landform marked at one place (a volcano with the cairn on its rim) has its mark beside the
-  // other, on the side of its middle away from what that other marks, so both are seen
-  for (const at of p.mark.course) {
-    const [fx, fy] = spot(at);
+  put(c0, r0, '@', 1 + DISC);
+  // The landform, in the dim ink, where no other mark stands. One with a course is a line along it, a stroke to a
+  // character: | or a slope where it is steep, and where it runs nearer level the one that lies as high in the row as
+  // the line does there, ` or ' at the top, - in the middle, . at the foot (a _, or the _ of the row above, where it is level).
+  const course = p.mark.course.map(spot), through = new Map();
+  for (let i = 1; i < course.length; i++) {
+    const [ax, ay] = course[i - 1], [bx, by] = course[i];
+    if (Math.hypot(bx - ax, by - ay) > 4) continue;   // (past the far point, on the other side of the chart)
+    const y = (ay + by) / 2, k = Math.round(y) * 4096 + Math.round((ax + bx) / 2), w = through.get(k) || [0, 0, 0, 0];
+    through.set(k, [w[0] + bx - ax, w[1] + by - ay, w[2] + y, w[3] + 1]);
+  }
+  for (const [k, [dx, dy, sum, n]] of through) {
+    const steep = Math.abs(dy) / Math.abs(dx || 1e-9), down = dx * dy > 0, row = Math.floor(k / 4096), off = sum / n - row, level = steep < .12;
+    const ch = steep > 2.15 ? '|' : steep > .7 ? (down ? '\\' : '/') : Math.abs(off) < .2 ? '-' : level ? '_' : off > 0 ? '.' : down ? '`' : "'";
+    const x = k % 4096, y = level && off <= -.2 ? row - 1 : row;
+    if (!taken.has(y * 4096 + x)) put(x, y, ch, 2 + on(x, y));
+  }
+  // One marked at its middle (a volcano with the cairn on its rim) has its mark beside another that is there, on the
+  // side of its middle away from what that one marks, so both are seen.
+  if (course.length === 1) {
+    const [fx, fy] = course[0], other = taken.get(Math.round(fy) * 4096 + Math.round(fx));
     let x = Math.round(fx), y = Math.round(fy);
-    const other = taken.get(y * 4096 + x);
     if (other) {
-      if (p.mark.course.length > 1) continue;
       const dx = fx - other[0], dy = fy - other[1];
       if (Math.abs(dx) * tgrid.cw >= Math.abs(dy) * tgrid.ch) x += dx < 0 ? -1 : 1; else y += dy < 0 ? -1 : 1;
-      if (taken.has(y * 4096 + x) || Math.hypot((x - c0) / (rx + .5), (y - r0) / (ry + .5)) > 1) continue;
     }
-    put(x, y, '+', 2 + (onLand(x, y) ? LAND : 0));
+    if (!other || !taken.has(y * 4096 + x) && Math.hypot((x - c0) / D.RX, (y - r0) / D.RY) <= 1) put(x, y, '+', 2 + on(x, y));
   }
   const key = ['@ you', out && '& ship', signals < p.beacons.length && '! signal', signals && 'x read', shown.some(f => !f.got) && '? unknown', shown.some(f => f.got) && '* found',
-    p.mark.got && `+ ${p.mark.what}`].filter(Boolean);
+    p.mark.got && `${course.length > 1 ? '--' : '+'} ${p.mark.what}`].filter(Boolean);
   // on one line if it fits, on more if not
   const lines = [];
   for (const k of key) {

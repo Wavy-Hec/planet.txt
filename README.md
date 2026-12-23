@@ -46,7 +46,7 @@ ship is yours again.
 Every planet also has one landform of its own kind: an atoll in the open sea, a lake in a ring of
 hills, a canyon through the desert, a rift in the ice that glows from inside, a volcano with a lake
 of lava, a grove of giant trees, or a great basin on an airless moon. It is on the chart from the start,
-a `+` at its middle, or a line of them along a canyon or a rift. Walk into it and it is measured, as a find
+a `+` at its middle, or a line along a canyon or a rift. Walk into it and it is measured, as a find
 is (`crater lake: 120 m across, the water 23 m below the rim`); from then on the chart's key names it, and
 the journal keeps its line and counts it with the world's finds.
 
@@ -57,14 +57,16 @@ the ring at the ends of the day; the wreck of a lander like your own, on scorche
 tanks torn off and lying beside it; a cairn of flat stones on the planet's highest ground. They count
 for nothing; they are there to be walked up to. The rest is looking around.
 
-The chart lays the land on a ground of its own and leaves the sea black, with a dash along the shore where the
-water is shallow enough for the surf to stand up; a lava sea has none. On the land the lower half of it is left
-plain, the hills are dotted and the mountains marked `^`, each character by the height of the ground round it
+The chart is laid in flat inks, as a printed one is: one for the land, a darker one for the sea, and one
+between them for the shallows, where the water is less than 5 m deep and the surf stands up; a lava sea
+has none. The edges are cut where the ground itself crosses the level of the sea, so a coast is drawn
+where it lies and not along the edges of the characters. On the land the lower half of it is left plain,
+the hills are dotted and the mountains marked `^`, each character by the height of the ground round it
 and not its own alone, so the land reads in areas; the highest ground has its `^` wherever it stands. The marks
-keep their own inks over it. The journal opens on the world you are on: a small picture of it in the chart's
-characters, seen from over its first signal and lit from the upper left as the tab's icon is, and beside it
-the lines its signals have given. Under that is the list of worlds as before; on a phone a world in it is
-tapped to go back to it.
+keep their own inks over it. The journal opens on the world you are on: a small globe of it drawn the same way,
+seen from over its first signal and lit from the upper left as the tab's icon is, its night side the same ground
+in darker inks, and beside it the lines its signals have given and the list of worlds. On a phone the list is
+under the globe, and a world in it is tapped to go back to it.
 
 ![a whole run: down from orbit through the ring, in over fir trees, a walk up to a signal beam, then back out to orbit](shots/run.gif)
 
