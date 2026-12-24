@@ -1,7 +1,7 @@
 # planet.txt
 
 A small planet you can fly down to, walk on and ride across. Everything on screen is text, and something is
-asleep under one of its hills.
+asleep under one of its hills. Drop a letter on it, and it is a planet made of your words.
 
 ![diving from orbit through the gap in the ring of a small ocean planet and down to its sea, everything drawn in text characters](shots/dive.gif)
 
@@ -18,12 +18,13 @@ The first time, no tower is there yet.
 ![thin glass towers standing in red fog on a dark floor that mirrors them, a ring of small blocks lit up in front](shots/yard.jpg)
 
 You start in orbit. Every planet has five signals on the ground, visible as beams of light in a
-colour none of its ground has (a world that is almost all ocean may have fewer). Fly down to one, land, and walk into it:
-a signal only counts on foot. Hold `W` and the ship dives, levels out and skims the land. At a ringed world
-it takes itself down through the wide gap in the ring and in under it, until you first turn the nose.
+colour none of its ground has (a world that is almost all ocean may have fewer). Click, and the ship takes you down: through
+the wide gap in the ring where the world has one, low over the land and up to the nearest signal, where it waits. Press `F` to
+land, and walk into the light: a signal only counts on foot. `F` lands from any height, too. Turn the nose, and it flies where you look
+instead; hold `W` and it dives, levels out and skims the land. Let go of it out in space, and it comes round to the planet again.
 Low over the land by day the ship's shadow runs along with it, and comes up to meet it as it sets down.
-Nothing sits on the screen but the world. The key that does something where you are, such as `f land` once
-you are low enough, comes up for a moment and goes again; `esc` opens the menu. The ship sets
+Nothing sits on the screen but the world. The key that does something where you are, such as `f land`,
+comes up for a moment and goes again; `esc` opens the menu. The ship sets
 down a few steps from where it lets you out, behind you or to one side with its hatch toward you,
 and as you step out the eye comes up to the skyline, so the first thing you see on foot is the land
 and where it ends. Walk off, press `F`, and the ship comes to you: it lifts off where it stands,
@@ -31,6 +32,7 @@ flies over low with its lamps lit and comes down before you, a little to one sid
 you the ground will bear it; in under three seconds from close by and never more than eight from the
 far side of the planet. Where none will, on a reef or at the foot of a cliff, it holds in the air by
 you instead.
+Mountains can be walked up. Where the ground gets steep you go on with your hands, ever slower, up to where it is all but a wall.
 With the sound on, the signals you have not read call out from a few hundred metres, louder as you come
 closer and in the ear on their side. Each call is a pulse of the beam's light, heard as much later
 as sound takes to come that far, so a beam across a valley is seen to pulse and then heard. Each one
@@ -105,6 +107,28 @@ is there as a small globe, drawn as the chart is, with the lines its signals hav
 
 ![rows of small figures on a dark floor, hills and giants, one of them large and lit with its world's name beside it](shots/card.jpg)
 
+## Any text is a planet
+
+Drop a text file on the page, paste one on the title, or write your own (`esc`, then `a world from your words`): a letter, a
+poem, a shopping list, and it is a world made of those words.
+
+![the sea at evening, its waves drawn with the lines of a letter: The boat is finished. I painted her blue in the end, the blue of the door you never liked](shots/letter.jpg)
+
+The sea is written with them, line after line, going with the swell; a world with no sea has them on its sand or its ice. A line
+of them climbs each beam of light, and the five signals tell five lines in the order they were written, the last one from the
+giant's back. Whoever finishes the world has read the heart of the letter.
+
+Three to walk on: [a letter](https://wavy-hec.github.io/planet.txt/#w=zNVFBjtswDLz7FfOAQI9oe8mlly5Q9EivaIuITBoiHcO_L6QkN2pIDWeGv5ga7sp-m6avwpiNAuJYRMUL54Q7dhINzijcMNeDIYooDNZ8G8UAbRl1Nmu47IDykxuqPDin6S9jP2IwvD-fFNxgij-HZrpAmuGFUZkenLFYAymKHe02elFYx4CH7TvnG8ghy4AKZXwX0vUtchPNafpnR-uwtG7IQ2rFfL2Wi2Y7E37bbPmCS3jXJfHapS-4kMNJMtzSCKdQmztpbyy9UD5RZS3hH41Yj1odhZ7DSlPOCEOh4N7e0nTHg3kfsyGZETRX7kG8UqkVZ-HGI8PKS0Ai4T6OEqfhYmqOs5muY-f97awxZUigp35hs6aia5p-2sad8EP_ZAc1hm9Ua8KPJrq-77Z-nnPn6kLPTly5e-kjlbYdpmmavmwj_w8), [a poem](https://wavy-hec.github.io/planet.txt/#w=zbZBBbgMxCEX3PsU_QDRXyDrrqdQ1M8ZjFA9UhsbK7Ss3uzZLPvA-_FVtwBRRGU2UU1r_KBeQZqghOoku6aMyXA6ldpKikiN3GgpCte6c5LVaunlMThXHEM02lv_wJa128mb5iUIdVgrEsVNrogcISienObxby8jGDrXAXSft5pDAKcpXfNJvwQ_u13c2Nwxqd2wcg_nViGHoJM3Txjt9O0_1CeqMw6a928mjcudLmhE0pgeDEFV6hs1krKCYxVcXDb-kqBTzfrV49-sP) and [a packing list](https://wavy-hec.github.io/planet.txt/#w=ZHY5BboUwDET3PsV010pcysCERIQY2W7Rv30VNuPFWPNeMUdWYnOLaOMQeTTpC_JpG_FUTXzsF1nbOCW0p-yaDFHMKmdUDazkQNjFp9KJlcWcMpcPsx3naIUSOna08QKjGgPfWVvgab2j6n1zYP2gZbCXH7FBrGbnAqfu0D7PRy7NrTK-ZOKm14E0HO2P73BpHombHjZe9YtMGYaruZu_TkMvwsr7_7D3ZWIr1VOi6s5_o).
+
+The same words always make the same world. What they speak of decides what kind it is, so write about snow and it is ice. A
+longer text is a larger world, short lines are islands and long sentences long hills, exclamation marks raise the mountains,
+questions bring mist, and a line that keeps coming back is a moon. Any language will do.
+
+`L` copies a link with the words themselves in it, so you can send somebody a letter they can walk on. They sit behind the `#`,
+the part of an address that a browser never sends anywhere. A text too long for that, from some 2,500 characters on, is sent as the file it is.
+
+## Keys
+
 | | |
 |---|---|
 | mouse | steer, look |
@@ -113,7 +137,7 @@ is there as a small globe, drawn as the chart is, with the lines its signals hav
 | `C` | on foot, sit: the day goes by, and animals come to look at you |
 | `Q` `E` | roll |
 | `shift` | boost, run, gallop |
-| `F` | land and step out; on foot, whatever you face: climb on an animal that has come to you, take hold, board the ship, or call it; on a surveyed world, lift off |
+| `F` | land, from wherever you are, and step out; on foot, whatever you face: climb on an animal that has come to you, take hold, board the ship, or call it; on a surveyed world, lift off |
 | `tab` | chart of the planet: you in the middle, the way you face at the top |
 | `N` | next planet (press twice if you are partway through a survey) |
 | `T` | today's world: one planet a day, the same for everyone |
@@ -338,7 +362,8 @@ Drawing is three passes on the GPU.
    by brightness, so water is `-~=`, rock is `^*`, trees are `+*%&#`. Where a cell has an edge
    in it, a line character (`_ / \ ( ) ' "`) can stand in, but only if its shape fits: every
    glyph is measured once for how much ink falls in each of six regions of its cell, and that is
-   compared with the cell's six samples. The only letters in the picture are the animals' coats.
+   compared with the cell's six samples. The only letters in the picture are the animals' coats, and on a world made
+   from a text, that text: its water reads its marks from it, along each row, in place of `-~=`.
    Close by, a cell also draws the shapes of things. The first pass notes, for anything within
    70 m, which part of it a pixel shows: which tier of a fir, which band of a rock spire, which
    of a crystal's six faces, which piece of the lander, which stone of a ring. Where the

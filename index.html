@@ -28,7 +28,9 @@
     -webkit-tap-highlight-color: transparent;
   }
   #pad button[data-k="f"] { width: 72px; }   /* it carries the word for what it does: lift off */
-  #pad2 button { width: 48px; height: 36px; }
+  #pad2 button { width: 58px; height: 36px; }
+  /* the field that words are written into: only what the keyboard needs, as what is in it is drawn in the picture's own letters */
+  #sheet { position: fixed; left: 0; top: 0; width: 100%; height: 40px; opacity: 0; pointer-events: none; display: none; font-size: 16px; border: 0; padding: 0; resize: none; }
   #notice { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); letter-spacing: 1.4px; }   /* a character every 8 px, as in the status line */
   /* The one font, the one the picture was made in: DejaVu Sans Mono Bold, cut down to printable ASCII and
      without its hinting (it was drawn unhinted there), and renamed, as its licence asks of a changed copy.
@@ -40,6 +42,7 @@
 <canvas id="view"></canvas>
 <div id="pad"><button data-k="c" aria-label="down">down</button><button data-k=" " aria-label="up">up</button><button data-k="f" aria-label="land">land</button></div>
 <div id="pad2"><button data-k="tab" aria-label="chart">chart</button><button data-k="escape" aria-label="menu">menu</button></div>
+<textarea id="sheet" aria-label="your words" autocomplete="off" spellcheck="false"></textarea>
 <div id="notice" hidden>graphics reset, restoring</div>
 
 <script>
@@ -358,10 +361,12 @@ const onSphere = () => {
 };
 
 function design(seed) {
+  if (extra.list.length) forget();
   rnd = mulberry(hashStr(seed));
   const perm = shuffled();
   noise = noiseOf(perm);
-  const K = pick(KINDS), R = Math.round(rf(480, 660));
+  // (a world made from words takes its kind from them, and its size: readOver())
+  const W = wordsOf(seed), any = pick(KINDS), K = W ? kindBy(W) : any, some = Math.round(rf(480, 660)), R = W ? Math.round(400 + 60 * W.long) : some;
   // Mountains, roughness and forests keep the size in metres they have on a planet of radius 285 m, so a
   // bigger planet has more of them rather than bigger ones. Continents grow a little with the planet.
   const k = R / 285;
@@ -369,7 +374,7 @@ function design(seed) {
     seed, K, R, k, kc: k ** .6, perm, sea: K.sea,
     // names used to be drawn from this stream here, four or five numbers: they are still taken, so every
     // world after them stays as it was
-    name: (rnd(), rnd(), rnd() < .35 && rnd(), rnd(), worldName(seed)),
+    name: (rnd(), rnd(), rnd() < .35 && rnd(), rnd(), worldName(seed)), words: W,
     lush: rampTable(K.ramp), dry: rampTable(K.dry),
     atmo: K.atmo * R, cover: rf(K.cover[0], K.cover[1]), cloudAlt: R * rf(.085, .11), cloudF: rf(2.6, 3.6),
     bias: rf(K.bias[0], K.bias[1]),
@@ -483,6 +488,7 @@ function design(seed) {
   const lum = tint[0] * .299 + tint[1] * .587 + tint[2] * .114;
   planet.signal = linear(sg);
   planet.ink = { accent: sg, bar: rock.map(v => .025 + v * .15), dim: tint.map(v => v * .46 / lum) };
+  if (W) shaped(W);
 }
 
 // The surf's clock, as surf() in the scene works it out: a wave comes in from SURF_Z metres deep at the speed
@@ -514,7 +520,7 @@ function washAt(d) {
 }
 
 function terrain(x, y, z, craters) {
-  const K = planet.K, [ox, oy, oz] = planet.off, cf = K.cf * planet.kc, mf = 3.1 * planet.k, df = 13 * planet.k;
+  const K = planet.K, [ox, oy, oz] = planet.off, cf = K.cf * planet.kc, mf = (K.long || 3.1) * planet.k, df = 13 * planet.k;
   const land = (fbm(x * cf + ox, y * cf + oy, z * cf + oz, 5) + planet.bias) * 2.4;
   let h;
   if (land > 0) {
@@ -1511,7 +1517,7 @@ void main() {
 const MOONLIT = .75, MOON_GREY = '.88, 1., 1.16', MUTED = .5, MOON_LAMP = .55, MOON_REACH = 5;
 const LAMP_HOLD = .15, LAMP_SHORT = 60, AIR_UP = 20;
 // Whether the address asks for a visit to a world's sleeper (wakeVisit()): the scene is then built with it from the start
-const SLEEPS = new URLSearchParams(location.search).has('wake');
+const SLEEPS = new URLSearchParams(location.search + location.hash.replace('#', '&')).has('wake');
 const SCENE = `#version 300 es
 precision highp float;
 precision highp int;
@@ -4674,6 +4680,22 @@ uniform vec2 uTreeFade;      // where the firs drawn in full go over into the pl
 uniform float uPix;          // the angle between two samples, as SCENE has it
 uniform int uLine[6];        // the characters outlines are drawn with, in this order: [ | ] _ / \\ (see outlined)
 uniform int uStroke[2];      // and besides those a dash, for the clouds, and a tick, for the firs' needles
+uniform sampler2D uWords;    // on a world made from a text (sayTape() in the script), its words as one long line of characters, each one more than its number in the atlas, 0 where the water has its own marks
+uniform ivec4 uTape;         // how many there are of them (0: no such world), how many to a row, how far along the picture is and how many rows down
+uniform int uLies;           // what they lie on
+uniform vec2 uDrift;         // on water, the clock the swell carries them by; on the ground -1, and how many of them show
+uniform highp samplerCube uGround;   // the heights: they lie only where the ground is no higher than the sea would be
+uniform vec4 uStands;        // where the eye is, and the radius of that level (0 while the world is built)
+uniform mat3 uLooks;         // and the way it looks: right, up and ahead, as far as the picture reaches
+uniform vec2 uHush;          // from which row of the picture to which there is something said over it (sayTape()): no words under words
+uniform vec4 uRoll;          // the longest of the sea's swells, as SCENE has it
+// where the way through the middle of a cell meets that level, if it does
+bool levelAt(vec2 cell, out vec3 at) {
+  vec3 way = normalize(uLooks * vec3((cell + .5) / uGrid * 2. - 1., 1.));
+  float ahead = dot(uStands.xyz, way), k = ahead * ahead - dot(uStands.xyz, uStands.xyz) + uStands.w * uStands.w;
+  at = uStands.xyz - way * (ahead + sqrt(max(k, 0.)));
+  return k > 0.;
+}
 uniform float uCalm;         // how still the view is, 1 at rest: the clouds' strokes thin out as it moves (showerStep() in the script)
 uniform float uSee;          // how far the eye, set for the dusk, makes out dim ground: 1 by day and at night (twilight() in the script)
 uniform vec2 uWait[${RAMPS.length}];   // for rock, snow and ice, where the character that shows the light would take over by its ink, and where it does (WAIT)
@@ -4687,6 +4709,7 @@ const ivec2 ABOUT = ivec2(3, 2);   // how many cells to either side, and up and 
 const vec2 PALE = vec2(.3, .8), DOTS = vec2(1.02, 1.24), AIR = vec2(.95, .9);
 // how the eye set for the dusk brings up dim ground (below)
 const float CAP = .04, DEEP = .625, PAST = .03;
+const float UNDER = -.55;   // how low a line of words lies before it is under (uTape)
 layout(location = 0) out vec4 o0;
 layout(location = 1) out vec4 o1;
 layout(location = 2) out vec4 o2;
@@ -4955,6 +4978,34 @@ void main() {
     }
   }
 
+  // The words of a world made from a text: on its water the marks are letters of them, in the order they are read along each
+  // row. The swell carries them a little to and fro, and a line of them stands for some seconds before it goes under and
+  // there are the water's own marks again. They are in the water's own ink, and the nearer the colour behind them the
+  // less light there is on it, so that it keeps its light and shade, as it has it by - ~ and =. Where there is no water
+  // they lie in every other row of the lowest ground, flat as it is, and are lost in its grain while you walk.
+  if (uTape.x > 0 && m == uLies && tone01 > .012 && (uGrid.y - cell.y < uHush.x || uGrid.y - cell.y > uHush.y)) {
+    vec3 there, mid;
+    bool low = uStands.w == 0. || levelAt(cell, there) && textureLod(uGround, there, 0.).r < .06;
+    int row = int(uGrid.y) - 1 - int(cell.y) + uTape.w;
+    float r = float(row), t = max(uDrift.x, 0.), along = cell.x + float(uTape.z), up = 1.;
+    int at = row * uTape.y + int(along);
+    if (uDrift.x >= 0.) {
+      // (as far as the water itself goes to and fro there: a row all together, or it would tear its words)
+      float far = levelAt(vec2(uGrid.x * .5, cell.y), mid) ? length(mid - uStands.xyz) : 1e3, over = dot(normalize(uRoll.xyz), uLooks[0]) < 0. ? -1. : 1.;
+      at += int(floor((1.3 * sin(t * .42 + r * .31) + over * 1.6 * (1. - smoothstep(40., 160., far)) * sin(dot(mid, uRoll.xyz) - uRoll.w)) * step(1e-4, t) + .5));
+      up = sin(r * 1.9 + t * .31) + .7 * sin(along * .033 + r * .7 - t * .19) + .15 * dither;
+    } else {
+      at = row / 2 * uTape.y + int(along);
+      if ((row & 1) == 1 || dither + .5 > uDrift.y) up = -9.;
+    }
+    at = (at % uTape.x + uTape.x) % uTape.x;
+    int wide = textureSize(uWords, 0).x, letter = int(texelFetch(uWords, ivec2(at % wide, at / wide), 0).r * 255. + .5);
+    if (low && letter > 0 && up > UNDER) {
+      glyph = letter - 1;
+      fg = mix(avg, fg, mix(.4, .95, smoothstep(.1, .75, tone01)) * smoothstep(UNDER, UNDER + .5, up));
+    }
+  }
+
   // Outlines. Within 40 m or so a cell draws the line where what it holds changes: the edge of a thing against what
   // is behind it, or the line between two parts of it. Each such line between two samples is drawn by one cell only,
   // so it never doubles and never goes missing where it falls between cells: one between two of a cell's own samples
@@ -5075,6 +5126,10 @@ void main() {
     glyph = uLeafy[int(fl.b * 255. + .5)];
     float l = dot(avg, vec3(.299, .587, .114)), dark = smoothstep(.5, .68, l);
     fg = min(mix(avg + vec3(.8, .88, .95) * fl.r, avg * (1. - .8 * fl.r), dark), 1.);
+  } else if (fl.a > .4 && fl.a < .5 && fl.g < nearest) {
+    glyph = int(fl.b * 255. + .5);   // (a letter going up a beam)
+    float lit = smoothstep(.3, .5, dot(avg, vec3(.299, .587, .114)));
+    fg = mix(mix(uHues[5], vec3(1.), .6), uHues[5] * .12, lit) * fl.r;   // (dark in a beam that is brighter than ink can be)
   } else if (fl.a > .1 && fl.a < .2 && fl.g < nearest) {
     glyph = uLeafy[int(fl.b * 255. + .5)];
     // (against the sky it is lit no more than the sky lights it from behind)
@@ -5152,6 +5207,7 @@ uniform sampler2D uScene, uC0, uC1, uGlow, uAtlas, uText, uFont, uInfo;
 uniform vec2 uRes, uCell, uGrid, uAtlasGrid, uTextCell;
 uniform float uRaw;
 uniform float uVeil;   // how far the picture is dimmed, under the menu
+uniform vec3 uHeld;    // a file held over the page: where, and how much of the light has gone there (broughtStep() in the script)
 uniform vec3 uAccent, uBar, uDim;   // the interface's inks, from the world: its signal's colour, its darkest ground, a grey leaning to its land
 // The disc the chart and the journal's portrait are drawn on (plot): the height of the ground under it, where on the
 // text's grid that lies (its corner, its size), the disc's middle and radii, the way its light comes from and how dark
@@ -5225,6 +5281,12 @@ void main() {
   vec3 bl = textureLod(uGlow, uv, 1. + up).rgb * .45 + textureLod(uGlow, uv, 2.5 + up).rgb * .35 + textureLod(uGlow, uv, 4. + up).rgb * .25;
   col += bl / (1. + 1.5 * bl);
   col = mix(col, vec3(dot(col, vec3(.3, .59, .11))) * .3, uVeil * .8);
+  if (uVeil > 1.) col *= 1. - 3.5 * (uVeil - 1.);   // (the page words are written on)
+  if (uHeld.z > 0.) {
+    vec2 to = (gl_FragCoord.xy / uRes - uHeld.xy) * vec2(uRes.x / uRes.y, 1.);
+    float lit = exp(-dot(to, to) * 7.);
+    col = min(mix(col, col * (.25 + 1.5 * lit) + uAccent * .12 * lit * lit, uHeld.z), 1.);
+  }
   col = mix(col, col * col * (3. - 2. * col), .55);
   // half a step of noise breaks up the banding a smooth 8-bit gradient would show
   col += (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))) - .5) / 255.;
@@ -5485,6 +5547,9 @@ snow.tex = new Uint8Array(4);                                // so it is filled 
 texture(15, gl.TEXTURE_2D, gl.NEAREST);                      // interface font
 texture(17, gl.TEXTURE_2D, gl.LINEAR);                       // the ring across its width
 texture(20, gl.TEXTURE_2D, gl.LINEAR);                       // the ground under the chart's disc, or the journal's
+texture(21, gl.TEXTURE_2D, gl.NEAREST);                      // the words of a world made from a text (layTape())
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+tape.of = null;
 gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
 gl.activeTexture(gl.TEXTURE3);
 gl.texImage3D(gl.TEXTURE_3D, 0, gl.R8, 32, 32, 32, 0, gl.RED, gl.UNSIGNED_BYTE, GRAIN);
@@ -5602,10 +5667,10 @@ const SEEN = .4;
 const tgrid = { cw: 8, ch: 13, cols: 0, rows: 0 };
 let text = new Uint8Array(0);   // glyph and style for every cell of the interface grid
 
-// draws FONT into a 16 x 6 atlas of cw x ch cells
+// draws FONT into a 16 x 6 atlas of cw x ch cells (and under it the letters it does not have: shapeOf())
 function drawFont(cw, ch) {
   const c = document.createElement('canvas');
-  c.width = cw * 16; c.height = ch * 6;
+  c.width = cw * 16; c.height = ch * atlasRows();
   const g = c.getContext('2d', { willReadFrequently: true });
   g.fillStyle = '#000';
   g.fillRect(0, 0, c.width, c.height);
@@ -5626,6 +5691,7 @@ function drawFont(cw, ch) {
     g.fillText(FONT[i], x + cw / 2, y + base);
     g.restore();
   }
+  drawHeld(g, cw, ch, base);
   return c;
 }
 
@@ -5759,11 +5825,11 @@ const cam = { pos: [0, 0, 900], fwd: [0, 0, -1], up: [0, 1, 0], right: [1, 0, 0]
 // (the ship while you are on foot: parked on its pads; coming, on its way to you by itself; or aloft, holding in
 // the air where it found no ground to stand on. down is when its pads last took its weight, from how high and
 // how fast, or when it came to hold in the air)
-const ship = { pos: [0, 0, 0], fwd: [0, 0, -1], up: [0, 1, 0], vel: [0, 0, 0], parked: false, borne: false, setting: 0, turn: 0, guide: null, leaving: null, coming: null, aloft: false, down: null };
+const ship = { pos: [0, 0, 0], fwd: [0, 0, -1], up: [0, 1, 0], vel: [0, 0, 0], parked: false, borne: false, setting: 0, turn: 0, guide: null, cruise: false, idle: 0, leaving: null, coming: null, aloft: false, down: null };   // (cruise: it flies where you look; idle: seconds since a hand was on it)
 // (rest: where the eye is being brought to rest after stepping out, an angle over level, or null; fresh: set
 // down by a link and not stepped yet, so what is within reach has not been read; seated: sitting, or sitting down;
 // sit: how far down, 0 standing to 1 sitting)
-const me = { go: [0, 0, 0], dip: 0, dipV: 0, dir: [0, 1, 0], h: 0, fwd: [1, 0, 0], pitch: 0, vr: 0, lean: [0, 0, 0], side: 0, rest: null, fresh: false, seated: false, sit: 0, hang: null, grip: 1, drift: null, mount: null, wide: 0, high: 0, from: null, since: -9 };
+const me = { go: [0, 0, 0], off: [0, 0, 0], dip: 0, dipV: 0, dir: [0, 1, 0], h: 0, fwd: [1, 0, 0], pitch: 0, vr: 0, lean: [0, 0, 0], side: 0, rest: null, fresh: false, seated: false, sit: 0, hang: null, grip: 1, drift: null, mount: null, wide: 0, high: 0, from: null, since: -9 };
 const look = { x: 0, y: 0 }, stick = { x: 0, y: 0 };
 const keys = new Set();
 const held = k => (keys.has(k) ? 1 : 0);
@@ -5793,7 +5859,7 @@ function keep() {
   // (signals read in another tab meanwhile were read when this one cannot say)
   const read = marks(planet.beacons, sig), n = read.split('1').length - 1, order = planet.order.length === n ? planet.order : Array(n).fill(null);
   kept[planet.seed] = [`${read}.${marks(planet.finds, fnd)}.${planet.mark.got || stood === '1' ? 1 : 0}.${order.map(i => (i === null ? '-' : i)).join('')}${planet.hill ? `.${hillCode(planet.hill)}` : lay ? `.${lay}` : ''}`,
-    planet.name, planet.K.label, Math.floor(Date.now() / 1000)].join('|');
+    planet.words ? planet.words.name : planet.name, planet.K.label, Math.floor(Date.now() / 1000)].join('|');
   try { localStorage.setItem('planet.txt', JSON.stringify(kept)); } catch (e) { /* no storage */ }
 }
 const count = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
@@ -5805,7 +5871,7 @@ function journal() {
     const [flags, name, kind, at] = kept[seed].split('|'), [sig, fnd = '', stood = ''] = flags.split('.');
     // the name its world has now: names were once made differently, and a stored one may be the old one. Its
     // landform, stood in, is one more thing found there.
-    return { seed, name: name && worldName(seed), kind, of: sig.length, found: sig.split('1').length - 1, finds: fnd.split('1').length - 1 + (stood === '1' ? 1 : 0), at: +at || 0 };
+    return { seed, name: name && (seed[0] === '~' ? wordsOf(seed) && spell(name) : worldName(seed)), kind, of: sig.length, found: sig.split('1').length - 1, finds: fnd.split('1').length - 1 + (stood === '1' ? 1 : 0), at: +at || 0 };
   }).filter(w => w.name && w.kind).sort((a, b) => b.at - a.at);
 }
 // one world a day, the same for everyone: its seed is the date
@@ -6149,11 +6215,11 @@ function plantMarks(cols, rows) {
 
 // The flakes into a texture of the cells: how bright, how far, how far up its cell, whether near
 function snowCells() {
-  const { cols, rows } = view, n = cols * rows * 4, count = Math.round(FLAKES * snow.now), birds = birdsNow(), sparks = [...sparksNow(), ...leadsNow()], spray = sprayNow(), growing = plantMarks(cols, rows), ash = count && !planet.snow;
-  if (snow.tex.length === n && !count && !birds.length && !sparks.length && !spray.length && !growing && !shower.now && !snow.drawn) return;   // still empty, and the size of the grid
+  const { cols, rows } = view, n = cols * rows * 4, count = Math.round(FLAKES * snow.now), birds = birdsNow(), sparks = [...sparksNow(), ...leadsNow()], spray = sprayNow(), growing = plantMarks(cols, rows), ash = count && !planet.snow, letters = beamLetters(cols, rows);
+  if (snow.tex.length === n && !count && !birds.length && !sparks.length && !spray.length && !growing && !shower.now && !snow.drawn && !letters.length) return;   // still empty, and the size of the grid
   if (snow.tex.length !== n) snow.tex = new Uint8Array(n);
   snow.tex.fill(0);
-  snow.drawn = count > 0 || birds.length > 0 || sparks.length > 0 || spray.length > 0 || growing > 0 || shower.now > 0;
+  snow.drawn = count > 0 || birds.length > 0 || sparks.length > 0 || spray.length > 0 || growing > 0 || shower.now > 0 || letters.length > 0;
   const up = cross(cam.right, cam.fwd), day = smooth(-.25, .25, dot(norm(cam.pos), sunDir())), shows = sunShows(cam.pos);
   for (let i = 0; i < count; i++) {
     const r = [flakes[i * 3] - cam.pos[0], flakes[i * 3 + 1] - cam.pos[1], flakes[i * 3 + 2] - cam.pos[2]];
@@ -6192,6 +6258,10 @@ function snowCells() {
     if (snow.tex[k] && snow.tex[k + 1] <= far) continue;
     if (wings < 0) { snow.tex.set([255 * clamp(spark * (.16 + .84 * day * shows), .04, 1), far, 255 * (((sy * .5 + .5) * rows) % 1), 0], k); continue; }   // (a drop of spray)
     snow.tex.set(spark < 1.5 ? [255 * spark, far, own ? 255 : 0, 160] : [255 * clamp(.32 + .68 * day * shows, .05, 1), far, wings, 80], k);
+  }
+  for (const [cell, away, c, light] of letters) {
+    const k = cell * 4, far = Math.max(255 * (1 - Math.exp(-away / 120)) - 2.5, 1);
+    if (!snow.tex[k] || snow.tex[k + 1] > far) snow.tex.set([255 * light, far, c, 115], k);
   }
   rainMarks(cols, rows, snow.tex, up, day * (.4 + .6 * shows));
   gl.activeTexture(gl.TEXTURE14);
@@ -6320,20 +6390,55 @@ function landfall(p) {
   }
   return best;
 }
-// A dive at a ringed world goes through the ring. From the click until the nose is first turned by hand,
+// Where a dive comes down on a world without a ring: short of the signal that is best come to from p, one still to be read,
+// in daylight, and not straight below, so that the ship comes in low across the land. It is a place that can be seen from p.
+function approach(p) {
+  const d = norm(p), sun = sunDir(), edge = planet.R / len(p) + .12;
+  let best = null, least = 1e9;
+  for (const b of planet.beacons) {
+    if (b.got && !surveyed()) continue;
+    const at = dot(b.dir, d), far = Math.acos(clamp(at, -1, 1)), cost = Math.abs(far - .8) + (at < edge ? 2 + far : 0) + 1.5 * smooth(.25, -.1, dot(b.dir, sun));
+    if (cost < least) { least = cost; best = b; }
+  }
+  const to = best ? outFrom(best.dir, toward(best.dir, d), 230) : d;
+  return dot(to, d) > edge ? to : lean(d, to, Math.acos(Math.min(edge, 1)));
+}
+// The nearest place to d where the ship can set down
+function standBy(d) {
+  const good = q => !deep(q) && heightAt(q) > (planet.sea ? .4 : -1e9) && slopeAt(q) < .6 && !UPRIGHT.has(matAt(q));
+  for (let r = 0; r < 900; r += 6 + r * .06) for (let a = 0; a < (r ? 16 : 1); a++) { const q = outFrom(d, veer(levelAt(d)[0], d, a * .3927), r || .01); if (good(q)) return q; }
+  return d;
+}
+// The ship finds its own way down (lands: and sets down): from the far side of a ring through its gap, and otherwise straight.
+// It comes down by a signal, or, called on to land when it is low already, on the nearest ground there is (here).
+function wayDown(p, lands = false) {
+  const ring = planet.ring, over = ring && dot(p, ring.n) > 0 && len(p) > ring.inner * .8, here = lands && len(p) < planet.R * 1.4 ? standBy(norm(p)) : null;
+  return { to: here || (over ? landfall(p) : approach(p)), here, under: here ? true : !over, low: null, stop: 0, lands, since: time, moved: [0, 0, 0], caught: 0 };
+}
+// A dive flies itself, on a ringed world through the ring. From the click until the nose is first turned by hand,
 // the ship takes itself down: to the wide gap on its own side of the planet, and once through, to the land
 // under the ring. Its drive pushes along that way whichever way the nose has got to, so W takes it through
 // the gap at any speed, and the nose follows as a hand would bring it round. Nothing else turns it, so the
 // way is a straight line to the gap and another to the land. How hard it drives, forward or back, is the
-// player's all the way; thrust to the side, or up and down, counts for nothing until the ship lets go, so
-// no thumb a little off straight takes it into a ringlet, or back up through the ring from under it. It
-// lets go 120 m over the land, where the swoop takes the dive.
+// player's where there is a hand on it; thrust to the side, or up and down, counts for nothing until the ship lets go, so
+// no thumb a little off straight takes it into a ringlet, or back up through the ring from under it. 120 m over the land
+// the swoop takes the dive where W is held; where nobody does anything it goes on low over the land (glide()).
 function guide(dt, alt) {
   const s = ship, g = s.guide;
+  if (g.low) return glide(dt, alt);
   // (the jump some browsers report in the moment they catch the mouse is not steering either)
   if (!g.caught && document.pointerLockElement === canvas) g.caught = time;
-  if ((!g.caught || time - g.caught > .25) && steered(g, dt) || TURNS.some(held) || alt < 120) return s.guide = null;
-  if (dot(s.pos, planet.ring.n) < 0) g.under = true;
+  // (a hand on the nose: from there it flies where you look)
+  if ((!g.caught || time - g.caught > .25) && steered(g, dt) || TURNS.some(held)) { s.cruise = true; return s.guide = null; }
+  if (alt < 120) {
+    if (held('w') - stick.y > .15 && !g.lands) return s.guide = null;
+    const d = norm(s.pos), left = planet.beacons.filter(b => !b.got).sort((a, b) => gapTo(d, a.dir) - gapTo(d, b.dir))[0];
+    g.low = g.here || (left ? left.dir : standBy(g.to));
+    // (it waits short of a signal, over ground it can land on)
+    g.stop = g.here || !left ? 0 : [g.lands ? 20 : 34, 26, 16, 12].find(r => !deep(outFrom(g.low, toward(g.low, d), r))) || 10;
+    return;
+  }
+  if (!g.under && dot(s.pos, planet.ring.n) < 0) g.under = true;
   const land = mul(g.to, planet.R), gap = g.under ? land : gapAt(s.pos), to = sub(gap, s.pos), far = len(to);
   // (the last 150 m to the gap are flown straight: a line to a point that close swings about)
   if (g.under || !g.aim || far > 150) g.aim = norm(to);
@@ -6344,6 +6449,21 @@ function guide(dt, alt) {
   const soon = far / Math.max(dot(s.vel, g.aim), 1e-6), eye = g.under ? g.aim : norm(mix3(g.aim, norm(sub(land, s.pos)), smooth(1.5, .5, soon)));
   const out = norm(s.pos), wide = Math.acos(clamp(-dot(eye, out), -1, 1)) - Math.asin(planet.R / len(s.pos)) - .45;
   s.fwd = steer(s, s.fwd, lean(eye, mul(out, -1), Math.max(0, wide)), .5, dt);
+}
+// Low over the land the ship goes on by itself to the nearest signal, over what stands in the way and slower the nearer it
+// comes, and waits there, or sets down. Any hand on it takes it back.
+function glide(dt, alt) {
+  const s = ship, g = s.guide, d = norm(s.pos), far = gapTo(d, g.low), left = Math.max(far - g.stop, 0);
+  if (steered(g, dt) || HANDS.some(k => held(k)) || Math.hypot(stick.x, stick.y) > .3) return s.guide = null;
+  const way = far > 1 ? toward(d, g.low) : norm(sub(s.fwd, mul(d, dot(s.fwd, d)))), here = groundAt(d);
+  let over = 0;
+  for (const x of [12, 25, 40, 60]) if (x < left + 12) over = Math.max(over, groundAt(outFrom(d, way, x)) - here);
+  const want = add(mul(way, left > 1 ? Math.min(70, 4 + left * .55) : 0), mul(d, clamp((24 + over - alt) * .9, -34, 24)));
+  s.vel = mix3(s.vel, want, 1 - Math.exp(-dt * 1.8));
+  // (the nose level, and to the foot of the light as it comes near)
+  const foot = norm(sub(mul(g.low, planet.R + groundAt(g.low) + 5), s.pos));
+  s.fwd = steer(s, s.fwd, g.stop ? norm(mix3(way, foot, smooth(170, 60, far))) : way, .9, dt);
+  if (left < 3 && len(s.vel) < 5 && alt < 34) { s.guide = null; if (g.lands && !landing()) s.setting = 4; }
 }
 
 // A surveyed world lets the ship go. Boarded from beside it, the ship climbs by itself to the orbit the
@@ -6521,10 +6641,17 @@ function fly(dt) {
   // Top speed goes by the height in metres up to 420 m, the same on any size of planet; above that it
   // grows with the planet, so the trip down from orbit takes about as long on a big one as on a small one.
   const top = (lerp(24, 190, smooth(6, 420, alt)) + Math.max(0, planet.R * .7 - 190) * smooth(420, planet.R * 1.4, alt)) * (held('shift') ? 2.2 : 1);
-  // (a guided dive holds its line: thrust across it has no say until the ship lets go)
-  const drive = s.guide ? s.guide.aim : s.fwd, ahead = mul(drive, held('w') - held('s') - stick.y);
+  // (a guided dive holds its line: thrust across it has no say until the ship lets go. With no hand on it the ship drives itself, as
+  // long as it is on its way down, and slows as it comes to the ground)
+  const hand = held('w') - held('s') - stick.y;
+  if (hand || held('a') || held('d') || held(' ') || held('c') || Math.abs(stick.x) > .2) s.cruise = false;
+  s.idle = hand || yaw || pitch || !s.cruise && HANDS.some(k => held(k)) ? 0 : s.idle + dt;
+  const self = s.guide ? .9 * smooth(.5, 2.6, time - s.guide.since) : s.cruise ? .9 * smooth(26, 170, alt) * smooth(-.05, .3, dive) : 0;
+  const drive = s.guide ? s.guide.aim || s.fwd : s.fwd, ahead = mul(drive, hand || self);
+  // out in the dark, with the planet out of the picture and nobody at the helm, the nose comes back to it
+  if (!s.guide && s.idle > 2.5 && alt > planet.R * .7 && dive < Math.cos(Math.asin(planet.R / len(s.pos)) + .5)) s.fwd = steer(s, s.fwd, mul(out, -1), .5, dt);
   const push = s.setting > 0 ? [0, 0, 0] : s.guide ? ahead : add(add(ahead, mul(right, held('d') - held('a') + stick.x)), mul(s.up, held(' ') - held('c')));
-  s.vel = add(mul(s.vel, Math.exp(-dt * 1.3)), mul(push, top * 1.3 * dt));
+  if (!(s.guide && s.guide.low)) s.vel = add(mul(s.vel, Math.exp(-dt * 1.3)), mul(push, top * 1.3 * dt));   // (glide() sets its own)
   // setting down, it sheds its speed over the ground and sinks, slower the lower it is
   if (s.setting > 0) s.vel = mix3(s.vel, mul(out, -clamp(alt * 2, 2, 30)), 1 - Math.exp(-dt * 6));
   const before = out;
@@ -6532,7 +6659,7 @@ function fly(dt) {
   // Level stays level. Near the ground the ship turns with the ground it passes over, so flying straight
   // ahead follows the curve of the planet and does not climb back out to space. Above one and a half
   // radii nothing is turned, so space flight and the way down are straight lines.
-  const turn = mul(cross(before, norm(s.pos)), s.guide ? 0 : smooth(planet.R * 1.5, planet.R * .5, alt));
+  const turn = mul(cross(before, norm(s.pos)), s.guide && !s.guide.low ? 0 : smooth(planet.R * 1.5, planet.R * .5, alt));
   s.fwd = norm(add(s.fwd, cross(turn, s.fwd))); s.up = norm(add(s.up, cross(turn, s.up))); s.vel = add(s.vel, cross(turn, s.vel));
 
   // The floor. Trees and rocks are spikes in the height under the ship, and a floor that is just that
@@ -6565,12 +6692,16 @@ const floorAt = d => Math.max(heightAt(d), planet.sea ? -.9 : -1e9);
 // running down from it. That is all the lava there is on the upper half of a planet's heights; the veins
 // lower down are narrow enough to step over.
 const deep = d => (planet.sea && heightAt(d) < -1) || (matAt(d) === LAVA && heightAt(d) > planet.peak * .5);
-// steepest rise per metre of the ground at d, measured over a metre
-function slopeAt(d) {
+// which way the ground at d rises, along it, and how much a metre: measured over a metre
+function gradeAt(d) {
   const e = norm(cross(d, Math.abs(d[1]) < .9 ? [0, 1, 0] : [1, 0, 0])), g = cross(d, e), k = .5 / planet.R;
-  const across = (a, b) => floorAt(norm(add(d, mul(a, k)))) - floorAt(norm(sub(d, mul(b, k))));
-  return Math.hypot(across(e, e), across(g, g));
+  const across = a => floorAt(norm(add(d, mul(a, k)))) - floorAt(norm(sub(d, mul(a, k))));
+  return add(mul(e, across(e)), mul(g, across(g)));
 }
+const slopeAt = d => len(gradeAt(d));
+// The steepest that can be gone up on foot, in metres a metre: open ground as far as hands and feet will take you, 76 degrees,
+// ever slower (CLIMBS); what stands on it, a tree, a crystal or a spire, has flanks no steeper than 60, or it is a wall
+const UPRIGHT = new Set([TREE, CRYSTAL, SPIRE]), steepest = d => (UPRIGHT.has(matAt(d)) ? 1.7 : 4), CLIMBS = 3.2;   // (CLIMBS: metres up in a second)
 
 // where stone i of a ring of standing stones stands
 function stoneAt(f, i) {
@@ -6630,7 +6761,10 @@ function walk(dt) {
   let stride = 0;
   if (going) {
     const way0 = mul(m.go, 1 / going), across = cross(way0, m.dir);
-    const here = mul(m.dir, planet.R + m.h), base = Math.max(m.h, floorAt(m.dir)), full = going * dt;
+    const here = mul(m.dir, planet.R + m.h), base = Math.max(m.h, floorAt(m.dir));
+    // (how much the ground ahead rises or falls says how far a second takes you: up no more than CLIMBS, down twice that)
+    const ahead = (floorAt(norm(add(here, mul(way0, .75)))) - base) / .75, most = CLIMBS * (held('shift') ? 1.4 : 1) * (ahead > 0 ? 1 : 2);
+    const full = (grounded ? Math.min(going, most / Math.max(Math.abs(ahead), .01)) : going) * dt;
     // What stands in the way besides the ground: the firs drawn in detail, which spread wider than the
     // cones the height map holds for them, and the ship, which the height map knows nothing of: parked, holding
     // in the air, or coming down onto its place, once it is lower than it would pass over your head.
@@ -6651,17 +6785,16 @@ function walk(dt) {
     // where a step of that length that way would end, and how much it rises; null if it cannot be taken
     const open = (way, step) => {
       const to = norm(add(here, mul(way, step)));
-      // the slope is judged over a fixed 0.75 m so the limit is the same at any frame rate: anything
-      // steeper than about 60 degrees is a wall
-      const rise = floorAt(norm(add(here, mul(way, .75)))) - base;
-      if (rise >= .75 * 1.7) return null;
+      // the slope is judged over a fixed 0.75 m so the limit is the same at any frame rate
+      const next = norm(add(here, mul(way, .75))), rise = floorAt(next) - base, wall = Math.min(steepest(to), steepest(next));
+      if (rise >= .75 * wall) return null;
       if (deep(to) && !deep(m.dir) && !(planet.sea === 1 && sleeper && sleeper.pose && sleeper.woke !== null && !sleeper.ending && gapTo(m.dir, sleeper.pose.d) < 80)) { wet = true; return null; }   // (whoever has fallen into deep water makes for the shore)
       // No step goes in under a tree or the ship. Someone already under one (set down there by the ship)
       // walks freely until they are out, or two trees close together would hold them where they stand.
       if (solid.some(([at, reach]) => aside(to, at) < reach && aside(m.dir, at) >= reach)) return null;
-      // nor up the flank of a tree or a rock: on ground steeper than 60 degrees nothing gains height
-      // faster than 1.2 m a second, which a slow step along a slope can still do and a stride at it cannot
-      if (floorAt(to) > base + dt * 1.2 && slopeAt(to) > 1.7) return null;
+      // nor up a wall: on ground steeper than that nothing gains height faster than 1.2 m a second, which a slow
+      // step along a slope can still do and a stride at it cannot
+      if (floorAt(to) > base + dt * 1.2 && slopeAt(to) > wall) return null;
       return { to, rise };
     };
     // Straight on if the way is open. If not, slide: the same step turned 29, 57 or 80 degrees to one side
@@ -6682,22 +6815,25 @@ function walk(dt) {
   }
   const floor = floorAt(m.dir);
   // walking downhill keeps you on the ground; only a real drop makes you fall
-  if (grounded && m.h > floor && m.h - floor < stride * 1.7 + .02) m.h = floor;
+  if (grounded && m.h > floor && m.h - floor < stride * 4 + .02) m.h = floor;
   m.vr -= (planet.K.g || 7) * dt;
   m.h += m.vr * dt;
   if (m.h <= floor) {
     m.h = floor;
-    tread(stride, dt, -m.vr);   // a footstep, or the thud of landing
+    tread(amount > .15 || m.vr < -1.5 ? stride : 0, dt, -m.vr);   // a footstep, or the thud of landing (and none as you come to rest)
     if (m.vr < -1.5 && !STILL.matches) m.dipV -= Math.min(-m.vr * .3, 3.4);   // (your knees take it)
     if (m.vr < -12) { m.sit = 1; m.seated = false; }   // (a long fall ends on hands and knees)
     // you can only jump off ground you could walk on, so held space does not climb walls
-    m.vr = held(' ') && slopeAt(m.dir) < 1.7 ? planet.K.jump || 4.6 : 0;
+    m.vr = held(' ') && slopeAt(m.dir) < 2.6 ? planet.K.jump || 4.6 : 0;
   }
   m.fwd = norm(sub(m.fwd, mul(m.dir, dot(m.fwd, m.dir))));
+  // (on steep ground the eye keeps off the slope, or there would be nothing but that before it)
+  const grade = gradeAt(m.dir), g = len(grade);
+  m.off = mix3(m.off, g > 1 ? mul(grade, -.7 * smooth(1, 3, g) / g) : [0, 0, 0], 1 - Math.exp(-dt * 5));
   // (the eye dips as you land, and comes up again)
   m.dipV += (-130 * m.dip - 16 * m.dipV) * dt;
   m.dip = clamp(m.dip + m.dipV * dt, -.4, .1);
-  cam.pos = mul(m.dir, planet.R + m.h + eyeHeight() + m.dip);
+  cam.pos = add(mul(m.dir, planet.R + m.h + eyeHeight() + m.dip), m.off);
   if (m.from && time - m.since < .45 && time >= m.since) cam.pos = add(mul(m.from, 1 - smooth(0, .45, time - m.since)), mul(cam.pos, smooth(0, .45, time - m.since)));   // (getting off: dismount())
   cam.fwd = add(mul(m.fwd, Math.cos(m.pitch)), mul(m.dir, Math.sin(m.pitch)));
   // the ship's bank at the moment of landing, eased level over the next half second
@@ -6728,6 +6864,7 @@ function within(stride) {
     if (signals === 1) ui.tell = time + 10;   // (and once, that there is a chart)
     tune.next = Math.min(tune.next, Math.max(time + 8, tune.ends + 2));
     if (signals < planet.beacons.length && planet.beacons.length > 2 && !planet.hill && !dream.never && dream.none !== planet.seed) dream.due = time + 3.1;
+    if (planet.words) { const line = toldBy(signals - 1); say(inWords(line), 9 + line.length / 12); continue; }
     // (the last of them read on its back, it has the word: the survey is complete once it lies still)
     if (signals === planet.beacons.length && sleeper && dream.on) continue;
     // each signal read puts one of the planet's other things on the chart
@@ -6905,20 +7042,18 @@ function* sighting() {
   return (sighted = out);
 }
 
-// why the ship cannot land where it is, or '' if it can
+// why the ship cannot set down where it is, or '' if it can
 function landing() {
   const d = norm(ship.pos);
-  return len(ship.pos) - planet.R - groundAt(d) > 40 ? 'too high to land: come below 40 m'
-       : deep(d) ? 'no ground to stand on here' : '';
+  return len(ship.pos) - planet.R - groundAt(d) > 40 ? 'too high' : deep(d) ? 'no ground to stand on here' : '';
 }
 
-// f in the air: if this is a place to land, the ship starts down (fly() does the rest, 4 s at most).
-// It takes the ship back from a climb to orbit as well.
+// f in the air: over a place to land the ship starts down (fly() does the rest, 4 s at most). From higher up, or over the
+// sea, it flies itself down to the nearest such place first. It takes the ship back from a climb to orbit as well.
 function setDown() {
   if (ship.leaving) handBack();
-  const why = landing();
-  if (why) return say(why);
-  ship.setting = 4;
+  if (!landing()) { ship.guide = null; ship.setting = 4; }
+  else ship.guide = wayDown(ship.pos, true);
 }
 
 // Where the ship sets down by someone standing at d who faces fwd: a few steps off. There are twelve places.
@@ -7323,6 +7458,464 @@ function board() {
   if (surveyed()) liftOff();
 }
 
+// ---- a world from your words
+//
+// Any text is a world: a file let go over the page, words pasted on the title or written on the page the menu has for them
+// (openPage()), or a link that carries them. The same words make the same world: its seed is '~' and what they come to
+// (learn()), and planet.words is what was read in them (readOver()). What kind of world it is goes by what they speak of;
+// a longer text is a larger world, short lines are islands and long sentences long hills, exclamation marks raise the
+// mountains, questions bring mist, and a line that comes back is a moon (shaped()). The words themselves lie on its water,
+// or on its sand, its ice, its dust or its lava (LAIN, CELLS), a line of them goes up each beam (beamLetters()), and each
+// signal tells one: the first, three from between, the last.
+//
+// They are kept in this browser under that seed, and go nowhere but into the picture, the page's title and the link.
+const WRITTEN = 'planet.txt/words/', MOST = 2e5, LONG = 120;   // (how much of a text is read, in characters; and how long a line may be before it is taken in pieces)
+const written = new Map();
+
+// The text as it is read: plain line ends, no marks that cannot be seen, no more than one empty line at a time, and of a
+// very long one its beginning and its end
+function tidy(raw) {
+  let t = raw.replace(/\r\n?|[\u2028\u2029\f\v]/g, '\n').replace(/\t/g, '  ').replace(/[\p{Cc}\p{Cf}\p{Co}\p{Cs}]/gu, c => (c === '\n' || c === '\u200c' || c === '\u200d' ? c : ''));
+  t = t.normalize('NFC').replace(/[^\S\n]+$/gm, '').replace(/\n{3,}/g, '\n\n').replace(/^\n+|\s+$/g, '');
+  return t.length > MOST ? t.slice(0, t.lastIndexOf('\n', MOST * .9) + 1 || MOST * .9) + t.slice(t.indexOf('\n', t.length - MOST * .1) + 1 || t.length - MOST * .1) : t;
+}
+// Takes a text in: keeps it, and returns the seed of its world, or null where there are no words in it. (Of the texts kept
+// from before only those stay that something was found on.)
+function learn(raw) {
+  const text = tidy(raw);
+  if (!text) return null;
+  const seed = '~' + [text, 'and ' + text].map(s => hashStr(s).toString(36).padStart(7, '0')).join('');
+  written.set(seed, readOver(text));
+  recall();   // (another tab may have found something on one of them)
+  try {
+    for (const k of Object.keys(localStorage)) if (k.startsWith(WRITTEN) && !kept[k.slice(WRITTEN.length)] && k !== WRITTEN + seed) localStorage.removeItem(k);
+    localStorage.setItem(WRITTEN + seed, text);
+  } catch (e) { /* no storage, or no room in it: then it is not kept */ }
+  return seed;
+}
+// what was read in the words of a world, or null for a world that is not made of any, or whose words are gone
+function wordsOf(seed) {
+  if (seed[0] !== '~') return null;
+  if (!written.has(seed)) {
+    let text = null;
+    try { text = localStorage.getItem(WRITTEN + seed); } catch (e) { /* no storage */ }
+    written.set(seed, text ? readOver(text) : null);
+  }
+  return written.get(seed);
+}
+
+// What a text speaks of, by kind of world, in a few languages, without their accents and in the singular
+const SPEAKS = {
+  temperate: `garden field river hill valley meadow grass farm summer spring village orchard bread house home lane rose
+    jardin champ riviere colline ete printemps maison pain garten feld fluss wiese sommer haus brot jardin campo rio colina verano casa pan giardino fiume estate prato tuin сад поле река дом лето хлеб 川 家 春 夏 花 庭 田`,
+  ocean: `sea ocean wave water rain tide boat ship harbour harbor island shore beach gull sail fish coast storm swim
+    mer vague eau pluie bateau ile plage port meer welle wasser regen schiff insel strand hafen mar ola agua lluvia barco isla playa puerto mare onda acqua pioggia barca isola porto zee golf море волна вода дождь лодка остров 海 雨 水 波 船 島 岛`,
+  arid: `sand desert heat dust dry drought dune camel cactus thirst sun salt noon
+    sable chaleur poussiere soif soleil sel wuste hitze staub durst sonne salz arena desierto calor polvo sed sol sabbia deserto caldo polvere sete sole sale песок пустыня жара солнце соль 砂 沙 漠 日 暑`,
+  frozen: `snow ice cold winter frost frozen glacier blizzard freeze icicle sledge north
+    neige glace froid hiver gel schnee eis kalt kalte winter frost nieve hielo frio invierno helada neve ghiaccio freddo inverno gelo sneeuw ijs koud снег лед холод зима мороз 雪 冰 氷 冬 寒`,
+  molten: `fire ash flame burn volcano lava ember smoke coal furnace anger rage
+    feu cendre flamme fumee colere feuer asche flamme rauch glut wut fuego ceniza llama humo ira fuoco cenere fiamma fumo rabbia vuur as огонь пепел пламя дым 火 炎 灰 煙 烟`,
+  overgrown: `moss wood forest green fern leaf leaves tree heather moor bog root mushroom ivy wild oak
+    mousse bois foret vert feuille arbre racine moos wald grun blatt baum wurzel musgo bosque verde hoja arbol raiz muschio bosco foglia albero radice bos groen лес мох лист дерево зеленый 森 林 木 葉 叶 緑 绿 苔`,
+  airless: `moon silence stone star space alone quiet empty nothing dark night crater void
+    lune pierre etoile seul vide rien nuit mond stille stein stern allein leer nichts nacht luna silencio piedra estrella solo vacio nada noche silenzio pietra stella vuoto notte maan steen luna луна тишина камень звезда ночь 月 静 石 星 空 夜`,
+};
+const spoken = new Map();
+for (const [kind, words] of Object.entries(SPEAKS)) for (const w of words.split(/\s+/)) if (!spoken.has(w)) spoken.set(w, kind);
+const bare = s => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/\u0451/g, '\u0435');
+const spelled = s => /[\p{L}\p{N}]/u.test(s);
+
+// A line in its sentences, and one of those that is still too long in pieces: at a comma, or else between two words
+function sentences(line) { return line.replace(/([.!?\u2026]["'\u201d\u2019\u00bb)\]]*)\s+/g, '$1\n').replace(/([\u3002\uff01\uff1f][\u300d\u300f\u201d]?)(?=.)/g, '$1\n').split('\n'); }
+function inPieces(s) {
+  const out = [], ends = [/[,;:\u2014\u2013)]\s/g, /\s/g, /[\u3001\uff0c]/g];
+  for (; s.length > LONG; s = s.slice(out[out.length - 1].length).trimStart()) {
+    const near = s.slice(0, LONG), at = ends.map(r => [...near.matchAll(r)].map(m => m.index + 1).filter(i => i > LONG * .3 && s.length - i > 12)).find(a => a.length);
+    out.push(s.slice(0, at ? at[at.length - 1] : LONG / 2 + /^[\udc00-\udfff]/.test(s.slice(LONG / 2))));
+  }
+  return [...out, s].map(q => q.trim()).filter(Boolean);
+}
+// The five that the signals tell. The first and the last; and from each third of what lies between, the line that carries
+// most: the one with most long words in it for its length, those that come back in the text counting for more. Not the
+// shortest of them nor the longest, and no line twice. A text with fewer lines is told in five parts as it runs, and one of
+// a few letters as it is written, a letter more each time.
+function fiveOf(lines) {
+  const told = lines.filter(spelled), all = told.length ? told : lines;
+  if (all.length < 5) {
+    const text = all.join(' '), words = text.split(' '), signs = signsOf(text), five = [0, 1, 2, 3, 4], fifth = (list, i, by) => list.slice(Math.round(list.length * i / 5), Math.round(list.length * (i + 1) / 5)).join(by);
+    return five.map(i => (words.length > 4 ? fifth(words, i, ' ') : signs.length > 14 ? fifth(signs, i, '') : signs.slice(0, Math.ceil(signs.length * (i + 1) / 5)).join('')).trim());
+  }
+  const same = s => bare(s).replace(/[^\p{L}\p{N}]+/gu, ' ').trim(), often = new Map(), long = s => new Set(same(s).split(' ').filter(w => w.length > 3 || /\p{sc=Han}/u.test(w)));
+  for (const l of all) for (const w of long(l)) often.set(w, (often.get(w) || 0) + 1);
+  const out = [all[0]], end = all[all.length - 1], mid = all.slice(1, -1), sizes = mid.map(l => l.length).sort((a, b) => a - b), n = mid.length;
+  for (let k = 0; k < 3; k++) {
+    let best = null;
+    // (its own third first; where that has none left to take, any that comes after the one before it)
+    for (const part of [mid.slice(Math.floor(n * k / 3), Math.floor(n * (k + 1) / 3)), mid]) {
+      for (const l of part) {
+        const used = [...out, end].some(o => same(o) === same(l)), odd = n > 5 && (l.length === sizes[0] || l.length === sizes[n - 1]);
+        let sum = 0;
+        for (const w of long(l)) sum += Math.min(w.length, 9) * (often.get(w) > 1 ? 1.5 : 1);
+        const worth = sum / Math.sqrt(8 + l.length) - (used ? 100 : 0) - (odd ? 3 : 0);
+        if (!best || worth > best.worth) best = { l, worth };
+      }
+      if (best && best.worth > -50) break;
+    }
+    out.push(best.l);
+  }
+  return [...out, end];
+}
+// the first few of its words, no longer than so many characters
+function firstWords(s, most) {
+  const trim = q => q.replace(/^[^\p{L}\p{N}]+(?=.*[\p{L}\p{N}])/u, '').replace(/([\p{L}\p{N}\p{M}!?)])[^\p{L}\p{N}\p{M}!?)]+$/u, '$1'), all = signsOf(trim(s.slice(0, most * 20)));
+  most /= WIDE.test(all.join('')) ? 2 : 1;   // (letters twice as wide)
+  if (all.length <= most) return all.join('');
+  const cut = all.slice(0, most + 1).join(''), to = cut.search(/[\s\u3001\u3002\uff0c\uff01\uff1f][^\s\u3001\u3002\uff0c\uff01\uff1f]*$/);
+  return trim(to > most * .4 ? cut.slice(0, to) : all.slice(0, most).join(''));
+}
+function readOver(text) {
+  // (a line that is no longer than LONG stays whole, where there are enough of them)
+  const rows = text.split('\n').map(s => s.trim()).filter(Boolean), parts = rows.flatMap(sentences), lines = rows.flatMap(r => (rows.length > 4 && r.length <= LONG ? [r] : sentences(r))).flatMap(inPieces);
+  // what it speaks of most, and of two as often the one it comes to first; where it speaks of none of them, by its letters
+  const tally = {};
+  for (const w of bare(text).match(/\p{sc=Han}|\p{L}+/gu) || []) { const k = spoken.get(w) || spoken.get(w.replace(/e?s$/, '')) || spoken.get(w.replace(/s$/, '')); if (k) tally[k] = (tally[k] || 0) + 1; }
+  const most = Object.keys(tally).reduce((a, b) => (a && tally[a] >= tally[b] ? a : b), ''), marks = r => (text.match(r) || []).length, dense = n => clamp(n / 5, 0, 1) * clamp(8 * n / parts.length, 0, 1);
+  const back = new Map();
+  for (const r of rows) { const s = bare(r).replace(/[^\p{L}\p{N}]+/gu, ' ').trim(); if (s.length > 5) back.set(s, (back.get(s) || 0) + 1); }
+  const named = rows.find(spelled) || rows[0], name = firstWords(named, 24).replace(/\|/g, '/'), next = rows.slice(rows.indexOf(named) + 1).find(spelled);
+  return {
+    text, lines, name, kind: most || KINDS[hashStr(text) % KINDS.length].label, five: fiveOf(lines),
+    first: firstWords(sentences(name === firstWords(named, 1e3) && next ? next : named).find(s => s.length > 9) || next || named, 38),
+    long: Math.log10(text.length + 1), line: parts.reduce((sum, s) => sum + s.length, 0) / parts.length,
+    loud: dense(marks(/[!\uff01\u00a1]/g)), asks: dense(marks(/[?\uff1f\u00bf\u061f]/g)), returns: Math.max(1, ...back.values()),
+  };
+}
+// The kind of world that is, with the ground its words give it: short lines break the land up into islands, long ones draw
+// its hills out, and what is said loudly stands high. (One without a sea has more of its lowest ground, for the words to lie on.)
+function kindBy(W) {
+  const K = KINDS.find(k => k.label === W.kind), drawn = clamp(Math.log(W.line / 45) / 1.1, -1, 1), low = K.sea ? .1 * Math.min(drawn, 0) : { arid: -.27, frozen: -.12, airless: -.36 }[K.label];
+  return { ...K, cf: K.cf * 2 ** (-.8 * drawn), long: 3.1 * 2 ** (-.7 * Math.max(drawn, 0)), mount: K.mount * (1 + 1.2 * W.loud), bias: K.bias.map(b => b + low) };
+}
+// and the rest of it, over what design() has made of their seed
+function shaped(W) {
+  const p = planet, K = p.K, wet = { temperate: 1, ocean: .8, overgrown: 1.2, frozen: .35 }[K.label] || .5;
+  if (p.mist || W.asks && p.atmo) p.mist = { deep: K.low * .7, ...p.mist, thick: wet * (.04 + .3 * W.asks) };
+  if (W.returns < 2) p.moon = null;
+  else p.moon = { ...p.moon, dist: p.R * 9.5, r: p.R * .32, speed: 2 * Math.PI / p.dayLen + 2 * Math.PI / 1500, phase: hashStr(W.text) % 6, incl: p.tilt, crosses: true };
+  p.name = spell(W.name);
+  W.five.forEach(l => spell(l));   // (theirs first, while there is room)
+}
+
+// The letters of any language. The font in the page has the plain ones; any other is drawn into the atlas as it comes up,
+// from whatever font the machine has for it, and stands in the game's strings as one character of the private range (HELD on),
+// or as two where it is twice as wide as it should be (spell()). So a string is as long as the cells it takes, whatever
+// is written in it. There is room for ROOM of them to a world. One there is no room or no font for is brought to its
+// plain letter, or is a dot.
+const HELD = 0xe000, ROOM = 255 - FONT.length, WIDE = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}\p{Emoji_Presentation}\u3001-\u303f\uff01-\uff60]/u, LEFTWARD = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/;
+const extra = { list: [], at: new Map(), fresh: false, left: new Set() };   // (list: [letter, which half of it: 0 whole, 1 or 2] by slot; left: those that are read from the right)
+const splitter = window.Intl && Intl.Segmenter && new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+const signsOf = s => (/^[ -~\n]*$/.test(s) || !splitter ? Array.from(s) : Array.from(splitter.segment(s), q => q.segment));
+// whether the machine has a shape for it: not nothing, and not the box it draws for a letter that is none
+const trial = { g: null, none: '' };
+function drawable(c) {
+  const T = trial, look = q => { T.g.clearRect(0, 0, 40, 40); T.g.fillText(q, 6, 28); return T.g.getImageData(0, 0, 40, 40).data.filter((v, i) => i % 4 === 3).join(''); };
+  if (!T.g) { const at = document.createElement('canvas'); at.width = at.height = 40; T.g = at.getContext('2d', { willReadFrequently: true }); T.g.font = `600 22px ${MONO}`; T.none = [look('\u{10fffe}'), look('\u0378'), look(' ')]; }
+  return !T.none.includes(look(c));
+}
+function shapeOf(c) {
+  const E = extra;
+  if (!E.at.has(c)) {
+    const wide = WIDE.test(c), n = E.list.length, plain_ = [...c.normalize('NFD').replace(/\p{M}/gu, '')].filter(q => FONT.includes(q)).join('');
+    if (n + (wide ? 2 : 1) > ROOM || !drawable(c)) E.at.set(c, plain_ || '.');
+    else {
+      E.list.push(...(wide ? [[c, 1], [c, 2]] : [[c, 0]]));
+      E.at.set(c, wide ? String.fromCharCode(HELD + n, HELD + n + 1) : String.fromCharCode(HELD + n));
+      if (LEFTWARD.test(c)) for (const q of E.at.get(c)) E.left.add(q);
+      E.fresh = true;
+    }
+  }
+  return E.at.get(c);
+}
+function forget() { extra.list = []; extra.at.clear(); extra.left.clear(); extra.fresh = true; }
+// Arabic letters take their shape from the ones beside them: each is asked for with a joiner on the sides it is joined on
+const ARABIC = /[\u0620-\u064a\u066e-\u06d3]/, ALONE = /[\u0621-\u0625\u0627\u0629\u062f-\u0632\u0648\u0671-\u0673\u0688-\u0699\u06c0\u06d2]/;
+function spell(s) {
+  if (/^[ -~]*$/.test(s)) return s;
+  s = s.replace(/[\u2018\u2019\u201a\u2032\u02bc]/g, "'").replace(/[\u201c\u201d\u201e\u2033\u00ab\u00bb]/g, '"').replace(/[\u2010-\u2015\u2212]/g, '-').replace(/[\u2022\u25cf\u25aa]/g, '*').replace(/\u00b7/g, '.').normalize('NFKC');
+  return signsOf(s).map((c, i, all) => {
+    if (/^[ -~]+$/.test(c)) return c;
+    if (!c.trim()) return ' ';
+    if (ARABIC.test(c)) c = (i && ARABIC.test(all[i - 1]) && !ALONE.test(all[i - 1]) && !/\u0621/.test(c) ? '\u200d' : '') + c + (all[i + 1] && ARABIC.test(all[i + 1]) && !ALONE.test(c) && !/\u0621/.test(all[i + 1]) ? '\u200d' : '');
+    return shapeOf(c);
+  }).join('');
+}
+// a line read from the right, as it lies on the screen: turned round, but for the figures in it and the words that are read from the left
+function facing(s) {
+  if (!extra.left.size || ![...s].some(c => extra.left.has(c))) return s;
+  const other = `[^ ${[...extra.left].join('')}]+`;
+  return [...s].reverse().join('').replace(new RegExp(`${other}(?: +${other})*`, 'g'), run => [...run].reverse().join(''));
+}
+// where a character stands in the atlas, and which one stands there
+const slotOf = c => (c.charCodeAt(0) >= HELD ? FONT.length + c.charCodeAt(0) - HELD : Math.max(FONT.indexOf(c), 0));
+const signAt = i => (i < FONT.length ? FONT[i] : extra.list[i - FONT.length] && extra.list[i - FONT.length][1] < 2 ? extra.list[i - FONT.length][0].replace(/\u200d/g, '') : '');
+const atlasRows = () => (extra.list.length ? 16 : 6);
+// Draws those of them there are into an atlas under the font's own, each fitted to its cell, or to the two it has. (On a
+// canvas of their own first, and then all of it made white: some of them come in colours.)
+function drawHeld(g, cw, ch, base) {
+  if (!extra.list.length) return;
+  const c = document.createElement('canvas'), q = c.getContext('2d');
+  c.width = g.canvas.width; c.height = g.canvas.height;
+  Object.assign(q, { font: g.font, textAlign: 'center' });
+  extra.list.forEach(([sign, half], i) => {
+    const k = FONT.length + i, x = k % 16 * cw, y = (k >> 4) * ch, room = half ? 2 * cw : cw, box = q.measureText(sign), w = Math.max(box.actualBoundingBoxRight + box.actualBoundingBoxLeft, 1);
+    q.save();
+    q.beginPath(); q.rect(x, y, cw, ch); q.clip();
+    q.translate(x + (half === 2 ? 0 : room / 2), y + base);
+    q.scale(Math.min(1, room / w), Math.min(1, base / Math.max(box.actualBoundingBoxAscent, 1)));
+    q.fillText(sign, 0, 0);
+    q.restore();
+  });
+  q.globalCompositeOperation = 'source-in'; q.fillStyle = '#fff'; q.fillRect(0, 0, c.width, c.height);
+  g.drawImage(c, 0, 0);
+}
+// both atlases again, once there are new letters for them
+function refit() {
+  extra.fresh = false;
+  for (const [unit, at] of [[9, view], [15, tgrid]]) { gl.activeTexture(gl.TEXTURE0 + unit); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, drawFont(at.cw, at.ch)); }
+}
+
+// Where on each kind of world its words lie: on the water, or where there is none, on the ground that lies lowest and widest
+const LAIN = { temperate: WATER, ocean: WATER, overgrown: WATER, arid: SAND, frozen: ICE, molten: LAVA, airless: DRY };
+// (of: whose words it is, and how many marks long; x, y, at, from, was, when, still: goAlong(); hush: which rows of the text's
+// grid have something said on them)
+const TAPE = 1024, tape = { of: null, n: 0, x: 0, y: 0, at: null, from: null, was: null, when: 0, still: 0, hush: [0, 0] };
+// The words as one long line for the water to be written with, a gap between one line of them and the next in which the
+// water has its own marks (0). It holds as much of the text as there are letters for in the atlas, and that much comes
+// round again and again.
+function layTape(W) {
+  const out = [], spare = 30;
+  for (const l of W.text.split('\n')) {
+    const row = facing(spell(l.trim()));
+    if (out.length > 60000 || extra.list.length > ROOM - spare && out.length) break;
+    if (row) for (const c of row) out.push(c === ' ' ? 1 : slotOf(c) + 1);
+    out.push(0, 0, 0, 0);
+  }
+  tape.n = out.length; tape.of = W;
+  const high = Math.ceil(out.length / TAPE), px = new Uint8Array(TAPE * high);
+  px.set(out.map(v => Math.min(v, 255)));
+  gl.activeTexture(gl.TEXTURE21);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, TAPE, high, 0, gl.RED, gl.UNSIGNED_BYTE, px);
+}
+
+// The writing keeps its place on the water as you turn and go: by how far across the picture the water ahead of you has
+// moved since the last frame, in cells (tape.x, tape.y). On the ground it is there while you stand still, and is lost in
+// the grain as you walk (tape.still).
+function goAlong() {
+  const T = tape, { cols, rows } = view, up = cross(cam.right, cam.fwd), eye = cam.pos;
+  const see = q => { const r = sub(q, eye), z = dot(r, cam.fwd); return z > .1 ? [dot(r, cam.right) / z / cam.fx * cols / 2, dot(r, up) / z / cam.fy * rows / 2] : null; };
+  const to = T.at && see(T.at), gone = T.was ? len(sub(eye, T.was)) : 0, step = Math.max(time - T.when, 0);
+  if (to && Math.hypot(to[0] - T.from[0], to[1] - T.from[1]) < cols) { T.x -= to[0] - T.from[0]; T.y += to[1] - T.from[1]; }
+  // the place ahead that it goes by next: on the level of the sea, and no further off than the eye can tell it moves
+  const high = Math.max(len(eye) - planet.R, .5), far = 9 + 5 * high;
+  let way = mul(cam.fwd, far);
+  for (let y = 0; y > -1.01; y -= .1) {
+    const d = norm(add(cam.fwd, mul(up, y * cam.fy))), b = dot(eye, d), k = b * b - dot(eye, eye) + planet.R * planet.R, t = k > 0 ? -b - Math.sqrt(k) : -1;
+    if (t > 0 && (t < far || high > 60)) { way = mul(d, t); break; }
+  }
+  // (from high up it takes more to see it move)
+  const calm = step ? 1 - smooth(.25, 1.2, gone / step / (1 + high / 4)) : 1;
+  T.still = gone > 30 || mode === 'title' ? 1 : T.still + (calm - T.still) * (1 - Math.exp(-step * (calm > T.still ? 1.6 : 7)));
+  T.at = add(eye, way); T.from = see(T.at); T.was = eye.slice(); T.when = time;
+}
+// What the cell pass has to know of them this frame (CELLS)
+function sayTape(u) {
+  const p = planet, W = p && p.words, T = tape, { cols } = view, building = mode === 'loading';
+  gl.uniform1i(u.uWords, 21); gl.uniform1i(u.uGround, 0);
+  if (!W || ui.journal || writing() || !booted) { gl.uniform4i(u.uTape, 0, 1, 0, 0); return; }
+  if (T.of !== W) layTape(W);
+  if (extra.fresh) refit();
+  // (while the world is built they lie on the dark floor there: drawYard())
+  if (building) T.at = null; else goAlong();
+  // The rows run on one into the next as on a page, but for a few letters: so many that when the text comes round again it
+  // stands a third of the picture further on, and not under itself
+  const again = Math.max(1, Math.round(T.n / cols)), page = Math.round((T.n + .31 * cols) / again), wet = building || p.K.sea > 0, roll = wet && p.swell && p.swell.waves[0];
+  gl.uniform4i(u.uTape, T.n, page, Math.floor(T.x), Math.floor(T.y));
+  gl.uniform1i(u.uLies, building ? WATER : LAIN[p.K.label]);
+  gl.uniform2f(u.uDrift, !wet ? -1 : STILL.matches ? 0 : time % 3600, 1.02 * T.still);
+  gl.uniform2f(u.uHush, ...(time < ui.until ? T.hush.map(y => y * tgrid.ch / view.ch) : [1e6, 1e6]));
+  gl.uniform4f(u.uRoll, ...(roll ? roll.K : [0, 1, 0]), roll ? (roll.om * time + roll.ph) % (2 * Math.PI) : 0);
+  gl.uniform4f(u.uStands, ...cam.pos, building ? 0 : p.R);
+  gl.uniformMatrix3fv(u.uLooks, false, [...mul(cam.right, cam.fx), ...mul(cross(cam.right, cam.fwd), cam.fy), ...cam.fwd]);
+}
+
+// What the k-th signal read tells: a line of the text, the last of them its last
+const toldBy = k => planet.words.five[k === planet.beacons.length - 1 ? 4 : k];
+const inWords = (s, by = WIDE.test(s) ? 16 : 40) => spell(s.replace(new RegExp(`\\S{${by}}(?=\\S)`, 'gu'), '$& '));   // (with somewhere to break a long line that has no spaces)
+// (a line letter by letter, the two halves of a wide one together, and a gap before it comes round again)
+function inCells(s) {
+  const out = [];
+  for (const c of spell(s)) if (extra.list[c.charCodeAt(0) - HELD]?.[1] === 2) out[out.length - 1] += c; else out.push(c);
+  return [...out, ' ', ' ', ' ', ' ', ' '];
+}
+// What goes up each beam, letter over letter: the line the next signal will tell, up all that are not read, and up one
+// that is, the line it told. The first letter goes first, so it reads down. As marks for snowCells(): the cell, how far
+// off, which character, how bright.
+function beamLetters(cols, rows) {
+  const W = planet.words, out = [];
+  if (!W || mode === 'loading' || writing()) return out;
+  const up = cross(cam.right, cam.fwd), climbs = STILL.matches ? 0 : Math.floor(time * 3.2), done = surveyed();
+  planet.beacons.forEach((b, i) => {
+    const k = b.got ? planet.order.indexOf(i) : signals, r = sub(b.base, cam.pos), v = norm(b.base);
+    if (k < 0) return;
+    const line = inCells(toldBy(k)), z0 = dot(r, cam.fwd), zv = dot(v, cam.fwd), y0 = dot(r, up) / cam.fy, yv = dot(v, up) / cam.fy, x0 = dot(r, cam.right) / cam.fx, xv = dot(v, cam.right) / cam.fx;
+    // (the row its foot is in, wherever that is: the letters are counted from there, so they stay on the beam)
+    const foot = z0 > .2 ? Math.round((y0 / z0 * .5 + .5) * rows) : 0;
+    for (let row = 0; row < rows; row++) {
+      const y = (row + .5) / rows * 2 - 1, s = (y0 - y * z0) / (y * zv - yv), z = z0 + zv * s;
+      if (!(s > 1.2 && s < planet.R * .3) || z < .8) continue;
+      const cx = Math.floor(((x0 + xv * s) / z * .5 + .5) * cols), away = len(add(r, mul(v, s)));
+      if (cx < 0 || cx >= cols || away > 420) continue;
+      const n = climbs - row + foot, c = line[(n % line.length + line.length) % line.length];
+      if (c !== ' ') [...c].forEach((half, j) => { if (cx + j < cols) out.push([row * cols + cx + j, away, slotOf(half), (b.got && !done ? .5 : 1) * (1 - .8 * s / (planet.R * .3))]); });
+    }
+  });
+  return out;
+}
+
+// ---- how the words come in, and how they are sent
+
+// They go in a link after a '#', which no browser sends anywhere: pressed small where the browser can (z), or as they are (p), in
+// the letters a link may have. (Some programs leave the last mark of a link out of it if it is - or _, so one more letter
+// is put after it then, and the first letter is a capital.) Chat programs cut a message at 2000 characters, and some mail
+// programs a link soon after that: a text whose link would be longer than LINK is sent as the file it is.
+const LINK = 1900;
+async function through(stream, bytes) { return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer()); }
+async function packed(text) {
+  let bytes = new TextEncoder().encode(text), how = 'p';
+  if (bytes.length > LINK * 8) return '';
+  try { const small = await through(new CompressionStream('deflate-raw'), bytes); if (small.length < bytes.length) { bytes = small; how = 'z'; } } catch (e) { /* a browser that cannot */ }
+  const s = btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return /[-_]$/.test(s) ? `${how.toUpperCase()}${s}o` : how + s;
+}
+async function unpacked(s) {
+  try {
+    const how = s[0], bytes = Uint8Array.from(atob((how < 'a' ? s.slice(1, -1) : s.slice(1)).replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+    return new TextDecoder().decode(how === 'z' || how === 'Z' ? await through(new DecompressionStream('deflate-raw'), bytes) : bytes);
+  } catch (e) { return ''; }
+}
+// the address of the world you are on, without the place
+const homeLink = (p = planet) => { const page = location.href.split(/[?#]/)[0]; return p.words && p.words.link ? `${page}#w=${p.words.link}` : `${page}?seed=${encodeURIComponent(p.seed)}`; };
+// The link of a world made from words, once they are pressed, and '' where it would be too long
+async function pressed(W) { if (W.link === undefined) { const s = await packed(W.text); W.link = homeLink({ words: { link: s } }).length > LINK ? '' : s; } }
+
+// A text that has come in, from wherever: its world is made, once the one being made is done. A picture this game saved (P)
+// has a link under it, and leads back to where it was taken.
+let coming = 0;
+async function take(raw) {
+  const mine = ++coming, rows = tidy(raw || '').split('\n'), back = /^\S+[?#&](?:seed|w)=\S+$/.test(rows[rows.length - 1]) && (rows.length < 2 || new RegExp(`   (${KINDS.map(K => K.label).join('|')})$`).test(rows[rows.length - 2])) && new URL(rows[rows.length - 1].replace(/^[^?#&]*[?#&]/, '?'), location.href);
+  let seed = null, at = null;
+  if (back) {
+    const q = new URLSearchParams(`${back.search.slice(1)}&${back.hash.slice(1)}`), words = q.get('w') && await unpacked(q.get('w'));
+    seed = words ? learn(words) : q.get('seed'); at = q.get('at');
+    if (at) shower.hold = q.has('rain') ? 0 : 75;
+  } else seed = learn(raw || '');
+  if (!seed) return say('there are no words in it', 4);
+  if (seed[0] === '~' && !wordsOf(seed)) return say('the words of that world are not here', 5);
+  while (charting || !booted) await nextFrame();
+  if (mine !== coming) return;
+  menu.open = ui.help = false; menu.page = '';
+  level_(); putAway();
+  newPlanet(seed, at).catch(failed);
+}
+// what a file says, whatever it was written with, or nothing where it is no text
+function saysIn(buffer) {
+  const b = new Uint8Array(buffer), as = (how, strict) => new TextDecoder(how, { fatal: !!strict }).decode(b, { stream: true });
+  if (b[0] === 255 && b[1] === 254) return as('utf-16le');
+  if (b[0] === 254 && b[1] === 255) return as('utf-16be');
+  if (b.subarray(0, 4000).includes(0)) return '';
+  try { return as('utf-8', true); } catch (e) { return as('windows-1252'); }
+}
+
+// A file held over the page: the light goes to where it is, and the rest of the picture waits in the dark (uHeld in FINAL)
+const brought = { x: 0, y: 0, much: 0, seen: -1e9 };
+function broughtStep(real) {
+  const goal = performance.now() - brought.seen < 420 ? 1 : 0;
+  brought.much = STILL.matches ? goal : brought.much + (goal - brought.much) * (1 - Math.exp(-real * (goal ? 7 : 4)));
+  if (brought.much < .004) brought.much = 0;
+}
+for (const what of ['dragenter', 'dragover']) addEventListener(what, e => {
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+  Object.assign(brought, { x: e.clientX / innerWidth, y: 1 - e.clientY / innerHeight, seen: performance.now() });
+});
+addEventListener('drop', async e => {
+  e.preventDefault();
+  brought.seen = -1e9;
+  const file = e.dataTransfer.files[0], words = e.dataTransfer.getData('text/plain');
+  try { take(file ? saysIn(await file.slice(0, 8e6).arrayBuffer()) : words); } catch (x) { take(''); }   // (a folder cannot be read)
+});
+document.addEventListener('paste', e => {
+  if (e.target === sheet || mode !== 'title' || menu.open || ui.journal || !e.clipboardData) return;
+  e.preventDefault();
+  take(e.clipboardData.getData('text/plain'));
+});
+
+// The page words are written on: nothing on it but what is written, in the game's own letters, and the cursor. What the
+// keyboard writes into, a phone's too, is a field that is not seen (sheet). Enter twice makes the world, or the line under it.
+const sheet = document.getElementById('sheet');
+const writing = () => menu.open && menu.page === 'words';
+function openPage() {
+  Object.assign(menu, { page: 'words', at: 0, dirty: true });   // (dirty: the picture behind it is drawn again, without what is in the way)
+  card.sign = null;
+  sheet.style.display = 'block'; sheet.value = '';
+  sheet.focus({ preventScroll: true });
+}
+function putAway() { menu.dirty = true; sheet.style.display = 'none'; sheet.blur(); }
+sheet.addEventListener('keydown', e => {
+  e.stopPropagation();
+  if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); if (e.key === 'Escape') menuKey('escape'); }
+});
+sheet.addEventListener('keyup', e => e.stopPropagation());
+sheet.addEventListener('input', e => {
+  menu.since = performance.now();
+  if (e.inputType !== 'insertFromPaste' && sheet.value.trim() && sheet.selectionStart === sheet.value.length && /\n\n$/.test(sheet.value) && !e.isComposing) take(sheet.value);
+});
+// (a phone brings its keyboard only as a finger lifts)
+for (const what of ['touchend', 'click']) canvas.addEventListener(what, () => { if (writing() && document.activeElement !== sheet) sheet.focus({ preventScroll: true }); });
+function drawPage(cols, rowsIn) {
+  const k = gl.drawingBufferHeight / innerHeight / tgrid.ch, seen = window.visualViewport ? Math.min(rowsIn, Math.floor(visualViewport.height * k)) : rowsIn;
+  const slim = cols < 62, x = slim ? 3 : Math.max(8, Math.floor(cols * .13)), wide = Math.min(cols - 2 * x, 72), top = ui.padTop < 1e8 && touched ? ui.padTop + 1 : Math.min(4, Math.floor(seen * .15)), from = sheet.selectionStart, to = sheet.selectionEnd;
+  // every letter in its place: rows of [what it is on the screen, where in the text], broken between words; and where in the
+  // text each row starts
+  const laid = [[]], start = [0];
+  let i = 0, word = 0;
+  const down = (cells, at) => { laid.push(cells); start.push(at); word = 0; };
+  for (const c of signsOf(sheet.value)) {
+    const says = c === '\n' ? '' : c === '\t' ? '  ' : spell(c);
+    let row = laid[laid.length - 1];
+    if (c === '\n') down([], i + 1);
+    else if (row.length + says.length > wide && says === ' ') down([], i + 1);
+    else {
+      if (row.length + says.length > wide) { const over = word ? row.splice(word) : []; down(over, over.length ? over[0][1] : i); row = over; }
+      for (const s of says) row.push([s, i]);
+      if (says === ' ') word = row.length;
+    }
+    i += c.length;
+  }
+  const at = start.filter(j => j <= from).length - 1, room = Math.max(seen - top - 4, 2), skip = Math.max(0, at + 1 - room), blink = STILL.matches || (performance.now() - menu.since) % 1060 < 620;
+  laid.slice(skip, skip + room).forEach((row, n) => {
+    const line = row.map(q => q[0]).join(''), shown = facing(line);   // (the cursor takes the letter that is seen there)
+    put(x, top + n, line, 9);
+    if (to > from) row.forEach(([, j], c) => { if (j >= from && j < to) put(x + c, top + n, shown[c], 4); });
+    else if (n + skip === at && blink) { const c = row.findIndex(q => q[1] >= from); put(x + (c < 0 ? row.length : c), top + n, c < 0 ? ' ' : shown[c], 4); }
+  });
+  // (the way back, for a finger, is where the menu's button was)
+  if (touched) put(cols - 7, Math.max(ui.padTop - 2, 1), 'back', 10);
+  menu.spots = [];
+  if (sheet.value.trim()) { const y = top + Math.min(laid.length - skip, room) + 1; put(x, y, 'make the world', 11); menu.spots.push([y - 1, y + 2, x - 2, x + 18, x]); }
+}
+
 // ---- a link to a moment
 
 // The frame a heading is counted in at d: two level directions, the same pair wherever this is asked for.
@@ -7346,7 +7939,7 @@ function lookFrom(d, heading, pitch, roll = 0) {
 // the link words it, to four decimals, which is all that whoever opens it has to count it back from. In orbit,
 // before the dive, it is the world's own link, and opens there.
 function shareLink() {
-  const world = location.href.split(/[?#]/)[0] + '?seed=' + encodeURIComponent(planet.seed);
+  const world = homeLink();
   if (mode === 'title') return world;
   const place = norm(cam.pos).map(v => v.toFixed(4)), d = norm(place.map(Number)), [e, g] = levelAt(d), f = norm(cam.fwd);
   const at = [mode === 'walk' ? 'w' : 'f', ...place, Math.round(Math.atan2(dot(f, g), dot(f, e)) * 180 / Math.PI),
@@ -7365,9 +7958,10 @@ function shareLink() {
 // l: on a phone the link goes to the system's own sharing, elsewhere it is copied; where a page may do
 // neither it is put in the address bar to be copied from there.
 function share() {
+  if (planet.words && !planet.words.link) return say('too long for a link. send the file itself', 5);
   const url = shareLink(), what = mode === 'title' ? 'this world' : 'this place, this minute';
   const bar = () => { try { history.replaceState(null, '', url); say('the link is in the address bar', 4); } catch (e) { say('no link could be made here', 4); } };
-  if (touched && navigator.share) navigator.share({ title: 'planet.txt', text: planet.name, url }).catch(() => {});
+  if (touched && navigator.share) navigator.share({ title: 'planet.txt', text: planet.words ? planet.words.name : planet.name, url }).catch(() => {});
   else if (navigator.clipboard) navigator.clipboard.writeText(url).then(() => say(`link copied: ${what}`, 4), bar);
   else bar();
 }
@@ -7435,6 +8029,7 @@ function closeMenu() {
 // its lines: what each is called, what it is set to, what enter does and what left and right do
 function menuRows() {
   const bars = n => '|'.repeat(n) + '.'.repeat(10 - n), step = (k, lo = 0) => d => setTo(k, clamp(opts[k] + d, lo, 10));
+  if (writing()) return sheet.value.trim() ? [{ name: 'make the world', go: () => take(sheet.value) }] : [];
   if (menu.page) return [{ name: 'back', go: () => { menu.page = ''; ui.help = false; menu.at = 1; } }];
   // (leaving a world half read takes a second enter)
   const leave = (name, seed) => ({ name: menu.sure === name ? `${name}: sure?` : name, go: () => {
@@ -7454,11 +8049,13 @@ function menuRows() {
     { name: 'characters', says: `${view.cols} x ${view.rows}`, turn: d => sizeBy(d) },
     { name: 'status line', says: opts.line ? 'on' : 'off', go: () => setTo('line', opts.line ? 0 : 1), turn: () => setTo('line', opts.line ? 0 : 1) },
     { name: mode === 'title' ? 'link to this world' : 'link to this place', go: () => { share(); closeMenu(); } },
+    { name: 'a world from your words', go: openPage },
     leave('another world', randomSeed),
     ...(planet.seed === today() ? [] : [leave("today's world", today)]),
   ];
 }
 function menuKey(k) {
+  if (writing()) { if (k === 'escape') { putAway(); menu.page = ''; menu.at = 0; } return; }
   const rows = menuRows(), row = rows[menu.at = Math.min(menu.at, rows.length - 1)], turn = row.turn, by = k === 'arrowleft' || k === 'a' ? -1 : k === 'arrowright' || k === 'd' ? 1 : 0;
   // (the esc that let the mouse go has opened it, and must not close it again)
   if (k === 'escape') { if (performance.now() - menu.since > 350) menu.page ? row.go() : closeMenu(); return; }
@@ -7496,6 +8093,7 @@ document.addEventListener('pointerlockchange', () => {
 const KIND = k => `${/^[aeio]/.test(k) ? 'an' : 'a'} ${k} world`;
 function drawMenu(cols, rowsIn) {
   const p = planet, rows = menuRows(), slim = cols < 62, x = slim ? 4 : Math.max(8, Math.floor(cols * .13)), says = slim ? 18 : 22;
+  if (writing()) return drawPage(cols, rowsIn);
   menu.spots = [];
   if (menu.page === 'controls') {
     const small = rowsIn < 32, x1 = small ? 4 : x, y = Math.min(drawKeys(cols, x1, small ? 2 : 5, rowsIn - 3) + 1, rowsIn - 2);
@@ -7539,21 +8137,21 @@ function drawKeys(cols, x0, y0, end = 1e9) {
 const STAYS = { climb: 1e9, 'let go': 3, ride: 1e9, board: 1e9, 'lift off': 1e9, land: 4, 'get off': 3.5, 'call ship': 5 };
 const prompt_ = { word: '', since: -1e9, last: {} };
 function drawPrompt(cols, low) {
-  const free = !touched && !pad_.on && document.pointerLockElement !== canvas, does = touched && !pad_.on || ui.chart || ui.journal ? '' : ship.guide && mode === 'fly' ? 'dive' : fDoes();
+  const free = !touched && !pad_.on && document.pointerLockElement !== canvas, does = touched && !pad_.on || ui.chart || ui.journal ? '' : fDoes();
   if (does !== prompt_.word) {
     // (one that comes and goes, as land does over trees, is not said each time)
     const again = time - (prompt_.last[does] ?? -1e9) > 45 || STAYS[does] > 1e8 || does === 'get off';
     if (prompt_.word) prompt_.last[prompt_.word] = time;
     prompt_.word = does; prompt_.since = again || time < prompt_.since ? time : -1e9;
   }
-  const on = does && time - prompt_.since < (STAYS[does] || (does === 'dive' ? 6 : 0));
+  const on = does && (time - prompt_.since < (STAYS[does] || 0) || does === 'land' && !landing() && len(ship.vel) < 4);
   if (ui.journal) return;
   if (free) return put((cols - 20) / 2, low, 'click to look around', 10);
   if (ui.chart || time < ui.tell - 60) ui.tell = 1e9;
   if (!on && time > ui.tell && time < ui.tell + 6) { const k = pad_.on ? 'select' : 'tab', x = Math.floor((cols - 7 - k.length) / 2); put(x, low, k, 11); put(x + k.length + 2, low, 'chart', 9); }
   if (!on) return;
   const x = Math.floor((cols - does.length - 3) / 2);
-  put(x, low, pad_.on ? (does === 'dive' ? '^' : named('x')) : does === 'dive' ? 'w' : 'f', 11); put(x + 3, low, does, 9);
+  put(x, low, pad_.on ? named('x') : 'f', 11); put(x + 3, low, does, 9);
 }
 // The title: whose world it is in one corner, what else there is in the other, and the one thing to do in the middle
 function drawTitle(cols, low) {
@@ -10062,7 +10660,7 @@ function sceneWith(kind) {
     + list('vec4', 'CUT', c => `vec4(${c.slice(1, 5).map(f)})`) + list('int', 'JOINS', c => c[6]) + list('vec2', 'REACH', (c, i) => `vec2(${K.reach[i].map(f)})`) + list('int', 'SORT', c => sorts[c[0]]) + list('int', 'ZONED', (c, i) => K.zoned[i]));
 }
 // (which kind of world a seed makes, before it is made: design() picks it so)
-function kindFor(seed) { const was = rnd; rnd = mulberry(hashStr(seed)); shuffled(); const K = pick(KINDS); rnd = was; return K.label; }
+function kindFor(seed) { const W = wordsOf(seed), was = rnd; if (W) return W.kind; rnd = mulberry(hashStr(seed)); shuffled(); const K = pick(KINDS); rnd = was; return K.label; }
 function build() {
   if (!dream.made) {
     dream.ext = gl.getExtension('KHR_parallel_shader_compile');
@@ -10156,7 +10754,7 @@ function answers() {
   const age = quake ? time - quake.t : 9;
   if (mode === 'walk' && age < 3.2 && age >= 0 && !STILL.matches) cam.pos = add(cam.pos, mul(norm(cam.pos), quake.by * Math.sin(Math.PI * age / 3.2) * Math.sin(age * 34)));
   const S = sleeper;
-  if (S && S.says && time > S.says) { S.says = 0; tune.next = time + 3; say(`survey of ${planet.name} complete. lift off from the ship, or ${touched ? 'the menu' : 'n'} for another world`, 9); }
+  if (S && S.says && time > S.says) { S.says = 0; tune.next = time + 3; if (!planet.words) say(`survey of ${planet.name} complete. lift off from the ship, or ${touched ? 'the menu' : 'n'} for another world`, 9); }
 }
 
 // Where it lay down for good, on a world you come back to: the hill it is, raised out of the finished land with its firs and
@@ -10657,8 +11255,8 @@ const STEPS = {
 let strode = 0, foot = 1;
 function tread(walked, dt, fell) {
   const speed = walked / dt || 0, hard = smooth(1.5, 9, fell);
-  // from a standstill the first step is half a stride away
-  strode = walked ? strode + walked / (1.5 + .2 * speed) : .5;
+  // from a standstill the first step comes as you set off
+  strode = walked ? strode + walked / (1.5 + .2 * speed) : .84;
   if (strode < 1 && !hard) return;
   // no stride is quite as long as the last, no two steps sound the same, and the left foot is not the right
   strode = Math.random() * .06; foot = -foot;
@@ -12301,6 +12899,7 @@ function toCells(reach) {
   gl.uniform1f(u.uCalm, shower.eye && len(sub(cam.pos, shower.eye)) + 9 * len(sub(cam.fwd, shower.way)) > 3 ? 1 : Math.min(1.15 * shower.calm, 1));   // (a view set down anew is at rest)
   gl.uniform1f(u.uSee, 1 + (SEE - 1) * sky.tw[2]);
   gl.uniform1i(u.uLevel, 18);
+  sayTape(u);
   if (mode === 'loading' || ui.journal) { gl.uniform1f(u.uSee, 1); noFlakes(); } else snowCells();
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   // The glow, one texel a cell, stretched onto texels as tall as they are wide: their mip levels are the
@@ -12315,6 +12914,7 @@ function toCells(reach) {
 
 function drawScreen() {
   const { cols, rows, cw, ch } = view, u = final.u;
+  if (extra.fresh) refit();
   gl.activeTexture(gl.TEXTURE13);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, tgrid.cols, tgrid.rows, 0, gl.RG, gl.UNSIGNED_BYTE, text);
   if (plot.z) {
@@ -12329,9 +12929,10 @@ function drawScreen() {
   gl.uniform2f(u.uRes, gl.drawingBufferWidth, gl.drawingBufferHeight);
   gl.uniform2f(u.uTextCell, tgrid.cw, tgrid.ch);
   gl.uniform1f(u.uVeil, menu.veil);
+  gl.uniform3f(u.uHeld, brought.x, brought.y, brought.much);
   gl.uniform2f(u.uCell, cw, ch);
   gl.uniform2f(u.uGrid, cols, rows);
-  gl.uniform2f(u.uAtlasGrid, 16, 6);
+  gl.uniform2f(u.uAtlasGrid, 16, atlasRows());
   gl.uniform1f(u.uRaw, view.raw ? 1 : 0);
   const ink = planet.ink || { accent: [.85, .85, .8], bar: [.085, .085, .085], dim: [.46, .46, .46] };
   gl.uniform3fv(u.uAccent, ink.accent); gl.uniform3fv(u.uBar, ink.bar); gl.uniform3fv(u.uDim, ink.dim);
@@ -12344,10 +12945,11 @@ function drawScreen() {
 // writes interface text into its grid
 function put(x, y, str, style = 1) {
   if (y < 0 || y >= tgrid.rows) return;
+  str = facing(str);
   for (let i = 0; i < str.length; i++) {
     const cx = Math.round(x) + i, k = (y * tgrid.cols + cx) * 2;
     if (cx < 0 || cx >= tgrid.cols) continue;
-    text[k] = Math.max(FONT.indexOf(str[i]), 0);
+    text[k] = slotOf(str[i]);
     text[k + 1] = style;
   }
 }
@@ -12372,7 +12974,7 @@ const KEYS = [
 ];
 // What f does here and now, in a word or two: nothing in the air where there is no landing, or while the ship flies itself
 function fDoes() {
-  if (mode === 'fly') return ship.setting > 0 || ship.leaving || ship.guide || landing() ? '' : 'land';
+  if (mode === 'fly') return ship.setting > 0 || ship.leaving || ship.guide && (ship.guide.lands || !ship.guide.low) ? '' : 'land';
   if (me.hang) return 'let go';
   if (graspable()) return 'climb';
   if (me.mount) return deep(me.dir) ? '' : 'get off';
@@ -12460,7 +13062,7 @@ function layOut(str, width) {
 // The lines the world's signals have given so far, in the order they were read, and the landform's once you have
 // stood in it
 function journalLines() {
-  const p = planet, said = facts(readAt).slice(0, Math.max(0, Math.min(signals, p.beacons.length - 1)));
+  const p = planet, said = p.words ? p.beacons.slice(0, signals).map((b, k) => inWords(toldBy(k))) : facts(readAt).slice(0, Math.max(0, Math.min(signals, p.beacons.length - 1)));
   if (p.mark.got) said.push(p.mark.line);
   return said;
 }
@@ -12513,7 +13115,7 @@ function drawText() {
   // touch the button that does it says so.)
   const does = fDoes(), hint = !playing ? '' : !touched && document.pointerLockElement !== canvas ? 'click to steer'
              : ship.setting > 0 && mode === 'fly' ? 'setting down' : ship.leaving && mode === 'fly' ? 'lifting off' : ship.coming && mode === 'walk' ? 'ship coming'
-             : touched ? '' : ship.guide && mode === 'fly' ? 'w dive' : does && `f ${does}`;
+             : touched ? '' : does ? `f ${does}` : ship.guide && mode === 'fly' ? (ship.guide.lands ? 'landing' : 'going down') : '';
   // [text, side, importance, style]: on a narrow screen the least important parts are left out
   let parts = [[ui.note, 0, 9]];
   if (mode !== 'loading') {
@@ -12574,6 +13176,7 @@ function drawOver(cols, bar) {
   if (ui.held && time >= ui.until) say(ui.held.msg, ui.held.left);
   if (time < ui.until) {
     const lines = wrap(ui.msg, cols - 4), low = opts.line ? Math.min(bar - 2, ui.padRow - 1) : Math.min(low0 - 3, ui.padRow - 4);
+    tape.hush = [low - lines.length + .4, low + 1.8];
     lines.forEach((l, i) => {
       const y = low - lines.length + 1 + i;
       for (let x = 0; x < tgrid.cols; x++) if (y >= 0 && text[(y * tgrid.cols + x) * 2 + 1]) text[(y * tgrid.cols + x) * 2] = 0;
@@ -13001,18 +13604,18 @@ function saveText() {
   gl.readPixels(0, 0, cols, rows, gl.RGBA, gl.UNSIGNED_BYTE, px);
   for (let y = rows - 1; y >= 0; y--) {
     let s = '';
-    for (let x = 0; x < cols; x++) s += GLYPHS[px[(y * cols + x) * 4 + 3]] || ' ';
+    for (let x = 0; x < cols; x++) s += signAt(px[(y * cols + x) * 4 + 3]);
     lines.push(s.trimEnd());
   }
   // under the picture: the world, and a link to this place at this moment
-  const out = lines.join('\n') + `\n\n${planet.name}   ${planet.K.label}\n${shareLink()}\n`, a = document.createElement('a');
+  const W = planet.words, out = lines.join('\n') + `\n\n${W ? W.name : planet.name}   ${planet.K.label}\n${shareLink()}\n`, a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([out], { type: 'text/plain' }));
-  a.download = planet.name.toLowerCase().replace(/\W+/g, '-') + '.txt';
+  a.download = (W ? W.name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'words' : planet.name.toLowerCase().replace(/\W+/g, '-')) + '.txt';
   a.click();
   // the file's address is let go a minute later: some browsers drop a download whose address goes at once
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-  say(`wrote ${a.download}, ${cols} x ${rows} characters`, 4);
-  if (navigator.clipboard) navigator.clipboard.writeText(out).then(() => say(`wrote ${a.download} and copied it`, 4), () => {});
+  say(spell(`wrote ${a.download}, ${cols} x ${rows} characters`), 4);
+  if (navigator.clipboard) navigator.clipboard.writeText(out).then(() => say(spell(`wrote ${a.download} and copied it`), 4), () => {});
 }
 
 // ---- the card
@@ -13204,7 +13807,7 @@ function drawCard(cols, bar) {
   const T = flat ? { x: B.x + B.w + 2, y: top + 2, w: Math.floor(cols * .52) - B.w - 4 } : slim ? { x: 3, y: B.y + B.h + 2, w: cols - 5 } : { x: B.x + B.w + 5, y: B.y + 2, w: cols - B.w - 12 };
 
   // what is known of it, and what there is to do
-  const said = here ? journalLines() : [], lines = [[w.name, 9], [KIND(w.kind), 10], [!w.found && !w.finds ? 'nothing found yet' : `${whole ? `all ${w.of}` : `${w.found} of ${w.of}`} signals read${w.finds ? `, ${count(w.finds, 'find')}` : ''}`, 10]];
+  const said = here ? journalLines() : [], its = wordsOf(w.seed), lines = [[w.name, 9], ...(its ? [[spell(its.first), 10]] : []), [KIND(w.kind), 10], [!w.found && !w.finds ? 'nothing found yet' : `${whole ? `all ${w.of}` : `${w.found} of ${w.of}`} signals read${w.finds ? `, ${count(w.finds, 'find')}` : ''}`, 10]];
   if (w.at) lines.push([dayOf(w.at), 10]);
   // (lying on its side a phone has room for what its signals told only under the figure)
   const L = flat ? { x: 3, w: Math.floor(cols * .5) - 4 } : T, laid = said.flatMap(l => (l.length <= L.w ? [l] : wrap(l, L.w - 2).map((s, i) => (i ? `  ${s}` : s))));
@@ -13610,7 +14213,7 @@ async function newPlanet(seed, at, wake) {
     // each world's sky keeps its own clock from the start, and nobody arrives sitting
     Object.assign(sky, { ahead: 0, rate: 1, slots: {} });
     me.seated = false; me.sit = 0; me.mount = me.hang = me.drift = null; me.wide = 0; me.grip = 1;
-    me.go = [0, 0, 0]; me.dip = me.dipV = 0;
+    me.go = [0, 0, 0]; me.off = [0, 0, 0]; me.dip = me.dipV = 0;
     planet.visit = false; sleeper = null; planet.hill = null; dream.none = null; dream.due = 0; quake = null;
     Object.assign(almanac, { sun: null, from: null, job: null, fresh: true });
     design(seed);
@@ -13639,7 +14242,8 @@ async function newPlanet(seed, at, wake) {
     // (again, if the graphics were lost and made anew meanwhile)
     for (let of = -1; of !== madeAt;) { while (!booted || lost) await nextFrame(); of = madeAt; await eased(uploading()); }
     await eased(drawIcon());
-    document.title = `${planet.name} - planet.txt`;
+    document.title = `${planet.words ? planet.words.name : planet.name} - planet.txt`;
+    if (planet.words) await pressed(planet.words);
     // what the world's signals will say of it and its landform's line, measured now the world is finished
     await eased(sighting());
     planet.mark.line = planet.mark.measure();
@@ -13657,7 +14261,7 @@ async function newPlanet(seed, at, wake) {
     ship.parked = ship.aloft = false;
     ship.leaving = ship.coming = ship.down = me.rest = null;
     ui.until = 0; ui.held = null;
-    try { history.replaceState(null, '', '?seed=' + encodeURIComponent(seed) + (wake ? '&wake' : '')); } catch (e) { /* some browsers refuse on file:// */ }
+    try { history.replaceState(null, '', planet.words && planet.words.link ? homeLink() : '?seed=' + encodeURIComponent(seed) + (wake ? '&wake' : '')); } catch (e) { /* some browsers refuse on file:// */ }
     await owing();
     // (who comes to meet its giant finds the scene that has it)
     for (; wake && !dream.on && !dream.never; await new Promise(r => setTimeout(r, 30))) if (!lost) build();
@@ -13701,8 +14305,9 @@ async function lingers(most) {
 
 function start() {
   // the click carries the orbit's own motion on, into a drift toward the planet, or toward the gap in its ring
-  ship.guide = planet.ring ? { to: landfall(cam.pos), under: false, moved: [0, 0, 0], caught: 0 } : null;
-  const way = ship.guide ? norm(sub(gapAt(cam.pos), cam.pos)) : cam.fwd;
+  ship.guide = wayDown(cam.pos);
+  ship.cruise = false; ship.idle = 0;
+  const way = ship.guide.under ? cam.fwd : norm(sub(gapAt(cam.pos), cam.pos));
   ship.pos = cam.pos; ship.fwd = cam.fwd; ship.up = cam.up; ship.vel = add(sub(orbitAt(time + .5), orbitAt(time - .5)), mul(way, 50));
   ship.setting = 0; ship.turn = 0; ship.leaving = null;
   mode = 'fly';
@@ -13710,7 +14315,7 @@ function start() {
   if (!fingers.size) grabMouse();
   const left = planet.beacons.length - signals;
   const todo = !left ? `${planet.name} is surveyed. ${touched ? 'the menu' : 'n'} for another world`
-    : `${count(left, 'signal')} ${signals ? 'still to read' : 'on the surface'}${touched ? ':' : '.'} fly down, ${touched ? 'land' : 'f to land'}, walk to ${left === 1 ? 'it' : 'them'}`;
+    : `${count(left, 'signal')} ${signals ? 'still to read' : 'on the surface'}. the ship takes you down`;
   say(touched && left ? `left side moves, right side looks. ${todo}` : todo, 9);
 }
 
@@ -13721,7 +14326,8 @@ function frame(now) {
   last = now;
   if (lost) { look.x = look.y = 0; return; }   // input from a frozen screen would land all at once later
   if (pendingResize) { pendingResize = false; resize(); menu.dirty = true; yard.drew = 0; }
-  menu.veil += ((menu.open ? 1 : ui.chart ? .7 : 0) - menu.veil) * (1 - Math.exp(-real * 12));
+  menu.veil += ((writing() ? 1.2 : menu.open ? 1 : ui.chart ? .7 : 0) - menu.veil) * (1 - Math.exp(-real * 12));
+  broughtStep(real);
   padStep(Math.min(real, .1));
   if (menu.open && mode !== 'loading') {
     yard.open = 1;
@@ -13792,7 +14398,7 @@ function govern(real) {
   // two slow seconds: drop the supersampling, then use bigger characters (unless the player picked a size)
   if (stats.slow >= 4) {
     stats.slow = 0;
-    const step = view.ss > 1 ? 'ss' : view.size < 12 && !view.picked ? 'size' : null;
+    const step = view.ss > 1 ? 'ss' : view.size < 12 && !view.picked && stats.fps < 20 ? 'size' : null;   // (bigger characters only where it would not be a game any more)
     if (!step) return;
     if (step === 'ss') view.ss = 1; else view.size += 2;
     stats.drops.push(step);
@@ -13877,12 +14483,21 @@ function failed(e) {
 // build is left to the restore above, and if they are already back by then, it has been done.
 const fontReady = Promise.race([document.fonts.load(`600 16px ${MONO}`), new Promise(r => setTimeout(r, 1000))]).catch(() => {});
 setTimeout(() => { if (!booted && notice.hidden) { notice.textContent = 'building shaders'; notice.hidden = false; } }, 1500);
-const asked = new URLSearchParams(location.search), firstSeed = asked.get('seed') || randomSeed();
+const asked = new URLSearchParams(`${location.search.slice(1)}&${location.hash.slice(1)}`), firstSeed = (q => (q && (q[0] !== '~' || wordsOf(q)) ? q : randomSeed()))(asked.get('seed'));
 // (whoever has been down before takes the weather as it comes, and whoever is sent a link as it was there: shareLink())
 if (asked.get('at') ? asked.has('rain') : Object.keys(kept).length) shower.hold = 0;
-newPlanet(firstSeed, asked.get('seed') && asked.get('at'), SLEEPS).catch(failed);
+// (one with words in it once they are unpacked, and the first picture waits for that)
+const inside = asked.get('w') && unpacked(asked.get('w'));
+if (inside) inside.then(words => {
+  const seed = learn(words);
+  return newPlanet(seed || firstSeed, seed && asked.get('at'), SLEEPS).then(() => { if (!seed) say('there was a letter in that link, but not all of it came', 6); });
+}).catch(failed);
+else newPlanet(firstSeed, asked.get('seed') === firstSeed && asked.get('at'), SLEEPS).catch(failed);
+// (a link with words in it, opened where the game already is, does not load the page again)
+addEventListener('hashchange', () => { if (/[#&]w=/.test(location.hash)) take(location.href); });
 (async () => {
   programs();
+  await inside;
   await fontReady;
   await nextFrame();
   while (!gl.isContextLost() && ![yard.p, final, cells].every(isMade)) await new Promise(r => setTimeout(r, 8));
