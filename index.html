@@ -1868,9 +1868,8 @@ float cairn(vec3 q, out float part) {
 }
 // The shape of thing number what: 0 the ship, 1 standing stones (more holds how many places, which is empty
 // and, after the point, how high the fallen one lies: drawScene() says how), 2 a wreck (more: how high the
-// tank torn from it lies), 3 a cairn. part is the piece that is nearest (pid, above). (what is a number
-// written out where this is asked, aThing() below: so each of its four kinds is worked out only where that
-// kind is drawn.)
+// tank torn from it lies), 3 a cairn. part is the piece that is nearest (pid, above). (Where the ray is marched,
+// aThing() below, what is written out as a number, so each of the four kinds is worked out only for its own march.)
 // The wreck is the lander come down hard: heeled over with one side of its stage dug into the ground and
 // the leg on the other side lifted clear, sunk to the knees of the other two, the cabin's roof stove in, and
 // the tank from its high side torn off and lying beside it, a third of it in the ground and the end it was
@@ -2230,7 +2229,8 @@ float cloudAt(vec3 d) {
   pours = uShower.x > 0. ? uShower.x * smoothstep(.45, .65, lies) * smoothstep(.5, .7, bank) : 0.;
   if (pours >= .4) return 1.;
   a = .25;
-  for (int i = 0; i < 3; i++) { p = p * 2.03 + 7.1; shape += a * n3(p); a *= .5; }
+  // (the finer layers can add no more than 2 a - 1/16: where even all of that leaves the sky clear, they are not read)
+  for (int i = 0; i < 3 && shape + 2. * a - .0625 > .93 * x; i++) { p = p * 2.03 + 7.1; shape += a * n3(p); a *= .5; }
   float thick = smoothstep(x, x + .2, shape / .9375);
   return thick + (1. - thick) * smoothstep(0., .4, pours);
 }
@@ -3181,18 +3181,27 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
   // (the way the flat sea mirrors, for the sky's own light: it changes slowly across the sky, and so mirrored it holds
   // still as the swell runs)
   skyR = reflect(rd, d);
+  // The aurora, the ring or the giant, and the moon may each be seen in the water: what each would give is worked out
+  // here, the way to it noted (ask: the mirrored ray, how far along it, and how bright, as veil() takes them, 0 for none
+  // to hide), and the three are hidden together below
+  vec4 ask[3];
+  float dark[3];
+  vec3 ways[3], through[3];
+  ask[0] = ask[1] = ask[2] = vec4(0.);
+  vec3 lit = vec3(0.);   // the aurora's light in the water, before it is hidden
   if (uAurora.w > 0. && fres > .03 && mu < -.05) {
     // The water mirrors the aurora, and no more of it than the sky shows (veil() above); what of it lies beyond where
     // the mirrored ray crosses the cloud deck, the clouds over the water hide. It comes in evenly once the sun is under
     // at the water, so the sea has no line across it where it starts; main() then hides it in the light of the air
     // this side.
-    vec3 r = reflect(rd, wn), beyond, through;
+    vec3 r = reflect(rd, wn), beyond;
     float off;
     vec2 cs = sphere(p, r, uR + uCloud.y);
     vec3 seen = aurora(p + d * .05, r, 1e5, uCloud.w > 0. && cs.y > 0. ? cs.y : 1e9, beyond, off);
     if (dot(seen + beyond, vec3(1.)) > 0.) {
-      float dark = veil(ro, p, d, r, off, 1., through);
-      if (dark > 0.) mirrored = (seen + beyond * deckClear(p, r)) * dark * through * fres * smoothstep(-.05, -.1, mu) * (1. - cover);
+      lit = seen + beyond * deckClear(p, r);
+      ways[0] = r;
+      ask[0] = vec4(off, 1., 0., 0.);
     }
   }
   // The ring and the giant in the water, where the mirrored ray meets them, the ring in front as in the sky: lit as the
@@ -3204,7 +3213,7 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
   // Only where it is worth it is the rest worked out: the Fresnel term times the light's own brightness over a small
   // floor.
   vec3 shows = vec3(0.);
-  float fi = 0.;
+  float fi = 0., worth = 0., deck = 0.;
   if (uRing.z > 0. || uGiant.w > 0.) {
     vec3 r = reflect(rd, d), img = vec3(0.);
     fi = pow(clamp(1. - dot(-rd, d), 0., 1.), 5.);
@@ -3215,12 +3224,14 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
       vec4 band = ringLit(p + r * k);
       if (band.a > 0.) { img = mix(img, band.rgb * ringGain(ro), band.a); off = k; }
     }
-    float L = dot(img, vec3(1.)), worth = smoothstep(.001, .003, L * fi);
+    float L = dot(img, vec3(1.));
+    worth = smoothstep(.001, .003, L * fi);
     // (the clouds first: where they close over the water's view of it, nothing more is worked out)
-    float deck = worth > 0. ? deckClear(p, r) : 0.;
+    deck = worth > 0. ? deckClear(p, r) : 0.;
     if (deck > 0.) {
-      vec3 through;
-      shows = img * worth * veil(ro, p, d, r, off, 4. * L, through) * deck * through;
+      shows = img * worth;
+      ways[1] = r;
+      ask[1] = vec4(off, 4. * L, deck, 0.);
     }
   }
   // The moon lays a path on the water toward it as the sun does (path() above), in its own light: its face as lights()
@@ -3236,13 +3247,19 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
     // (where even its brightest dash would be too faint to draw, nothing more is worked out)
     if (dot(ml, vec3(1.)) > 1e-4) {
       moon = ml * path(ro, rd, p, wl, to, t, F, calm);
-      float worth = smoothstep(.001, .003, dot(moon, vec3(1.))), deck = worth > 0. ? deckClear(p, md) : 0.;
-      if (deck > 0.) {
-        vec3 through;
-        moon *= worth * veil(ro, p, d, md, length(m), 4. * dot(face, vec3(1.)), through) * deck * through;
+      float seen = smoothstep(.001, .003, dot(moon, vec3(1.))), clear = seen > 0. ? deckClear(p, md) : 0.;
+      if (clear > 0.) {
+        ways[2] = md;
+        ask[2] = vec4(length(m), 4. * dot(face, vec3(1.)), clear, seen);
       } else moon = vec3(0.);
     }
   }
+  // veil() is big (the air twice over, the mist and a shadow's march), so it is called from this one place, in a loop
+  // no driver can write out three times over
+  for (int i = min(uTreeN, 0); i < 3; i++) dark[i] = ask[i].y > 0. ? veil(ro, p, d, ways[i], ask[i].x, ask[i].y, through[i]) : 0.;
+  if (dark[0] > 0.) mirrored = lit * dark[0] * through[0] * fres * smoothstep(-.05, -.1, mu) * (1. - cover);
+  if (ask[1].y > 0.) shows = shows * dark[1] * ask[1].z * through[1];
+  if (ask[2].y > 0.) moon *= ask[2].w * dark[2] * ask[2].z * through[2];
   // Foam is churned up every way, so the sun lights it from low down as well, and it lies open to the whole sky,
   // which lights it about as much as a high sun does (the land, among its own folds, takes a tenth of that: amb).
   // A white thing under a blue sky is seen as white, so it takes that light as white. Then it is the brightest of
@@ -3529,13 +3546,14 @@ bool trees(vec3 ro, vec3 rd, inout float tEnd, out vec3 col) {
   return found;
 }
 
-// One of the things that are marched as real shapes, drawn if it is nearer than what the ray has met so far:
-// the ship (what 0) or a thing to find (1 the standing stones, 2 the wreck, 3 the cairn). It is marched in its
-// own frame (y away from the planet, z the way it faces) inside a sphere that holds it. what is written out
-// as a number where this is called, once for each kind, and not read from the planet: so each call carries
-// the shape and the shading of its own kind only. Left to choose as it went, every pixel of the picture
-// would work out all four of them, four times over.
-void aThing(float what, vec4 at, vec3 face, float more, vec3 ro, vec3 rd, inout float tEnd, inout vec3 col, inout vec3 st, inout vec3 mt) {
+// The things that are marched as real shapes: the ship (what 0) and the things to find (1 the standing stones, 2 the
+// wreck, 3 the cairn). Each is marched in its own frame (y away from the planet, z the way it faces) inside a sphere
+// that holds it (aThing), and only the nearest the ray met is then drawn (drawThing). what is written out as a number
+// where aThing is called, so each march carries its own kind's shape only: left to choose as it went, every pixel of
+// the picture would work out all of them. The drawing is built once, for any kind: written into each call it was
+// shadows, clouds and shapes four times over, and a third again on the time the game took to start.
+struct Met { float what; vec4 at; vec3 face; float more, part; };
+void aThing(float what, vec4 at, vec3 face, float more, vec3 ro, vec3 rd, inout float tEnd, inout Met met) {
   if (at.w <= 0.) return;
   vec3 up = normalize(at.xyz), fw = normalize(face - up * dot(face, up)), rt = cross(up, fw);
   vec3 o = ro - at.xyz, lo = vec3(dot(o, rt), dot(o, up), dot(o, fw)), ld = vec3(dot(rd, rt), dot(rd, up), dot(rd, fw));
@@ -3560,117 +3578,127 @@ void aThing(float what, vec4 at, vec3 face, float more, vec3 ro, vec3 rd, inout 
       ts += dd;
       if (ts > b.y || ts > tEnd) break;
     }
-    if (hit && ts < tEnd) {
-      vec3 q = lo + ld * ts;
-      const vec2 e = vec2(.004, -.004);
-      float pp;
-      vec3 nl = normalize(e.xyy * thing(q + e.xyy, what, more, pp) + e.yyx * thing(q + e.yyx, what, more, pp) + e.yxy * thing(q + e.yxy, what, more, pp) + e.xxx * thing(q + e.xxx, what, more, pp));
-      bool rock = what > .5 && what < 1.5 || what > 2.5;
-      float F = ts * uPix * 8.;   // the finest patch the picture shows here, as the ground has it
-      // a standing stone is weathered rough, close enough to see it
-      if (what > .5 && what < 1.5) nl = normalize(nl + (vec3(n3(q * 3.4), n3(q * 3.4 + 17.), n3(q * 3.4 + 31.)) - .5) * .5 * fine(F, .45));
-      vec3 n = nl.x * rt + nl.y * up + nl.z * fw;
-      float ndl = max(dot(n, uSun), 0.), spec = pow(max(dot(n, normalize(uSun - rd)), 0.), part == 192. ? 120. : 40.);
-      // a wreck is the ship's shape gone dull: dust on the hull, no light in the window; a point of it,
-      // as the lander itself has it
-      float dead = what > 1.5 && what < 2.5 ? 1. : 0., high = q.y;   // (high: how far over the ground)
-      // (the tank torn from a wreck, out to one side of it, has its own ground under it)
-      if (dead > .5 && q.x > .9 && part > 163.5 && part < 165.5) high -= fract(more) * 2. - 1.;
-      if (dead > .5) q = wrecked(q);
-      // The stage shades what is under it, by where the sun stands: the legs and the bell are in its shade at
-      // noon and lit from the side when the sun is low
-      vec3 sl = vec3(dot(uSun, rt), dot(uSun, up), dot(uSun, fw));
-      float under = what < .5 && q.y < -.6 && sl.y > 0. ? 1. - smoothstep(.85, 1.1, oct(q.xz + sl.xz * ((-.55 - q.y) / sl.y))) : 0.;
-      // a hill, a cloud or the ring shades it too (a wreck or a cairn is asked 3 m up, clear of the patch
-      // of shade it throws itself; and the hill's shade on a cairn at its top: it stands on the tip of a
-      // peak, which may reach up into it)
-      vec3 sunL = uSunCol * sunTint(dot(up, uSun), 1.) * (1. - .8 * under) * smoothstep(-.1, .1, dot(up, uSun))
-                * shadow(at.xyz + up * (what > 2.5 ? 1.4 : .6), uSun) * skyShade(at.xyz + up * (what > 1.5 ? 3. : 0.));
-      float day = smoothstep(-.25, .25, dot(up, uSun)), facing = dot(n, up) * .5 + .5;
-      vec3 amb = skyCol() * (rock ? .12 : .2) * day + vec3(.04, .045, .055);
-      // What metal and glass mirror: the sky above the horizon, in its colour; below it the ground round
-      // the ship, lit by the sun. The sky fills the tops of things and the lit ground their undersides.
-      vec3 ground = pow(textureLod(uAlbedo, up, 5.).rgb, vec3(2.2)) * uSunCol * sunTint(dot(up, uSun), 1.5) * max(dot(up, uSun), 0.);
-      vec3 skyL = skyCol() * uSunCol * day * .7 + vec3(.008, .01, .016);
-      // After sunset the sky's own light lights them as it lights the land round them (twEye: over the eye, as for
-      // the near firs), and it is what metal and glass mirror of the sky as the day's sky goes
-      if (uTwilight.x > 0.) {
-        skyL = mix(skyL, twEye + vec3(.008, .01, .016), uDusk);
-        amb += duskLight(twEye, up, n);
-      }
-      vec3 env = mix(ground * .6, skyL, smoothstep(-.2, .25, dot(reflect(rd, n), up)));
-      float fres = pow(1. - max(dot(n, -rd), 0.), 4.);
-      amb += skyL * (rock ? .3 : .42) * facing * facing + ground * .35 * (1. - facing);
-      // The headlamp lights them once it is dark, like the ground. The ship takes no more of it than it would
-      // from twenty metres off: nearer, its pale paint would stand as one white shape, with the lit window and
-      // the lamps lost in it.
-      // (held back while the eye is set for the dusk, as on the land)
-      if (uTwilight.z > 0. || uMoonUp > 0.) amb += vec3(1.5, 1.4, 1.15) * max(dot(n, -rd), 0.) * min(lamp(1. - day, ts), (1. - day) * (what < .5 ? .4 : 1.));
-      else amb += vec3(1.5, 1.4, 1.15) * (1. - day) * max(dot(n, -rd), 0.) * min(1. / (1. + ts * ts / 250.), what < .5 ? .4 : 1.);
-      // In the air by itself the ship's engine burns: its light is on the underside and the legs. Just set down on
-      // its pads (at.w a little over 1, sinking back to 1) the engine is out and the bell is still hot from it.
-      float burn = what < .5 && at.w > 2.5 ? 1. : 0., heat = what < .5 ? max(burn, clamp((at.w - 1.) * 2.5, 0., 1.) * step(at.w, 1.5)) : 0.;
-      if (burn > 0. && q.y < -.3) { vec3 v = vec3(0., -1.1, 0.) - q; amb += vec3(1., .55, .22) * 2.5 * max(dot(nl, normalize(v)), 0.) / (1. + dot(v, v) * 2.); }
-      glow = 0.;
-      vec3 paint = vec3(0.);   // (what it gives back of the light on it; nothing where it is a lamp)
-      if (what > 2.5) {
-        // a cairn: the planet's own rock, each flat stone its own tone, dark where one lies on the next
-        float y = bed(q), k = clamp(floor(y / .2), -4., 4.), gap = smoothstep(.36, .5, abs(fract(y / .2) - .5)) * step(y, .98);
-        paint = uRock * (1.45 + .5 * jut(floor(laid(turn(q.xz), k)), k)) * (.8 + .4 * n3(q * 3.1)) * mix(1., .55, gap * fine(F, .2));
-        col = paint * (sunL * ndl + amb);
-      } else if (rock) {
-        // a standing stone: the same rock, streaked down its faces, bleached toward its top and dark at its foot
-        paint = uRock * (1.1 + .9 * n3(vec3(q.x * 2.5, q.y * .5, q.z * 2.5))) * mix(.9, 1.7, smoothstep(0., 2.6, q.y));
-        col = paint * (sunL * ndl + amb);
-      } else if (part == 192.) {
-        // the window: dark glass that mirrors the sky and the ground, lit from inside once it gets dark
-        paint = vec3(.02, .03, .04);
-        col = paint * (sunL * ndl + amb) + (env * (.15 + .8 * fres) + sunL * spec * 1.6) * (1. - .8 * dead)
-            + vec3(1., .66, .36) * 1.4 * (1. - day) * (1. - dead);
-        glow = (1. - day) * (1. - dead) * .45;
-      } else if (part == 198.) {
-        // the beacon on the mast blinks
-        float on = step(.5, fract(uTime * .8));
-        col = vec3(4., .3, .2) * on + vec3(.15, .02, .02);
-        glow = on;
-      } else if (part == 199.) {
-        // a red lamp on the left, a green one on the right
-        col = q.x > 0. ? vec3(3., .25, .15) : vec3(.3, 2.6, .8);
-        glow = .8;
-      } else {
-        // Paint and metal. The stage's upper band, the cabin, the tanks and the dish are painted pale, with a
-        // band of colour round the stage and the hatch in the same colour; the deck, the stage's sloping
-        // underside, the bell, the legs and the rest are bare metal, the legs the lightest of it.
-        vec3 base = vec3(.2, .21, .23);
-        float shine = .4, glint = .2;
-        if (part == 160.) base = mix(vec3(.7, .69, .65), vec3(.46, .2, .13), smoothstep(-.33, -.32, q.y) * (1. - smoothstep(-.23, -.22, q.y)));
-        else if (part == 163. || part == 197. || part == 164.) base = vec3(.7, .69, .65);
-        else if (part == 193.) base = vec3(.46, .2, .13);
-        else if (part == 162.) base = vec3(.36, .37, .39);
-        else if (part > 167.5 && part < 171.5) base = vec3(.45, .45, .47);
-        else if (part == 166.) base = vec3(.3, .3, .32);
-        // the ladder's rungs, while the picture can show them: lighter treads a hand apart, dark between
-        else if (part == 194.) base = vec3(.45, .45, .47) * mix(1., step(.55, fract(dot(vec2(q.z - 1.06, q.y + .3), vec2(.3874, -.9219)) * 4. + .2)) * 1.3 + .25, fine(F, .25));
-        if (part < 164.5 || part > 191.5) { shine *= 1.25; glint = max(glint, .35); }
-        // (the wreck's paint is dusted over, and burnt dark toward its underside; the torn end of its tank
-        // is a dark hole)
-        if (dead > .5) base = part == 165. ? vec3(.05, .05, .055) : mix(base, uRock * 1.6 + .05, .6) * mix(.4, 1., smoothstep(0., .5, high));
-        paint = base;
-        col = base * (sunL * ndl + amb) + env * (.05 + shine * fres) * (1. - dead) + sunL * spec * glint * (1. - .6 * dead);
-        // (the bell's lip glows dull orange while the engine burns, and fades through red as it cools)
-        if (part == 166.) { float hot = heat * smoothstep(-.7, -1., q.y); col += vec3(1.6, .5 * heat, .12 * heat) * hot; glow = .5 * hot; }
-      }
-      byMoon(paint, at.xyz + up * (what > 2.5 ? 1.4 : .6), up, n, false);
-      tEnd = ts;
-      mat = what > 2.5 ? ${ROCK}. : rock ? ${SPIRE}. : ${SHIP}.;
-      // (The bell is drawn as one with the underside it hangs from. The legs, their pads and the ladder have
-      // no part: a strut is no wider than a character from a few steps off, and a line down either side of
-      // each one leaves nothing of the strut itself, only a hatching of dim lines under the body. Without,
-      // they are drawn as the light metal they are, in the ship's own characters.)
-      pid = part == 166. ? 161. : part == 194. || part > 167.5 && part < 171.5 ? 0. : part;
-      st = mt = icy = mirrored = skyM = vec3(0.);
-    }
+    if (hit && ts < tEnd) { met = Met(what, at, face, more, part); tEnd = ts; }
   }
+}
+void drawThing(Met met, vec3 ro, vec3 rd, float ts, inout vec3 col, inout vec3 st, inout vec3 mt) {
+  float what = met.what, more = met.more, part = met.part;
+  vec4 at = met.at;
+  vec3 up = normalize(at.xyz), fw = normalize(met.face - up * dot(met.face, up)), rt = cross(up, fw);
+  vec3 o = ro - at.xyz, lo = vec3(dot(o, rt), dot(o, up), dot(o, fw)), ld = vec3(dot(rd, rt), dot(rd, up), dot(rd, fw));
+  wire = .55 * uPix * length(lo);
+  vec3 q = lo + ld * ts;
+  float pp;
+  // (its slope from four looks round the point, in a loop that no driver can write out four times over)
+  vec3 nl = vec3(0.);
+  for (int i = min(uTreeN, 0); i < 4; i++) {
+    vec3 v = vec3(i == 0 || i == 3 ? 1. : -1., i == 2 || i == 3 ? 1. : -1., i == 1 || i == 3 ? 1. : -1.);
+    nl += v * thing(q + v * .004, what, more, pp);
+  }
+  nl = normalize(nl);
+  bool rock = what > .5 && what < 1.5 || what > 2.5;
+  float F = ts * uPix * 8.;   // the finest patch the picture shows here, as the ground has it
+  // a standing stone is weathered rough, close enough to see it
+  if (what > .5 && what < 1.5) nl = normalize(nl + (vec3(n3(q * 3.4), n3(q * 3.4 + 17.), n3(q * 3.4 + 31.)) - .5) * .5 * fine(F, .45));
+  vec3 n = nl.x * rt + nl.y * up + nl.z * fw;
+  float ndl = max(dot(n, uSun), 0.), spec = pow(max(dot(n, normalize(uSun - rd)), 0.), part == 192. ? 120. : 40.);
+  // a wreck is the ship's shape gone dull: dust on the hull, no light in the window; a point of it,
+  // as the lander itself has it
+  float dead = what > 1.5 && what < 2.5 ? 1. : 0., high = q.y;   // (high: how far over the ground)
+  // (the tank torn from a wreck, out to one side of it, has its own ground under it)
+  if (dead > .5 && q.x > .9 && part > 163.5 && part < 165.5) high -= fract(more) * 2. - 1.;
+  if (dead > .5) q = wrecked(q);
+  // The stage shades what is under it, by where the sun stands: the legs and the bell are in its shade at
+  // noon and lit from the side when the sun is low
+  vec3 sl = vec3(dot(uSun, rt), dot(uSun, up), dot(uSun, fw));
+  float under = what < .5 && q.y < -.6 && sl.y > 0. ? 1. - smoothstep(.85, 1.1, oct(q.xz + sl.xz * ((-.55 - q.y) / sl.y))) : 0.;
+  // a hill, a cloud or the ring shades it too (a wreck or a cairn is asked 3 m up, clear of the patch
+  // of shade it throws itself; and the hill's shade on a cairn at its top: it stands on the tip of a
+  // peak, which may reach up into it)
+  vec3 sunL = uSunCol * sunTint(dot(up, uSun), 1.) * (1. - .8 * under) * smoothstep(-.1, .1, dot(up, uSun))
+            * shadow(at.xyz + up * (what > 2.5 ? 1.4 : .6), uSun) * skyShade(at.xyz + up * (what > 1.5 ? 3. : 0.));
+  float day = smoothstep(-.25, .25, dot(up, uSun)), facing = dot(n, up) * .5 + .5;
+  vec3 amb = skyCol() * (rock ? .12 : .2) * day + vec3(.04, .045, .055);
+  // What metal and glass mirror: the sky above the horizon, in its colour; below it the ground round
+  // the ship, lit by the sun. The sky fills the tops of things and the lit ground their undersides.
+  vec3 ground = pow(textureLod(uAlbedo, up, 5.).rgb, vec3(2.2)) * uSunCol * sunTint(dot(up, uSun), 1.5) * max(dot(up, uSun), 0.);
+  vec3 skyL = skyCol() * uSunCol * day * .7 + vec3(.008, .01, .016);
+  // After sunset the sky's own light lights them as it lights the land round them (twEye: over the eye, as for
+  // the near firs), and it is what metal and glass mirror of the sky as the day's sky goes
+  if (uTwilight.x > 0.) {
+    skyL = mix(skyL, twEye + vec3(.008, .01, .016), uDusk);
+    amb += duskLight(twEye, up, n);
+  }
+  vec3 env = mix(ground * .6, skyL, smoothstep(-.2, .25, dot(reflect(rd, n), up)));
+  float fres = pow(1. - max(dot(n, -rd), 0.), 4.);
+  amb += skyL * (rock ? .3 : .42) * facing * facing + ground * .35 * (1. - facing);
+  // The headlamp lights them once it is dark, like the ground. The ship takes no more of it than it would
+  // from twenty metres off: nearer, its pale paint would stand as one white shape, with the lit window and
+  // the lamps lost in it.
+  // (held back while the eye is set for the dusk, as on the land)
+  if (uTwilight.z > 0. || uMoonUp > 0.) amb += vec3(1.5, 1.4, 1.15) * max(dot(n, -rd), 0.) * min(lamp(1. - day, ts), (1. - day) * (what < .5 ? .4 : 1.));
+  else amb += vec3(1.5, 1.4, 1.15) * (1. - day) * max(dot(n, -rd), 0.) * min(1. / (1. + ts * ts / 250.), what < .5 ? .4 : 1.);
+  // In the air by itself the ship's engine burns: its light is on the underside and the legs. Just set down on
+  // its pads (at.w a little over 1, sinking back to 1) the engine is out and the bell is still hot from it.
+  float burn = what < .5 && at.w > 2.5 ? 1. : 0., heat = what < .5 ? max(burn, clamp((at.w - 1.) * 2.5, 0., 1.) * step(at.w, 1.5)) : 0.;
+  if (burn > 0. && q.y < -.3) { vec3 v = vec3(0., -1.1, 0.) - q; amb += vec3(1., .55, .22) * 2.5 * max(dot(nl, normalize(v)), 0.) / (1. + dot(v, v) * 2.); }
+  glow = 0.;
+  vec3 paint = vec3(0.);   // (what it gives back of the light on it; nothing where it is a lamp)
+  if (what > 2.5) {
+    // a cairn: the planet's own rock, each flat stone its own tone, dark where one lies on the next
+    float y = bed(q), k = clamp(floor(y / .2), -4., 4.), gap = smoothstep(.36, .5, abs(fract(y / .2) - .5)) * step(y, .98);
+    paint = uRock * (1.45 + .5 * jut(floor(laid(turn(q.xz), k)), k)) * (.8 + .4 * n3(q * 3.1)) * mix(1., .55, gap * fine(F, .2));
+    col = paint * (sunL * ndl + amb);
+  } else if (rock) {
+    // a standing stone: the same rock, streaked down its faces, bleached toward its top and dark at its foot
+    paint = uRock * (1.1 + .9 * n3(vec3(q.x * 2.5, q.y * .5, q.z * 2.5))) * mix(.9, 1.7, smoothstep(0., 2.6, q.y));
+    col = paint * (sunL * ndl + amb);
+  } else if (part == 192.) {
+    // the window: dark glass that mirrors the sky and the ground, lit from inside once it gets dark
+    paint = vec3(.02, .03, .04);
+    col = paint * (sunL * ndl + amb) + (env * (.15 + .8 * fres) + sunL * spec * 1.6) * (1. - .8 * dead)
+        + vec3(1., .66, .36) * 1.4 * (1. - day) * (1. - dead);
+    glow = (1. - day) * (1. - dead) * .45;
+  } else if (part == 198.) {
+    // the beacon on the mast blinks
+    float on = step(.5, fract(uTime * .8));
+    col = vec3(4., .3, .2) * on + vec3(.15, .02, .02);
+    glow = on;
+  } else if (part == 199.) {
+    // a red lamp on the left, a green one on the right
+    col = q.x > 0. ? vec3(3., .25, .15) : vec3(.3, 2.6, .8);
+    glow = .8;
+  } else {
+    // Paint and metal. The stage's upper band, the cabin, the tanks and the dish are painted pale, with a
+    // band of colour round the stage and the hatch in the same colour; the deck, the stage's sloping
+    // underside, the bell, the legs and the rest are bare metal, the legs the lightest of it.
+    vec3 base = vec3(.2, .21, .23);
+    float shine = .4, glint = .2;
+    if (part == 160.) base = mix(vec3(.7, .69, .65), vec3(.46, .2, .13), smoothstep(-.33, -.32, q.y) * (1. - smoothstep(-.23, -.22, q.y)));
+    else if (part == 163. || part == 197. || part == 164.) base = vec3(.7, .69, .65);
+    else if (part == 193.) base = vec3(.46, .2, .13);
+    else if (part == 162.) base = vec3(.36, .37, .39);
+    else if (part > 167.5 && part < 171.5) base = vec3(.45, .45, .47);
+    else if (part == 166.) base = vec3(.3, .3, .32);
+    // the ladder's rungs, while the picture can show them: lighter treads a hand apart, dark between
+    else if (part == 194.) base = vec3(.45, .45, .47) * mix(1., step(.55, fract(dot(vec2(q.z - 1.06, q.y + .3), vec2(.3874, -.9219)) * 4. + .2)) * 1.3 + .25, fine(F, .25));
+    if (part < 164.5 || part > 191.5) { shine *= 1.25; glint = max(glint, .35); }
+    // (the wreck's paint is dusted over, and burnt dark toward its underside; the torn end of its tank
+    // is a dark hole)
+    if (dead > .5) base = part == 165. ? vec3(.05, .05, .055) : mix(base, uRock * 1.6 + .05, .6) * mix(.4, 1., smoothstep(0., .5, high));
+    paint = base;
+    col = base * (sunL * ndl + amb) + env * (.05 + shine * fres) * (1. - dead) + sunL * spec * glint * (1. - .6 * dead);
+    // (the bell's lip glows dull orange while the engine burns, and fades through red as it cools)
+    if (part == 166.) { float hot = heat * smoothstep(-.7, -1., q.y); col += vec3(1.6, .5 * heat, .12 * heat) * hot; glow = .5 * hot; }
+  }
+  byMoon(paint, at.xyz + up * (what > 2.5 ? 1.4 : .6), up, n, false);
+  mat = what > 2.5 ? ${ROCK}. : rock ? ${SPIRE}. : ${SHIP}.;
+  // (The bell is drawn as one with the underside it hangs from. The legs, their pads and the ladder have
+  // no part: a strut is no wider than a character from a few steps off, and a line down either side of
+  // each one leaves nothing of the strut itself, only a hatching of dim lines under the body. Without,
+  // they are drawn as the light metal they are, in the ship's own characters.)
+  pid = part == 166. ? 161. : part == 194. || part > 167.5 && part < 171.5 ? 0. : part;
+  st = mt = icy = mirrored = skyM = vec3(0.);
 }
 
 // The dusk's light for this pixel, worked out once before the loops over the firs and the things to find: how much
@@ -3831,10 +3859,12 @@ void main() {
 
   // The ship and the things to find, each kind in its own place among them. The ship is drawn where it stands
   // on its legs or is in the air by itself; with the eye in it there is no hull to draw.
-  if (abs(uShip.w - 2.) > .5) aThing(0., uShip, uShipFwd, 0., ro, rd, tEnd, col, st, mt);
-  aThing(1., uFind[0], uFindB[0].xyz, uFindB[0].w, ro, rd, tEnd, col, st, mt);
-  aThing(2., uFind[1], uFindB[1].xyz, uFindB[1].w, ro, rd, tEnd, col, st, mt);
-  aThing(3., uFind[2], uFindB[2].xyz, 0., ro, rd, tEnd, col, st, mt);
+  Met met = Met(-1., vec4(0.), vec3(0.), 0., 0.);
+  if (abs(uShip.w - 2.) > .5) aThing(0., uShip, uShipFwd, 0., ro, rd, tEnd, met);
+  aThing(1., uFind[0], uFindB[0].xyz, uFindB[0].w, ro, rd, tEnd, met);
+  aThing(2., uFind[1], uFindB[1].xyz, uFindB[1].w, ro, rd, tEnd, met);
+  aThing(3., uFind[2], uFindB[2].xyz, 0., ro, rd, tEnd, met);
+  if (met.what >= 0.) drawThing(met, ro, rd, tEnd, col, st, mt);
 #if SLEEPER
   sleeper(ro, rd, tEnd, col, st, mt);
 #endif
@@ -4267,7 +4297,8 @@ void main() {
   if (level > heldAt && tone01 + dither * DITHER < uWait[m].y) level = heldAt;
   int tone = int(texelFetch(uTables, ivec2(level, 2 + m), 0).r * 255. + .5), glyph = tone;
   float best = 1e9;
-  for (int i = 0; i < uCount; i++) {
+  // (in a flat cell the tone's own character beats every other, and the sky and the clouds choose theirs afresh below)
+  for (int i = 0; i < uCount && edge > 0. && m != ${SKY} && m != ${CLOUD}; i++) {
     if (i != tone && texelFetch(uTables, ivec2(i, 2 + m), 0).g < .5) continue;
     vec3 ga = texelFetch(uTables, ivec2(i, 0), 0).rgb, gb = texelFetch(uTables, ivec2(i, 1), 0).rgb;
     float gm = (ga.x + ga.y + ga.z + gb.x + gb.y + gb.z) / 6.;
@@ -4310,6 +4341,7 @@ void main() {
     const vec3 LUM = vec3(.299, .587, .114);
     vec4 about;
     float cloudy = m == ${CLOUD} ? 1. : 0.;
+    bool land = false;
     // (left, right, below, above, each the mean of nine points, as the picture's own steps from one shade to the next would
     // show in a single one; beside a hill or a fir there is none, as the edge there is theirs)
     ivec2 size = textureSize(uInfo, 0);
@@ -4319,14 +4351,14 @@ void main() {
       for (int j = 0; j < 9; j++) {
         ivec2 to = clamp(ivec2((at + q + (vec2(float(j % 3), float(j / 3)) - 1.) * vec2(.9, .6) / uGrid) * vec2(size)), ivec2(0), size - 1);
         int what = int(texelFetch(uInfo, to, 0).r * 255. + .5);
-        if (what == ${CLOUD}) cloudy = max(cloudy, .6); else if (what != ${SKY}) cloudy = -9.;
+        if (what == ${CLOUD}) cloudy = max(cloudy, .6); else if (what != ${SKY}) land = true;
         sum += dot(texelFetch(uScene, to, 0).rgb, LUM);
       }
       about[i] = sum / 9.;
     }
     vec2 g = vec2(about.y - about.x, about.w - about.z);   // (seven cells across are as far as four and a half up)
     float hard = length(g), lies = abs(g.x) / max(abs(g.y), 1e-4), pick = dither + .5;
-    if (cloudy > 0. && pick < smoothstep(.014, .1, hard) * .75 * uCalm * cloudy) {
+    if (!land && cloudy > 0. && pick < smoothstep(.014, .1, hard) * .75 * uCalm * cloudy) {
       glyph = lies > 2.2 ? uLine[1] : lies > .55 ? uLine[g.x * g.y > 0. ? 5 : 4] : uStroke[0];
       fg = min(avg * 1.07 + .025, 1.);
     }
@@ -6947,9 +6979,6 @@ function press(k) {
   if (ui.journal && mode !== 'loading' && cardKey(k)) return;
   if (k === 'j' && mode !== 'loading') return ui.journal ? closeCard() : openCard();
   if (k === 'escape') { if (ui.journal) return closeCard(); if (!ui.chart) return openMenu(); ui.chart = false; }
-  // with the journal open, a number goes back to that world
-  const back = ui.journal && mode !== 'loading' && /^[1-9]$/.test(k) && journal()[k - 1];
-  if (back) return newPlanet(back.seed);
   if (mode === 'title' && (k === 'enter' || k === ' ')) return start();
   if ((k === 'n' || k === 't') && mode !== 'loading') {
     if (k === 't' && planet.seed === today()) return say("this is today's world", 3, true);
@@ -11754,7 +11783,7 @@ const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 
 const dayOf = at => { const d = new Date(at * 1000); return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`; };
 function saves() {
   const list = journal();
-  if (!list.some(w => w.seed === planet.seed)) list.push({ seed: planet.seed, name: planet.name, kind: planet.K.label, of: planet.beacons.length, found: 0, finds: 0, at: 0 });
+  if (!list.some(w => w.seed === planet.seed)) list.unshift({ seed: planet.seed, name: planet.name, kind: planet.K.label, of: planet.beacons.length, found: 0, finds: 0, at: 0 });
   return list;
 }
 function openCard() {
@@ -11793,6 +11822,7 @@ function cardKey(k) {
   }
   if (k === 'enter' || k === ' ' || k === 'f') { visit(false); return true; }
   if (k === 'g') { visit(true); return true; }
+  if (/^[1-9]$/.test(k)) { const w = saves()[k - 1]; if (w) choose(w.seed); return true; }
   return k === 'c' || k === 'q' || k === 'e';
 }
 function cardTap(e) {
@@ -11806,7 +11836,13 @@ function cardTap(e) {
 }
 // a finger drawn up or down, or the wheel, moves the rows of places
 function cardMove(rows) { card.row = clamp(card.row + rows, 0, card.rows || 0); card.held = card.pick; }
-addEventListener('wheel', e => { if (ui.journal && mode !== 'loading') cardMove(Math.sign(e.deltaY)); }, { passive: true });
+// (a trackpad sends many small turns of the wheel, a mouse few large ones: a row to every 60 of them)
+let wheeled = 0;
+addEventListener('wheel', e => {
+  if (!ui.journal || mode === 'loading') return;
+  wheeled += e.deltaY * (e.deltaMode ? 30 : 1);
+  if (Math.abs(wheeled) >= 60) { cardMove(Math.sign(wheeled)); wheeled = 0; }
+}, { passive: true });
 
 // The pieces of what stands for a world, and where its lights are: its giant t seconds after waking, or the hill with
 // what grows on such a world
@@ -12152,7 +12188,7 @@ function raiseTowers() {
 }
 // what it has to hold for a new world. what is on the screen goes under in the fog
 function closeIn() {
-  Object.assign(yard, { since: 0, far: 0, steps: 0, open: 1, skip: false, to: linear(hex(FOGS[planet.K.label])) });
+  Object.assign(yard, { since: 0, far: 0, steps: 0, open: 1, skip: false, cost: 0, fresh: false, drew: 0, to: linear(hex(FOGS[planet.K.label])) });
   yard.lit.fill(0);
   if (!yard.fog) yard.fog = yard.to.slice();
   raiseTowers();
@@ -12215,7 +12251,7 @@ let lowSound = null;
 function lowNotes() {
   if (!ac || ac.state !== 'running') return;
   const t = ac.currentTime;
-  if (!lowSound || lowSound.of !== planet.seed) {
+  if (!lowSound || lowSound.gone || lowSound.of !== planet.seed) {
     const g = ac.createGain(), f = ac.createBiquadFilter(), root = 55 * 2 ** (planet.key / 12);
     f.type = 'lowpass'; f.Q.value = -2; f.frequency.value = 90;
     g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(1, t + 2.5);
@@ -12238,7 +12274,8 @@ function letRing() {
   lowSound.gone = true;
   lowSound.f.frequency.setTargetAtTime(2400, t, .8);
   lowSound.high.forEach(([v, vol], i) => v.gain.setTargetAtTime(vol, t + .1 + i * .06, .45));
-  lowSound.g.gain.cancelScheduledValues(t); lowSound.g.gain.setTargetAtTime(1, t, .3); lowSound.g.gain.setTargetAtTime(0, t + 1.8, 1.5);
+  const now = lowSound.g.gain.value;
+  lowSound.g.gain.cancelScheduledValues(t); lowSound.g.gain.setValueAtTime(now, t); lowSound.g.gain.setTargetAtTime(1, t, .3); lowSound.g.gain.setTargetAtTime(0, t + 1.8, 1.5);
   for (const o of lowSound.notes) o.stop(t + 10);
 }
 // The fog going, over the finished world: a second and a half of it
@@ -12313,7 +12350,8 @@ async function newPlanet(seed, at, wake) {
     lull();
     ui.until = 0; ui.held = null;
     ui.leave = -1;
-    ui.chart = ui.journal = false;
+    ui.chart = ui.journal = false; card.sign = null;
+    level_();
     if (document.pointerLockElement) document.exitPointerLock();
     Object.assign(snow, { now: 0, cold: 0, at: null });   // nothing of the last world's snow comes along
     Object.assign(shower, { now: 0, soak: 0, seen: false, let: 0, at: null, from: null, falls: null, calm: 1, way: null, eye: null });   // nor of its rain
@@ -12428,21 +12466,22 @@ function frame(now) {
   const real = (now - last) / 1000 || 0, dt = Math.min(.05, real);
   last = now;
   if (lost) { look.x = look.y = 0; return; }   // input from a frozen screen would land all at once later
-  if (pendingResize) { pendingResize = false; resize(); menu.dirty = true; }
+  if (pendingResize) { pendingResize = false; resize(); menu.dirty = true; yard.drew = 0; }
   menu.veil += ((menu.open ? 1 : ui.chart ? .7 : 0) - menu.veil) * (1 - Math.exp(-real * 12));
   if (menu.open && mode !== 'loading') {
     yard.open = 1;
     if (menu.dirty) { menu.dirty = false; drawScene(); }
   } else if (ui.journal && mode !== 'loading') {
     card.real = Math.max(real, .001);
+    ui.until -= real; ui.leave -= real;   // (the game's clock stands still, what is said does not)
     drawScene();
     card.real = 0;
   } else if (mode === 'loading') {
     // Where a frame of it takes long to draw (cost: how long the one after it was in coming), it is drawn the less often, so
     // that it takes a tenth of the machine and leaves the rest to the world
-    if (yard.fresh) yard.cost = lerp(yard.cost, real, .4);
+    if (yard.fresh) yard.cost = lerp(yard.cost, Math.min(real, .5), .4);   // (not the time a hidden tab stood still)
     yard.fresh = false;
-    if (yard.cost > .07 && now - yard.drew < yard.cost * 1e4) return;
+    if (yard.cost > .07 && now - yard.drew < Math.min(yard.cost * 1e4, 700)) return;
     yard.drew = now; yard.fresh = true;
     drawYard(real);
     toCells(38);
@@ -12558,7 +12597,11 @@ function boot() {
   notice.hidden = true;
   if (booted) return;
   booted = true;
-  drawYard(0); toCells(38); drawText(); drawScreen(); yard.since = 0;   // (some drivers finish a shader only when it is first used: these before the scene is asked for)
+  // (some drivers finish a shader only when it is first used: these before the scene is asked for. The first picture of the
+  // yard is a whole one, as on some machines there is no other for a while; the page itself brings it up out of the dark)
+  yard.since = -1e9;
+  drawYard(0); toCells(38); drawText(); drawScreen();
+  if (!STILL.matches && canvas.animate) canvas.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 900, easing: 'ease-out' });
   bigOnes();
   requestAnimationFrame(frame);
 }
