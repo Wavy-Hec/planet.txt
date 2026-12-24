@@ -55,13 +55,17 @@ you, and once you are off its back the one you rode comes along behind.
 ![galloping over open land on an antlered animal, a herd running alongside with the low sun behind it, everything drawn in text characters](shots/ride.gif)
 
 The last signal is not like the others. **If you would rather find out why, skip to the next paragraph.** With the
-other four read, the hill it stands on is what sleeps there, and as you come near it gets up: a giant of stone,
-sixty metres tall, with the hill still on its shoulders and the signal on the hill. It walks, and stops to look down at whoever comes to its feet. The day has run on
-to dusk by the time you reach it. Take hold of a leg (`F`) and climb: `W` `A` `S` `D` move your hands,
-`space` lunges, and there are ledges to rest on. No bar says how much strength you have left; your arms shake, and
-you can hear your heart. High up the sun is still over the edge of the world, so you climb into the morning.
-Read the signal by the old gate on its back, and it lies down for good, somewhere new. The hill is there
-under your feet whenever you come back.
+other four read, the hill it stands on is what sleeps there, and as you come near it gets up: a giant, with the hill
+still on its back and the signal on the hill. Every kind of world has its own. A green one has a figure of stone that
+steadies the hill with one hand; an ocean world a heron seventy metres tall; a desert a mountain on four legs that lays its head on
+the ground before whoever comes near, and lifts them up; the ice a tusked beast; the woods something on its knuckles with a
+wood on its back; a molten world one with a crater for a head of steam and cracks that glow; and an airless moon a
+thin one that carries its hill in its arms. The day has run on to dusk by the time you reach it.
+
+Take hold of a leg (`F`) and climb: `W` `A` `S` `D` move your hands, `space` lunges, and there are ledges to rest on.
+What its skin is made of says where a hand will hold. No bar says how much strength you have left; your arms shake, and
+you can hear your heart. High up the sun is still over the edge of the world, so you climb into the morning. Read the
+signal on its back, and it lies down for good, somewhere new. The hill is there under your feet whenever you come back.
 
 ![a giant of stone taller than the firs, a hill on its shoulders with water pouring off the edges, a stone gate on the hill and a beam of light behind it, at dusk](shots/sleeper.jpg)
 
@@ -99,6 +103,8 @@ Choose one, with the arrows, the mouse or a finger, and it turns before you in t
 day it was last saved. `enter` goes there, and at a finished world `G` meets its giant once more. The world you are on
 is there as a small globe, drawn as the chart is, with the lines its signals have given.
 
+![rows of small figures on a dark floor, hills and giants, one of them large and lit with its world's name beside it](shots/card.jpg)
+
 | | |
 |---|---|
 | mouse | steer, look |
@@ -121,6 +127,11 @@ is there as a small globe, drawn as the chart is, with the lines its signals hav
 | `esc` | menu: controls, sound, music, volume, mouse speed, character size, links |
 
 `W` `A` `S` `D` and the other movement keys go by position, so they work on any keyboard layout.
+
+A controller works as well, from the title on: the left stick goes, the right one looks, the right trigger runs, and the prompts
+name its buttons. It shakes with a giant's steps, and with your heart when your strength runs out. (Most browsers let the sound start only
+after a click or a key.)
+
 On a phone, the left half of the screen moves and the right half looks. A button says what `F` would do, others
 sit you down and jump, and two more open the chart and the menu, which has the rest.
 
@@ -371,10 +382,11 @@ sun: the ship's shadow, the bars of the standing stones, the patch under the wre
 
 The animals are not marched. Each is thirty or forty rounded pieces, drawn as triangles over the marched picture before
 the characters are chosen, with the depth the march left deciding what hides them; a herd costs next to nothing. The
-plants cost less still: which characters stand where is worked out on the CPU and laid over the cells. The giant is
-marched, two dozen stones on a skeleton whose pose is worked out from the clock alone, and a copy of the same shape in
-the script is what you hold on to. Its part of the shader is built only when it is needed, while you play. The small ones on
-the memory card are the same pieces, drawn as the animals are.
+plants cost less still: which characters stand where is worked out on the CPU and laid over the cells. The giants
+are marched. Each is some two dozen pieces on a skeleton whose pose is worked out from the clock alone, on two feet, on four or on
+its knuckles, and a copy of the same shape in the script, alike to a millimetre, is what you hold on to. Only the one of the world you
+are on is built into the shader, aside, while you play. The small ones on the memory card are the same pieces, drawn as the
+animals are.
 
 A planet is made in slices of a few milliseconds, so the towers go on drifting past while the ground, the coasts, the woods and
 the streams are worked out behind them.
