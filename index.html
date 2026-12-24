@@ -1580,6 +1580,7 @@ uniform vec3 uRead;   // the signal being read (-1 while none is), and the stret
 in vec2 vUv;
 layout(location = 0) out vec4 o;
 layout(location = 1) out vec4 info;
+layout(location = 2) out vec4 deep;   // how far off it is, for what is drawn over the scene (DEEPEN): t / (t + 60), in three bytes
 float glow;   // how much of this pixel is a light source, 0..1
 vec3 icy;     // light the ice in the air throws round the sun: in front of the ring, behind the clouds
 vec3 mirrored;   // the aurora as the sea mirrors it: lost in a lit sky like the aurora itself, so kept apart from the sea's colour
@@ -4658,7 +4659,60 @@ void main() {
   // (the sleeper's are held at any distance: over 199, which no share of the ring comes to in front of land)
   if (pid > 199.5 && seen >= tEnd) close = true;
   info = vec4(mat / 255., clamp(glow, 0., 1.), 1. - exp(-seen / 120.), close ? pid / 255. : ringSeen);
-  gl_FragDepth = tEnd / (tEnd + 60.);   // (for LIFE_LOOK)
+  vec3 bytes = fract(tEnd / (tEnd + 60.) * vec3(1., 255., 65025.));
+  deep = vec4(bytes - vec3(bytes.yz / 255., 0.), 1.);
+}`;
+
+// between the two goes of the scene: where its quarter picture will do for the whole one. There it has one thing all round, at one
+// distance and of all but one colour: no further apart than uPlain, which lets more pass the higher it is, and from 1 on anything. (Stars are too small for the
+// quarter to be sure of.)
+const SIFT = `#version 300 es
+precision highp float;
+uniform sampler2D uQuarter, uQuarterInfo;
+uniform float uPlain, uDusk;
+out vec4 o;
+bool plain() {
+  ivec2 at = ivec2(gl_FragCoord.xy), most = textureSize(uQuarter, 0) - 1;
+  vec4 mid = texelFetch(uQuarterInfo, at, 0);
+  float what = floor(mid.r * 255. + .5);
+  if (uPlain >= 1.) return true;
+  if (what == ${VOID}. || what == ${SKY}. && uDusk > 0.) return false;
+  vec3 low = vec3(1.), high = vec3(0.);
+  // (the four it is filled in from, and those round them)
+  for (int i = 0; i < 16; i++) {
+    ivec2 p = clamp(at + ivec2(i & 3, i >> 2) - 1, ivec2(0), most);
+    vec4 there = texelFetch(uQuarterInfo, p, 0);
+    if (uPlain < .5 && abs(there.r - mid.r) > .002 || abs(there.b - mid.b) > .014 + .3 * uPlain * uPlain || abs(there.a - mid.a) > .02) return false;
+    vec3 c = texelFetch(uQuarter, p, 0).rgb;
+    low = min(low, c); high = max(high, c);
+  }
+  return !any(greaterThan(high - low, vec3(uPlain)));
+}
+void main() { o = vec4(plain() ? 1. : 0.); }`;
+
+// and there it is filled in, colour, what it is and how deep; elsewhere nothing is drawn, and the scene is then drawn only there
+const FILL = `#version 300 es
+precision highp float;
+uniform sampler2D uQuarter, uQuarterInfo, uQuarterDeep, uSift;
+layout(location = 0) out vec4 o;
+layout(location = 1) out vec4 info;
+layout(location = 2) out vec4 deep;
+void main() {
+  vec2 at = gl_FragCoord.xy * .5;
+  ivec2 most = textureSize(uQuarter, 0) - 1, near = min(ivec2(at), most);
+  if (texelFetch(uSift, clamp(ivec2(floor(at - .5)), ivec2(0), most), 0).r < .5) discard;
+  o = textureLod(uQuarter, at / vec2(most + 1), 0.);
+  info = texelFetch(uQuarterInfo, near, 0);
+  deep = texelFetch(uQuarterDeep, near, 0);
+}`;
+// how deep the scene lies, made into the depth that animals and streams are drawn against
+const DEEPEN = `#version 300 es
+precision highp float;
+uniform sampler2D uDeep;
+out vec4 o;
+void main() {
+  gl_FragDepth = dot(texelFetch(uDeep, ivec2(gl_FragCoord.xy), 0).rgb, vec3(1., 1. / 255., 1. / 65025.));
+  o = vec4(0.);
 }`;
 
 // pass 2: one pixel per character cell. picks the character and its two colours
@@ -5509,7 +5563,7 @@ void main() {
   o = vec4(pow(1. - exp(-col * 1.3), vec3(.4545)), exp(-t * uHaze));
 }`;
 
-let scene, cells, final, level, life, stream, sceneFbo, cellFbo, glowFbo, levelFbo, lifeFbo, lifeShapes, streamShapes;
+let scene, sift, fill, deepen, cells, final, level, life, stream, sceneFbo, quarterFbo, siftFbo, wholeFbo, cellFbo, glowFbo, levelFbo, lifeFbo, lifeShapes, streamShapes;
 // What the yard needs comes first and is waited for, alone, as some drivers build one after another; the rest, the scene
 // most of all, may take seconds, is begun once the yard can be seen, and is owed until it is done (owing())
 let owed = [], madeAt = 0, sideways = null;
@@ -5520,8 +5574,8 @@ function programs() {
 function bigOnes() {
   dream.on = dream.want = dream.want || dream.on; dream.made = null;
   if (dream.on && !dream.kind) dream.kind = kindFor(firstSeed);
-  scene = program(QUAD, sceneWith(dream.on ? dream.kind : null)); level = program(QUAD, LEVEL); life = program(LIFE_SHAPE, LIFE_LOOK); stream = program(STREAM_SHAPE, STREAM_LOOK);
-  owed = [scene, level, life, stream];
+  scene = program(QUAD, sceneWith(dream.on ? dream.kind : null)); level = program(QUAD, LEVEL); [sift, fill, deepen] = [SIFT, FILL, DEEPEN].map(p => program(QUAD, p)); life = program(LIFE_SHAPE, LIFE_LOOK); stream = program(STREAM_SHAPE, STREAM_LOOK);
+  owed = [scene, sift, fill, deepen, level, life, stream];
 }
 // (asking whether one is done makes the page wait for it, but for browsers that can say so without)
 const isMade = q => !sideways || gl.getProgramParameter(q.p, sideways.COMPLETION_STATUS_KHR);
@@ -5579,8 +5633,19 @@ lifeFbo = sceneTex.map(t => {
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
   return f;
 });
+// the scene's two goes (SIFT): the quarter picture and the whole one, each with its colours, what is in it and how deep it lies
+const onto = (...tex) => {
+  const f = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+  tex.forEach((t, i) => gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, gl.TEXTURE_2D, t, 0));
+  gl.drawBuffers(tex.map((t, i) => gl.COLOR_ATTACHMENT0 + i));
+  return f;
+};
+quarterFbo = onto(...[22, 23, 24].map(k => texture(k, gl.TEXTURE_2D, k === 22 ? gl.LINEAR : gl.NEAREST)));
+siftFbo = onto(texture(25, gl.TEXTURE_2D, gl.NEAREST));
+wholeFbo = onto(...sceneTex, texture(26, gl.TEXTURE_2D, gl.NEAREST));
 gl.bindRenderbuffer(gl.RENDERBUFFER, lifeShapes.depth);
-for (const f of [sceneFbo, ...lifeFbo]) {
+for (const f of [sceneFbo, wholeFbo, ...lifeFbo]) {
   gl.bindFramebuffer(gl.FRAMEBUFFER, f);
   gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.RENDERBUFFER, lifeShapes.depth);
 }
@@ -5660,7 +5725,9 @@ const FONT = GLYPHS + Array.from({ length: 95 }, (_, i) => String.fromCharCode(3
 // The glyphs are chosen by how much ink they have, so the font decides the picture: it is drawn in the
 // one embedded in the page, the one it was made in, and in the system's own only if that will not load.
 const MONO = 'planet-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace';
-const view = { size: 0, picked: false, cw: 6, ch: 10, cols: 0, rows: 0, ss: 2, raw: false, ink: 1, grain: [] };
+// (the drawing is as sharp at SHARP as if every ray were cast: govern())
+const SHARP = 14 / 255;
+const view = { size: 0, picked: false, cw: 6, ch: 10, cols: 0, rows: 0, plain: SHARP, raw: false, ink: 1, grain: [] };
 // the weight of a lit meadow's characters: the eye set for the dusk sees dim ground no heavier (buildAtlas(), CELLS)
 const SEEN = .4;
 // interface text sits on its own, coarser grid so it stays readable however small the picture's characters are
@@ -5794,9 +5861,10 @@ function resize() {
     gl.activeTexture(gl.TEXTURE0 + unit);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
   };
-  for (const unit of [4, 10]) alloc(unit, view.cols * 2 * view.ss, view.rows * 3 * view.ss);
+  for (const unit of [4, 10, 26]) alloc(unit, view.cols * 4, view.rows * 6);
+  for (const unit of [22, 23, 24, 25]) alloc(unit, view.cols * 2, view.rows * 3);
   gl.bindRenderbuffer(gl.RENDERBUFFER, lifeShapes.depth);
-  gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH24_STENCIL8, view.cols * 2 * view.ss, view.rows * 3 * view.ss);
+  gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH24_STENCIL8, view.cols * 4, view.rows * 6);
   for (const unit of [6, 7, 8]) alloc(unit, view.cols, view.rows);
   // The bloom is blurred on texels near square, within 12%, with a whole number of 32 of them each way, so
   // that every mip level it reads averages whole blocks of the one below and keeps its light where it was; and
@@ -8172,7 +8240,6 @@ function sizeBy(more) {
   view.size = clamp(view.size - Math.sign(more), 3, 16);
   view.picked = true;   // a size the player chose is never changed behind their back
   setTo('size', view.size);
-  stats.drops = stats.drops.filter(step => step !== 'size');
   resize();
   menu.dirty = true;
 }
@@ -11735,7 +11802,7 @@ function soundTick() {
 
 // ---- screen
 
-const stats = { frames: 0, t: 0, fps: 0, slow: 0, good: 0, tick: 1, drops: [], undone: 0, check: 0, before: 0, capped: false, undoneAt: -1e9 };
+const stats = { frames: 0, t: 0, fps: 0, slow: 0, tick: 1, before: 0, cap: 0 };
 
 // How far night has fallen for the eye, as the sky is drawn (dusk() in the scene): 0 while the sun is up for
 // it, 1 once the sun is six degrees under its horizon; and 0 from high over the air, where the planet is seen
@@ -12662,7 +12729,7 @@ function sleeperDrawn(u) {
 
 function drawScene() {
   if (ui.journal && mode !== 'loading') return drawCardScene();
-  const { cols, rows, cw, ch, ss } = view, p = planet;
+  const { cols, rows, cw, ch } = view, p = planet;
   cam.right = norm(cross(cam.fwd, cam.up));
   const up = cross(cam.right, cam.fwd), alt = len(cam.pos) - p.R, hs = p.atmo * .25 || 1;
   // keep at least ~48 degrees across, so a portrait phone is not a slit
@@ -12670,12 +12737,7 @@ function drawScene() {
   cam.fy = Math.max(.6, .45 / aspect) * (1 + .13 * me.wide);   // (wide: ride())
   cam.fx = cam.fy * aspect;
 
-  gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFbo);
-  gl.viewport(0, 0, cols * 2 * ss, rows * 3 * ss);
-  gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);   // every pixel is about to be written
-  // (the animals in sight, if there are any, go over the scene, which then leaves its depth for them)
   const alive = lifeNow(), runs = streamsNear();
-  if (alive || runs) { gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.ALWAYS); gl.clearStencil(0); gl.clear(gl.STENCIL_BUFFER_BIT); }
   gl.useProgram(scene.p);
   let u = scene.u;
   gl.uniform1i(u.uHeight, 0); gl.uniform1i(u.uNormal, 1); gl.uniform1i(u.uAlbedo, 2); gl.uniform1i(u.uNoise, 3); gl.uniform1i(u.uMat, 11); gl.uniform1i(u.uTops, 12); gl.uniform1i(u.uRingTex, 17);
@@ -12836,8 +12898,14 @@ function drawScene() {
     const at = x => (x < Math.PI / 2 ? Math.min(up + out * Math.tan(x), 1e6) : 1e6), lo = at(a - READ_EDGE);
     gl.uniform3f(u.uRead, reading, lo, Math.max(at(a + READ_EDGE), lo) + .001);
   }
-  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  inTwoGoes(night.dusk);
+  // (the animals in sight, if there are any, and the streams go over the scene, by how deep that lies)
   if (alive || runs) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, lifeFbo[0]);
+    gl.clear(gl.STENCIL_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.ALWAYS); gl.colorMask(false, false, false, false);
+    pass(deepen, { uDeep: 26 });
+    gl.colorMask(true, true, true, true);
     const L = airLight();
     if (runs) drawStreams(up, L);
     if (alive) drawLife(alive, up, L);
@@ -12861,6 +12929,33 @@ function drawScene() {
   if (yard.over) drawYard(0, yard.quick);
   if (card.sign && mode !== 'title') laySign();
   toCells(reach);
+}
+// one program over all of what is drawn into, reading these textures
+function pass(p, units = {}) {
+  gl.useProgram(p.p);
+  for (const name in units) gl.uniform1i(p.u[name], units[name]);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+// The scene, set up as it is (drawScene()): first a quarter of it, one ray where there will be four; then the whole picture, filled in
+// from that where four rays would see no more than the one did (SIFT), which is most of any picture, and marked as done; and the
+// scene once more where it is not.
+function inTwoGoes(dusk) {
+  const { cols, rows } = view, all = [gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2];
+  const into = (f, w, h, new_) => { gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.viewport(0, 0, w, h); gl.invalidateFramebuffer(gl.FRAMEBUFFER, new_); };   // (every pixel is about to be written)
+  into(quarterFbo, cols * 2, rows * 3, all);
+  pass(scene);
+  into(siftFbo, cols * 2, rows * 3, all.slice(0, 1));
+  gl.useProgram(sift.p);
+  gl.uniform1f(sift.u.uPlain, view.plain); gl.uniform1f(sift.u.uDusk, dusk);
+  pass(sift, { uQuarter: 22, uQuarterInfo: 23 });
+  into(wholeFbo, cols * 4, rows * 6, all);
+  gl.clearStencil(0); gl.clear(gl.STENCIL_BUFFER_BIT);
+  gl.enable(gl.STENCIL_TEST);
+  gl.stencilFunc(gl.ALWAYS, 1, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+  pass(fill, { uQuarter: 22, uQuarterInfo: 23, uQuarterDeep: 24, uSift: 25 });
+  gl.stencilFunc(gl.EQUAL, 0, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
+  pass(scene);
+  gl.disable(gl.STENCIL_TEST);
 }
 // (nothing flies or grows in the yard)
 function noFlakes() {
@@ -13767,7 +13862,7 @@ function drawFigures(much = 1) {
   if (!living.n) return;
   const u = life.u, n = living.n, was = [cam.pos, cam.fwd, cam.right, cam.fx, cam.fy];
   gl.bindFramebuffer(gl.FRAMEBUFFER, lifeFbo[0]);
-  gl.viewport(0, 0, view.cols * 2 * view.ss, view.rows * 3 * view.ss);
+  gl.viewport(0, 0, view.cols * 4, view.rows * 6);
   gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); gl.depthMask(true); gl.clearDepth(1); gl.clear(gl.DEPTH_BUFFER_BIT);
   gl.useProgram(life.p);
   gl.bindVertexArray(lifeShapes.vao);
@@ -14048,7 +14143,7 @@ function closeIn() {
   raiseTowers();
 }
 function drawYard(real, plain) {
-  const Y = yard, { cols, rows, cw, ch, ss } = view, aspect = cols * cw / (rows * ch), fy = Math.max(.6, .45 / aspect), fx = fy * aspect, opening = Y.over, still = STILL.matches, dt = Math.min(real, .1);
+  const Y = yard, { cols, rows, cw, ch } = view, aspect = cols * cw / (rows * ch), fy = Math.max(.6, .45 / aspect), fx = fy * aspect, opening = Y.over, still = STILL.matches, dt = Math.min(real, .1);
   if (!opening && !plain && !Y.since) Y.since = performance.now();
   // (plain: for the card, the floor and the fog and nothing standing in it)
   const up = opening || plain && !real ? 1 : clamp((performance.now() - (plain ? card.opened : Y.since)) / (plain ? 500 : 900), 0, 1), k = still ? 1 : 1 - Math.exp(-dt * 2.2);
@@ -14078,14 +14173,14 @@ function drawYard(real, plain) {
   }
   while (motes.length < MOTES * 4) motes.push(9, 9, 1, 0);
   const u = Y.p.u;
-  gl.viewport(0, 0, cols * 2 * ss, rows * 3 * ss);
+  gl.viewport(0, 0, cols * 4, rows * 6);
   gl.useProgram(Y.p.p);
   gl.uniform1i(u.uNoise, 3);
   gl.uniform3fv(u.uFog, plain && !opening ? mul(Y.fog, .6) : Y.fog); gl.uniform2f(u.uFov, fx, fy); gl.uniform4f(u.uAt, eye, Y.far, Y.clock, lift);
   gl.uniform1i(u.uCount, stand.length / 4);
   if (stand.length) { gl.uniform4fv(u.uStand, stand); gl.uniform4fv(u.uLook, look); gl.uniform4fv(u.uTint, tint); }
   gl.uniform4fv(u.uMote, motes);
-  gl.uniform2f(u.uCell, 2 * ss, 3 * ss);
+  gl.uniform2f(u.uCell, 4, 6);
   const go = (to, pass) => { gl.bindFramebuffer(gl.FRAMEBUFFER, to); gl.uniform1i(u.uPass, pass); gl.drawArrays(gl.TRIANGLES, 0, 3); };
   if (!opening && up >= 1) { gl.uniform3f(u.uShow, 1, 1, -1); go(sceneFbo, 0); }
   else {
@@ -14288,7 +14383,7 @@ async function firstUse() {
   if (scene.used || !yard.since) return;
   scene.used = true;
   const u = scene.u;
-  gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFbo); gl.viewport(0, 0, 1, 1); gl.useProgram(scene.p);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, wholeFbo); gl.viewport(0, 0, 1, 1); gl.useProgram(scene.p);
   gl.uniform1i(u.uHeight, 0); gl.uniform1i(u.uNormal, 1); gl.uniform1i(u.uAlbedo, 2); gl.uniform1i(u.uNoise, 3); gl.uniform1i(u.uMat, 11); gl.uniform1i(u.uTops, 12); gl.uniform1i(u.uRingTex, 17);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   const done = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
@@ -14373,52 +14468,29 @@ function frame(now) {
   govern(real);
 }
 
-// Keeps the frame rate up. It compares against what the display can show (capped at 60), so a 30 Hz
-// screen or a battery saver holding the page at 30 fps does not count as a slow machine.
+// Keeps the frame rate up. How much of the picture is looked at closely (view.plain: SIFT) goes by whether the machine
+// keeps pace with the display, capped at 60, a little every quarter of a second, so that nothing is seen to change: from SHARP,
+// where nobody can tell, to 1, where all of it is filled in from the quarter picture. A machine that is under 20 frames a second
+// even then gets bigger characters, unless the player has picked a size.
 function govern(real) {
   stats.frames++;
   stats.t += real;
-  if (real > .004) stats.tick = Math.min(stats.tick, real);   // shortest frame seen: about the refresh interval
-  if (stats.t < .5) return;
-  stats.fps = Math.round(stats.frames / stats.t);
+  if (real > .004) stats.tick = Math.min(stats.tick, real);   // the shortest frame seen: about the refresh interval
+  if (stats.t < .25) return;
+  const fps = stats.frames / stats.t, target = stats.cap || Math.min(60, 1 / stats.tick);
+  stats.fps = Math.round(stats.fps ? lerp(stats.fps, fps, .5) : fps);
   stats.frames = 0; stats.t = 0;
-  if (mode === 'loading' || menu.open || ui.journal) return;
-  // Two seconds after a step, check that it helped. If it did not, the limit is not the GPU but a cap
-  // (a battery saver, a 30 Hz display): take the step back and learn the new ceiling instead.
-  if (stats.check && --stats.check === 0 && stats.fps < stats.before * 1.1) {
-    undoStep(stats.drops.pop());
-    stats.tick = 1 / Math.max(stats.fps, 1);
-    stats.capped = true;   // the limit is the display, not the GPU: stop using the absolute floor
-    return;
-  }
-  const target = Math.min(60, 1 / stats.tick);
-  // under 27 fps the machine is slow whatever the display does, unless a step was already shown not to help
-  stats.slow = stats.fps < Math.max(target * .75, stats.capped ? 0 : 27) ? stats.slow + 1 : 0;
-  stats.good = stats.fps >= target * .95 ? stats.good + 1 : 0;
-  // two slow seconds: drop the supersampling, then use bigger characters (unless the player picked a size)
-  if (stats.slow >= 4) {
-    stats.slow = 0;
-    const step = view.ss > 1 ? 'ss' : view.size < 12 && !view.picked && stats.fps < 20 ? 'size' : null;   // (bigger characters only where it would not be a game any more)
-    if (!step) return;
-    if (step === 'ss') view.ss = 1; else view.size += 2;
-    stats.drops.push(step);
-    stats.before = stats.fps; stats.check = 4;
-    if (time - stats.undoneAt < 30) stats.undone = 2;   // the last step back did not last: stop trying
-    resize();
-    say('lowering detail to keep up', 3, true);
-  }
-  // ten smooth seconds: take the last step back, but only twice, so a borderline machine does not flip-flop
-  if (stats.good >= 20 && stats.drops.length && stats.undone < 2) {
-    stats.good = 0;
-    undoStep(stats.drops.pop());
-    stats.undone++;
-    stats.undoneAt = time;
-  }
-}
-function undoStep(step) {
-  if (step === 'ss') view.ss = 2;
-  else if (step === 'size' && !view.picked) view.size = clamp(view.size - 2, 3, 16);
-  resize();
+  if (mode === 'loading' || menu.open || ui.journal || fps < 2) return;   // (a tab that was away)
+  if (fps < target * .9) {
+    if (view.plain <= SHARP) stats.before = fps;
+    view.plain = Math.min(view.plain * 1.3, 1);
+  } else if (fps > target * .97) view.plain = Math.max(view.plain / 1.05, SHARP);
+  stats.slow = view.plain >= 1 && fps < target * .9 ? stats.slow + 1 : 0;
+  if (stats.slow < 8) return;
+  stats.slow = 0;
+  // two seconds of that: if it has not helped at all, what holds the frames up is no lack of speed but a cap, a battery saver or a 30 Hz display
+  if (fps < stats.before * 1.15 && fps > 20) { stats.cap = fps; view.plain = SHARP; }
+  else if (fps < 20 && view.size < 12 && !view.picked) { view.size += 2; resize(); }
 }
 
 // A graphics reset (a driver update, a GPU crash, a phone reclaiming memory) loses everything on the GPU.

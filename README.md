@@ -355,9 +355,11 @@ browser has them. The same heights are what the ship and your feet collide with.
 
 Drawing is three passes on the GPU.
 
-1. Ray march the height map into a small buffer, a 2x3 block of pixels for every character cell
-   (4x6 while the machine keeps up). Sunlight, shadows, sea, clouds, rings and the atmosphere are
-   all in this one shader.
+1. Ray march the height map into a small buffer, a 4x6 block of pixels for every character cell.
+   Sunlight, shadows, sea, clouds, rings and the atmosphere are all in this one shader. It goes in
+   two rounds: a quarter of the pixels first, and then, where neighbours among those agree, which is
+   most of any picture, the others are filled in between them, and only what is left is marched. On a
+   machine that falls behind, neighbours that differ a little more are taken to agree, by degrees.
 2. One pixel per cell: choose the character. A flat cell takes one from its material's own set
    by brightness, so water is `-~=`, rock is `^*`, trees are `+*%&#`. Where a cell has an edge
    in it, a line character (`_ / \ ( ) ' "`) can stand in, but only if its shape fits: every
