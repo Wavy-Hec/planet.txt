@@ -71,6 +71,15 @@ signal on its back, and it lies down for good, somewhere new. The hill is there 
 
 ![a giant of stone taller than the firs, a hill on its shoulders with water pouring off the edges, a stone gate on the hill and a beam of light behind it, at dusk](shots/sleeper.jpg)
 
+It does not stay empty. That first evening, stay where it lay down and watch the edge of the land. From then on it goes by
+the days outside the game: what you find there in an hour, tomorrow and in a week is not the same.
+
+![snow houses lit from inside on a hill at night, people in masks sitting round a fire, a beam of light and green aurora behind them](shots/village.jpg)
+
+One world in twenty-five or so is wrong. You will know.
+
+![a street lamp in thick fog on an empty road, a second one fainter behind it, ash falling](shots/fog.jpg)
+
 A world with every signal read lets you go. Board the ship from beside it (`f lift off`; call it
 first if it is far off) and it climbs by itself, in ten seconds or so, back to the orbit you started
 in, through the ring again where the ring is in the way; the five beams stand round the world there,
