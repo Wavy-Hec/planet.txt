@@ -206,16 +206,16 @@ colour, and it thickens into a steady rush over the land. Straight down it is lo
 the air is thick and the ship still fast; the slanting way in under a ring is slower, and there it
 hardly rises over that rush. The climb back out ends in silence. On foot it is the wind of the place:
 it swells and dies away, a ridge catches more of it than a hollow, a snow spell brings more, and among
-firs a softer, higher sound joins it. From inside the ship all that is outside is duller and half as
+firs a softer, higher sound joins it. From inside the ship all that is outside is duller and less
 loud, until you step out. A vein of lava roars low as you come up to it. On a frozen world the ice
 sings at night as it cools, a falling note now and then, more of them near the rift. An airless moon
 has none of this: only your steps, through your boots. You weigh a third as much there, and a jump
 is nearly three metres high and three seconds long.
 
-The ship hums on the world's own note, low and dull while it idles and fuller the harder you drive it.
-Set down, its pads thump as they take its weight and the drive winds down, sinking as it fades; from
-outside you hear that on the side the ship stands. Called, it is heard coming from its side: higher
-while it closes on you, as a passing engine is, and sinking to its note as it slows over you.
+The ship makes a deep, soft roar while you drive it, and none while it hangs in the air, so there you hear the place
+you are over. Set down, its pads thump as they take its weight and the drive winds down; from outside you hear that on
+the side the ship stands. Called, it is heard coming from its side: higher while it closes on you, as a passing engine
+is, and sinking as it slows over you.
 
 Night falls quickly on a world this small. After sunset the sky keeps a light of its own for twenty
 seconds or more while the planet's shadow climbs it from the far side: strongest low where the sun went
@@ -295,8 +295,12 @@ the hills, over falls as high as thirteen metres, to the shore.
 Every world has a tune, made of nothing but the notes its five signals call with. The notes of the signals you have
 not read are left out, so at first there are only a few with silence between them; each signal read puts its own in its
 place, and with the last the tune is whole: a phrase, and another that begins like it and comes home. It is played now and then, softly, slower and lower at night, on a piano
-that is a few sine waves and a filter. All the sound is made as you play; there are no recordings. Music has its own
-switch in the menu.
+that is a few sine waves and a filter. Music has its own switch in the menu.
+
+The signals and the tune are made as you play. The rest was recorded out of doors: steps on nine kinds of ground,
+hooves, surf, brooks and falls, wind, rain, thunder, the birds, the ice of a lake in winter. A giant's voice is an animal's,
+slowed to a third: a bison, a crane, an elk, a bear, a loon, and on the desert the breath of a steam vent.
+[SOUNDS.md](SOUNDS.md) says who recorded each.
 
 `P` writes the frame out as plain text. This is `?seed=home` at 80 columns:
 
@@ -377,15 +381,19 @@ Drawing is three passes on the GPU.
 3. Stamp the glyphs from an atlas at full resolution over the first pass's own picture, a little darkened, so the edge
    of a thing is as sharp as it was drawn, add bloom, and write the words on top.
 
-Three things keep the picture steady.
+This is what keeps the picture steady.
 
 - A tree or a rock spire is a near-vertical wall, so the height of a ray above the ground says
   little about how far it can safely go. The march reads a small pyramid of maps of the highest
   and steepest ground in each block: long steps where the way is clear, short ones among steep
   things, so a spire or a tree near you is not stepped over whole.
-- Surface detail (the mottling of the ground, the tiers of a fir, the strata of a rock, the swell
+- Surface detail (the mottling of the ground, the beds of a cliff and the cracks in them, the tiers of a fir, the strata of a rock, the swell
   and the surf) is drawn only where the picture can resolve it. Anything finer than about four
   characters fades out, because the picture would show it only as static.
+- What lies on the ground stays where it lies. Its marks are not one to a cell: each has a place on the land, laid out in
+  squares that double in size with distance, so there are about as many to a cell near by and far off, and it comes toward
+  you as you walk. As you turn, the grid of cells goes with the land. A stroke of grass, a flower, a bird, a flake of snow is
+  set where it is, to the pixel, and goes past in one piece.
 - Land is drawn with dots, commas and ticks. The characters that run together into long lines
   across the screen (`-`, `~`, `=`, `+`) are kept off the land; water and lava get them, and the white
   water of the surf has marks of its own (`'` `:`), drawn over the colour of the sea it lies on, so
@@ -409,7 +417,7 @@ sun: the ship's shadow, the bars of the standing stones, the patch under the wre
 
 The animals are not marched. Each is thirty or forty rounded pieces, drawn as triangles over the marched picture before
 the characters are chosen, with the depth the march left deciding what hides them; a herd costs next to nothing. The
-plants cost less still: which characters stand where is worked out on the CPU and laid over the cells. The giants
+plants cost less still: where each of their strokes stands is worked out on the CPU, and they are laid on the picture there. The giants
 are marched. Each is some two dozen pieces on a skeleton whose pose is worked out from the clock alone, on two feet, on four or on
 its knuckles, and a copy of the same shape in the script, alike to a millimetre, is what you hold on to. Only the one of the world you
 are on is built into the shader, aside, while you play. The small ones on the memory card are the same pieces, drawn as the
@@ -426,3 +434,5 @@ Matching glyphs by shape rather than brightness comes from Alex Harri's article
 MIT
 
 The font embedded in the page is [DejaVu Sans Mono](https://dejavu-fonts.github.io/) Bold, cut down to ASCII and renamed: Bitstream Vera licence, with DejaVu's changes in the public domain.
+
+The recorded sounds are in the public domain too: [SOUNDS.md](SOUNDS.md) lists them, with who made each and where it is from.
