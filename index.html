@@ -420,11 +420,14 @@ function design(seed) {
     // one sharp and a slow grain along the ringlets; in colour the ring's, each ringlet a little warmer or
     // cooler than the next
     const grain = Array.from({ length: 10 }, rg), tint = ring.dens.map(() => rg() - .5);
+    // (and in its colour alone, not its shadow, two finer grains: grooves in some of the ringlets, few in others)
+    const groove = [34, 110].map(n => Array.from({ length: n + 2 }, rg)), cut = (row, x) => { const g = x * (row.length - 2), j = Math.floor(g); return lerp(row[j], row[j + 1], smooth(0, 1, g - j)) - .5; };
     ring.tex = new Uint8Array(512 * 4);
     for (let i = 0; i < 512; i++) {
       const x = (i + .5) / 512, k = ring.gaps.filter(g => x >= g).length, g = x * 9, j = Math.floor(g), f = smooth(0, 1, g - j);
       const open = smooth(0, .01, Math.min(...ring.gaps.map((at, q) => Math.abs(x - at) - ring.gapW[q])));
-      ring.col.forEach((c, q) => ring.tex[i * 4 + q] = 255 * c * (1 + [.16, .02, -.14][q] * tint[k]));
+      const worn = 1 + .5 * cut(groove[0], x) + .5 * cut(groove[1], x) * (.3 + 1.2 * grain[Math.floor(x * 9)]);
+      ring.col.forEach((c, q) => ring.tex[i * 4 + q] = 255 * Math.min(1, c * worn * (1 + [.16, .02, -.14][q] * tint[k])));
       ring.tex[i * 4 + 3] = 255 * ring.alpha * ring.dens[k] * open * smooth(0, .08, x) * (1 - smooth(.97, 1, x)) * (.75 + .25 * lerp(grain[j], grain[j + 1], f));
     }
   }
@@ -5019,6 +5022,9 @@ uniform vec3 uSignal;        // the signals' colour
 uniform vec2 uTreeFade;      // where the firs drawn in full go over into the plain cones the land holds for them, metres
 uniform float uPix;          // the angle between two samples, as SCENE has it
 uniform int uLine[6];        // the characters outlines are drawn with, in this order: [ | ] _ / \\ (see outlined)
+uniform vec3 uRingN;         // which way the ring's plane faces
+uniform float uClock;        // seconds, for the strokes on the water
+uniform int uRay[4];         // the ends of a stroke of the aurora, below and above, and what it is between them, faint and bright
 uniform int uStroke[2];      // and besides those a dash, for the clouds, and a tick, for the firs' needles
 uniform sampler2D uWords;    // on a world made from a text (sayTape() in the script), its words as one long line of characters, each one more than its number in the atlas, 0 where the water has its own marks
 uniform ivec4 uTape;         // how many there are of them (0: no such world), how many to a row, how far along the picture is and how many rows down
@@ -5160,6 +5166,29 @@ float lying(vec2 cell, vec3 way, float t, out vec2 at, out float own) {
     most = shows; at = falls; own = mix(thick, float(its >> 20) / 4096., .5);
   }
   return most;
+}
+
+// The place in the world that a cell shows, from the middle of the planet
+vec3 shown(ivec2 c, ivec2 per) {
+  c = clamp(c, ivec2(0), ivec2(uGrid) - 1);
+  float far = dot(texelFetch(uDepth, c * per + per / 2, 0).rgb, vec3(1., 1. / 255., 1. / 65025.));
+  return uStands.xyz + normalize(uLooks * vec3((vec2(c) + (vec2(per / 2) + .5) / vec2(per)) / uGrid * 2. - 1., 1.)) * 60. * far / (1. - far);
+}
+// An engraver's lines, where there would be one character over and over. Each runs where some measure of the place comes to
+// an even step (how high it is, how far from the planet), one to a few rows of cells, and is broken into strokes that have
+// their places along it, longer and more of them the more light there is. So they are the thing's own: they go with it as
+// you move, and bend where it does. h: the measure here, a cell to the right and a cell up; s: how far along the line it is;
+// cell: how far a cell is, both m; apart: how many cells there are from line to line, at the least. The character, or 0.
+int engraved(vec3 h, float s, float cell, float apart, float light) {
+  vec2 by = h.yz - h.x;
+  float across = max(abs(by.x), abs(by.y)), wide = exp2(ceil(log2(max(across, 1e-5) * apart))), line = floor(h.x / wide);
+  uint a = uint(int(line)) * 0x9E3779B9U; a ^= a >> 15; a *= 0x846ca68bU; a ^= a >> 16;
+  float f = s / exp2(ceil(log2(cell * 9.))) + float(a >> 16) / 65536.;
+  uint b = (a ^ uint(int(floor(f))) * 7919U) * 0x7feb352dU; b ^= b >> 15; b *= 0x846ca68bU; b ^= b >> 16;
+  if (abs(h.x - (line + .5) * wide) > across * .5 || fract(f) > .3 + .65 * light || float(b >> 8) / 16777216. > .15 + .6 * light) return 0;
+  by *= uGrid / vec2(length(uLooks[0]), length(uLooks[1]));   // (as far on the picture either way: a cell is taller than it is wide)
+  float steep = abs(by.x) / max(abs(by.y), 1e-6);
+  return steep < .5 ? uStroke[0] : steep > 3. ? uLine[1] : uLine[by.x * by.y < 0. ? 4 : 5];
 }
 
 void main() {
@@ -5328,8 +5357,8 @@ void main() {
     if (e < best) { best = e; glyph = i; }
   }
 
-  // A fir within arm's length is drawn in its needles: little strokes, leaning one way in one tuft and the other in the next
-  if (m == ${TREE} && glyph == tone && level > 0 && metres(centre.b) < 7.) {
+  // A fir is drawn in its needles: little strokes, leaning one way in one tuft and the other in the next
+  if (m == ${TREE} && glyph == tone && level > 0 && metres(centre.b) < 70.) {
     ivec2 tuft = ivec2(own.x + (own.y >> 1 & 1) * 2 >> 2, own.y >> 1);
     uint hn = (uint(tuft.x) * 1973U + uint(tuft.y) * 9277U + 77U) * 0x7feb352dU;
     hn ^= hn >> 15; hn *= 0x846ca68bU; hn ^= hn >> 16;
@@ -5380,6 +5409,72 @@ void main() {
       glyph = lies > 2.2 ? uLine[1] : lies > .55 ? uLine[g.x * g.y > 0. ? 5 : 4] : uStroke[0];
       fg = min(avg * 1.07 + .025, 1.);
     }
+  }
+
+  // The night sky is light alone too, whether a beam's, the moon's or its own, and what has a character in it is what
+  // stands out from the sky round it: the stars. The aurora is drawn in its rays, in strokes a few cells long, the more
+  // of them the brighter it is, and most where it is brighter than to its left and right.
+  if (m == ${VOID} || m == ${AURORA}) {
+    const vec3 LUM = vec3(.299, .587, .114);
+    float here = dot(avg, LUM), aside[4];
+    for (int i = 0; i < 4; i++) {
+      vec2 q = i < 2 ? vec2(float(i * 2 - 1) * 3., 0.) : vec2(0., float(i * 2 - 5) * 2.);
+      aside[i] = dot(textureLod(uScene, clamp((cell + .5 + q) / uGrid, vec2(.001), vec2(.999)), 0.).rgb, LUM);
+    }
+    if (m == ${VOID}) { if (here < (aside[0] + aside[1] + aside[2] + aside[3]) * .36 + .012) glyph = 0; }
+    else {
+    float beside = (aside[0] + aside[1]) * .5;
+    // (a stroke is five cells one over the other in a column of the grid's own, which it keeps as you turn)
+    uint col = uint(own.x) * 0x9E3779B9U; col ^= col >> 15;
+    int up = own.y + int(col & 7U) + 4096, run = up / 6, part = up % 6;
+    uint hr = (uint(own.x) * 7919U + uint(run) * 104729U) * 0x7feb352dU; hr ^= hr >> 15; hr *= 0x846ca68bU; hr ^= hr >> 16;
+    float ray = smoothstep(-.03, .05, here - beside), much = smoothstep(.05, .42, here);
+    bool drawn = part < 5 && float(hr >> 8) / 16777216. < much * (.12 + .5 * ray);
+    glyph = !drawn ? 0 : part == 0 ? uRay[0] : part == 4 ? uRay[1] : here > .3 ? uRay[3] : uRay[2];
+    if (drawn) fg = min(avg * 1.25 + .05, 1.);
+    }
+  }
+
+  // The ring is engraved along its ringlets, and crystals and spires round about, at even heights: only their edges keep the
+  // character that has their shape
+  bool cut = false, still = false;
+  if (m == ${RING} && glyph == tone) {
+    vec2 at = (cell + .5) / uGrid * 2. - 1., one = 2. / uGrid;
+    vec3 q, h;
+    for (int i = 2; i >= 0; i--) {   // (a cell up, a cell to the right, here)
+      vec3 way = uLooks * vec3(at + (i == 1 ? vec2(one.x, 0.) : i == 2 ? vec2(0., one.y) : vec2(0.)), 1.);
+      q = uStands.xyz - way * dot(uStands.xyz, uRingN) / dot(way, uRingN);
+      h[i] = length(q);
+    }
+    vec3 along = cross(uRingN, q) / h.x, e = normalize(cross(uRingN, abs(uRingN.y) < .9 ? vec3(0., 1., 0.) : vec3(1., 0., 0.)));
+    vec2 tall = vec2(length(uLooks[0]), length(uLooks[1])), runs = abs(vec2(dot(along, uLooks[0]), dot(along, uLooks[1])) / tall - at * tall * dot(along, uLooks[2])) / (tall * one);
+    glyph = engraved(h, atan(dot(q, cross(uRingN, e)), dot(q, e)) * h.x, max(dot(q - uStands.xyz, uLooks[2]), 1.) / max(runs.x, runs.y), 1.25, smoothstep(.02, .5, tone01));
+    if (glyph > 0) fg = min(avg * 1.35 + .03, 1.);
+  }
+  if ((m == ${CRYSTAL} || m == ${SPIRE} && centre.a > .002) && glyph == tone && level > 0 && uStands.w > 0.) {
+    ivec2 ic = ivec2(cell);
+    vec3 p = shown(ic, per), h = vec3(length(p)), up = p / h.x, side = normalize(cross(up, vec3(.36, .8, .48)));
+    for (int i = 0; i < 2; i++) {   // (a cell on, or from the cell before, where the next is another side of it)
+      ivec2 to = i == 0 ? ivec2(1, 0) : ivec2(0, 1);
+      vec4 next = texelFetch(uInfo, clamp(ic + to, ivec2(0), ivec2(uGrid) - 1) * per + per / 2, 0);
+      h[i + 1] = abs(next.r - centre.r) + abs(next.a - centre.a) > .002 ? 2. * h.x - length(shown(ic - to, per)) : length(shown(ic + to, per));
+    }
+    glyph = engraved(h, dot(p, side + .6 * cross(up, side)), distance(p, uStands.xyz) * 2. * length(uLooks[0]) / uGrid.x, 1.1, smoothstep(-.3, .5, tone01));
+    if (glyph == uStroke[0]) glyph = tone;   // (in its own characters where the line runs level)
+    cut = true;
+  }
+  // Calm water is drawn in broken strokes along its rows, up to nine cells long, that come and go each in its own time, ten
+  // to twenty seconds. Only where light plays on it, on a crest or in the path of the sun, does every cell have its mark.
+  if (m == ${WATER} && glyph > 0) {
+    float here = dot(avg, vec3(.299, .587, .114)), about = 0.;
+    for (int i = 0; i < 4; i++) about += dot(textureLod(uScene, clamp((cell + .5 + (i < 2 ? vec2(float(i * 2 - 1) * 5., 0.) : vec2(0., float(i * 2 - 5) * 2.))) / uGrid, vec2(.001), vec2(.999)), 0.).rgb, vec3(.299, .587, .114)) / 4.;
+    float play = smoothstep(.02, .09, here - about);
+    uint row = uint(own.y) * 0x9E3779B9U; row ^= row >> 15; row *= 0x846ca68bU; row ^= row >> 16;
+    int on = own.x + int(row & 1023U) + 65536;
+    uint hw = (row ^ uint(on / 9) * 7919U) * 0x7feb352dU; hw ^= hw >> 15; hw *= 0x846ca68bU; hw ^= hw >> 16;
+    float life = fract(float(hw & 4095U) / 4096. + uClock * (.05 + .05 * float(hw >> 12 & 255U) / 255.));
+    float size = (3. + 6. * float(hw >> 20 & 15U) / 15.) * smoothstep(0., .2, life) * smoothstep(1., .8, life) * (glyph == uRay[0] ? .6 : 1.);
+    if (dither + .5 > play && (abs(float(on % 9) - 4.) > size * .5 || float(hw >> 24) > 190.)) { glyph = 0; still = true; }
   }
 
   // The words of a world made from a text: on its water the marks are letters of them, in the order they are read along each
@@ -5540,6 +5635,7 @@ void main() {
   // lighter characters carry less of the brightness, so far off the colour behind them carries more
   // (space behind a star stays black; behind the ring's thin edge it takes the ring's light as it falls off)
   float back = m == ${SKY} ? mix(AIR.x, AIR.y, airy) : sky ? uBack[m] : mix(uBack[m], max(uBack[m], .9), centre.b);
+  if (cut) back = .94; else if (still && glyph == 0) back = .88;   // (most of it has no character to carry its light)
   vec3 under = m == ${VOID} && ring == 0. ? dark : avg;
   // The surf's white is its marks alone, over the colour of what it lies on. Behind the character of a cell it only
   // partly covers is the colour of the cell's samples it leaves clear. Behind a mark of the white itself is the mean of
@@ -6789,6 +6885,7 @@ function smallLetters(sparks) {
   for (const [at, light, signals] of sparks) set(at, light > .5 ? '*' : "'", light, signals ? own : FIREFLY);
   for (const [at, white] of sprayNow()) set(at, "'", clamp(white * (.16 + .84 * day * shows), .04, 1));
   smokeLetters(day);
+  slideLetters(f);
 }
 const FIREFLY = [1, .92, .42];
 
@@ -7279,9 +7376,11 @@ function sit() {
 }
 
 function walk(dt) {
+  if (me.slide && (me.hang || me.mount)) me.slide = null;
   if (me.hang) { if (ship.coming) come(dt); return; }   // (hangOn(), once the sleeper has moved)
   me.grip = Math.min(me.grip + dt / (me.vr < -1 ? 14 : 2), 1);
   if (me.mount) return ride(dt);
+  if (me.slide) return slide(dt);
   const m = me;
   let right = cross(m.fwd, m.dir);
   m.fwd = norm(add(m.fwd, mul(right, look.x * SENS + (held('arrowright') - held('arrowleft')) * dt * 1.6)));
@@ -7303,6 +7402,7 @@ function walk(dt) {
     const pace = amount > .15 ? (held('shift') ? 7.4 : 5) * amount : 0, to = pace ? mul(norm(add(mul(m.fwd, f), mul(right, r))), pace) : [0, 0, 0];
     m.go = add(m.go, mul(sub(to, m.go), 1 - Math.exp(-dt * (!grounded ? 3.2 : pace ? 13 : 10))));
     m.go = sub(m.go, mul(m.dir, dot(m.go, m.dir)));
+    if (m.slid) runsOut(dt, to);
     if (!pace && len(m.go) < .25) m.go = [0, 0, 0];
   }
   const going = len(m.go);
@@ -8551,7 +8651,7 @@ function arrive(at) {
 // Esc stops the world where it is and opens it: a plain list over the dimmed picture. Up and down go through it, enter does
 // what a line says, left and right turn what it sets; the mouse and a finger do the same. What is set is kept in the
 // browser, apart from what has been found.
-const SET = 'planet.txt/set', opts = { sound: 1, music: 1, volume: 8, look: 5, flip: 0, line: 0, rumble: 1 };
+const SET = 'planet.txt/set', opts = { sound: 1, music: 1, volume: 8, look: 5, flip: 0, line: 0, rumble: 1, taught: 0 };
 try { Object.assign(opts, JSON.parse(localStorage.getItem(SET) || '{}')); } catch (e) { /* no storage, or nothing sensible in it */ }
 if (opts.size) { view.size = clamp(opts.size, 3, 16); view.picked = true; }
 const menu = { open: false, page: '', at: 0, veil: 0, dirty: false, since: 0, sure: '', spots: [] };
@@ -8702,6 +8802,8 @@ function drawPrompt(cols, low) {
   if (free) return put((cols - 20) / 2, low, 'click to look around', 10);
   if (ui.chart || time < ui.tell - 60) ui.tell = 1e9;
   if (!on && time > ui.tell && time < ui.tell + 6) { const k = pad_.on ? 'select' : 'tab', x = Math.floor((cols - 7 - k.length) / 2); put(x, low, k, 11); put(x + k.length + 2, low, 'chart', 9); }
+  const new_ = (!on || does === 'call ship') && !(touched && !pad_.on) && !ui.chart && firstTime();
+  if (new_) { const x = Math.floor((cols - new_.key.length - new_.word.length - 2) / 2); put(x, low, new_.key, 11); put(x + new_.key.length + 2, low, new_.word, 9); return; }
   if (!on) return;
   const x = Math.floor((cols - does.length - 3) / 2);
   put(x, low, pad_.on ? named('x') : 'f', 11); put(x + 3, low, does, 9);
@@ -8758,6 +8860,7 @@ function press(k) {
   if (mode !== 'fly' && mode !== 'walk') return;
   // (sitting, f stands you up and then does what it does on foot)
   if (k === 'f') {
+    if (me.slide) getsUp();
     const beast = ridable();
     if (me.hang) dropOff();
     else if (graspable()) grasp();
@@ -8765,7 +8868,7 @@ function press(k) {
     else if (beast) mount(beast);
     else { me.seated = false; mode === 'fly' ? setDown() : board(); }
   }
-  if (k === 'c' && mode === 'walk' && !me.mount && !me.hang) sit();
+  if (k === 'c' && mode === 'walk' && !me.mount && !me.hang && !slides()) sit();
   if (k === 'p') saveText();
 }
 // Held movement goes by where the key is, so W A S D work on any layout. Commands (F to land, M, N...)
@@ -9333,6 +9436,7 @@ function lifeNow() {
   layTown();
   if (me.hang && len(sub(me.hang.body, cam.pos)) > 1.3) layClimber();
   if (planet.old) layOld();
+  if (me.slide && me.slide.face) laySelf();
   if (!L.breed) return L.n;
   L.herds.forEach((H, i) => {
     if (dot(H.mid, cam.pos) < 0 || len(sub(mul(H.mid, planet.R), cam.pos)) > 330) return;
@@ -10542,6 +10646,529 @@ function townSounds(E, far) {
     const near = T.folk.filter(p => !p.off && p.in < .1 && gapTo(p.d, norm(cam.pos)) < 30 && !(T.flute && T.flute.on)), says = near.length && near[Math.floor(Math.random() * near.length)];
     T.talked = t + 1.6 + 7 * Math.random(); if (says) murmur(says, MURMUR);
   }
+}
+
+// ---- sliding
+//
+// The land is hills, and the world is small: it is made to be slid down. c at a run, or anywhere steep, and you are down on
+// your back and off. The slope pulls by its own gradient; what lies there holds you back a little, and the air the more the
+// faster you go; and where you look, there you carve. Over a crest the ground falls away faster than you do and you fly, with
+// all the speed you had. The art is in coming down: on a slope that falls as you do nothing is lost, and on the flat a good deal.
+//
+// run, steep: how fast you must go to drop into it, m/s, or how steep the ground must be, metres a metre; slow: what ends it, if
+// it lasts half a second; eye: how high you look from; turn: how fast you can carve, radians a second, slow and at speed; drag:
+// the air's, by the square of the speed, so that thirty degrees of snow take you to 36 m/s and no further; push, rink: how
+// fast you can push yourself along on the flat, and on ice; hop: how hard you kick off; skip: how fast water has to go by to
+// carry you
+const SLIDE = { pull: 1.7, run: 2.5, steep: .25, slow: 1.2, eye: .95, turn: [1.7, .8], drag: .00435, push: 9, rink: 13, hop: 5.2, skip: 9, brake: 13, roll: 13 * Math.PI / 180 };
+// how much each ground holds you, as a share of your weight on it (beside these, wet sand .05)
+const SLICK = { [ICE]: .015, [SNOW]: .03, [SAND]: .07, [GRASS]: .06, [DRY]: .09, [ROCK]: .16, [LAVA]: .2, [WATER]: .1 };
+// The ground as whoever slides has it: as long as they are, so that the texels of the map, a metre apart, are not felt one by
+// one (a cubic spline through them, whose slope has no steps in it either); and without what stands on it, which is gone
+// round. The height at d, metres
+function bedAt(d) {
+  const [f, u, v] = cubeUV(d), i = Math.floor(u), j = Math.floor(v), H = planet.height[f], M = planet.mat[f], inner = i > 0 && j > 0 && i < S - 2 && j < S - 2;
+  const spline = x => { const y = 1 - x, x3 = x * x * x; return [y * y * y / 6, (3 * x3 - 6 * x * x + 4) / 6, (3 * (x * x + x - x3) + 1) / 6, x3 / 6]; }, wx = spline(u - i), wy = spline(v - j);
+  let sum = 0, all = 0, low = 1e9;
+  for (let b = 0; b < 4; b++) for (let a = 0; a < 4; a++) {
+    const p = i - 1 + a, q = j - 1 + b;
+    let h, m;
+    if (inner || p >= 0 && q >= 0 && p < S && q < S) { h = H[q * S + p]; m = M[q * S + p]; }
+    else { const e = norm(faceVec(f, (2 * p + 1) / S - 1, (2 * q + 1) / S - 1)); h = heightAt(e); m = matAt(e); }   // (over the edge of the face)
+    if (h < low) low = h;
+    if (m === TREE || m === SPIRE || m === CRYSTAL) continue;
+    const w = wx[a] * wy[b];
+    sum += w * h; all += w;
+  }
+  return all > .02 ? sum / all : low;
+}
+// which way that faces, over k metres either way
+function bedFaces(d, k = .7) {
+  const [e, g] = levelAt(d), across = a => (bedAt(outFrom(d, a, k)) - bedAt(outFrom(d, a, -k))) / (2 * k);
+  return norm(sub(d, add(mul(e, across(e)), mul(g, across(g)))));
+}
+// Where c would drop you into a slide: at a run, or on steep ground, with nothing in the way of it
+function slidable() {
+  const m = me;
+  if (mode !== 'walk' || m.slide || m.mount || m.hang || m.seated || ship.coming && beside()) return false;
+  const h = heightAt(m.dir), under = matAt(m.dir);
+  if (planet.sea && h < 0 || UPRIGHT.has(under) || deep(m.dir)) return false;
+  return m.vr !== 0 || len(m.go) > SLIDE.run || Math.hypot(...sub(m.dir, bedFaces(m.dir))) > .24;
+}
+// c: into it, with the pace you have, or a push down the slope; and out of it again
+function slides() {
+  const m = me;
+  if (m.slide) { getsUp(); return true; }
+  if (!slidable()) return false;
+  const up = m.dir, n = bedFaces(up), flat = dot(n, up), fall = sub(n, mul(up, flat)), air = m.vr !== 0;   // (fall: the way down the slope)
+  let v = m.go, w = len(v);
+  if (!air && w < 2.2) { const to = len(fall) > .1 ? norm(fall) : m.fwd; v = mul(w > .5 && dot(v, to) > 0 ? norm(add(mul(v, 1 / w), to)) : to, Math.max(w, 2.4)); w = len(v); }
+  if (!air) { v = sub(v, mul(n, dot(v, n))); v = mul(v, w / (len(v) || 1)); } else v = add(v, mul(up, m.vr));
+  // v: how you go, m/s, up and down too; on: whether the ground has you; n: which way it faces; turn: how you carve now, radians
+  // a second; z, vz: how high the eye is and how that goes; roll, tilt: how it leans; near: what stands about
+  m.slide = { v, way: w > .1 ? norm(sub(v, mul(up, dot(v, up)))) : m.fwd, on: !air, air: 0, n, off: mul(n, 1), turn: 0, swing: 0, heeds: 1, load: 0, hard: 0, kick: .1, slow: 0, sinks: 0, z: len(cam.pos) - planet.R, vz: m.vr, roll: 0, tilt: 0, since: time, went: 0, held: !!held(' '), wants: -9, under: matAt(up), near: [], moves: [], looked: -9, lit: 1, sun: 1, see: -9, face: null, side: cross(m.fwd, up), dig: 0, coat: [.5, .5, .5], lum: .5, coated: -9, stepped: 0, landed: null };
+  m.seated = false; m.sit = 0; m.rest = null; m.lean = [0, 0, 0]; m.slid = null;
+  learns(1);
+  return true;
+}
+// Up and running, with the speed you had: what is too fast for your legs they run off (runsOut())
+function getsUp() {
+  const m = me, s = m.slide, up = m.dir, w = dot(s.v, up), flat = sub(s.v, mul(up, w)), floor = floorAt(up);
+  m.slide = null;
+  m.go = flat; m.slid = len(flat) > 5 ? { v: flat, at: time } : null;
+  m.h = Math.max(m.h, floor); m.vr = s.on ? 0 : w || -.01;
+  // (the eye comes up from where it is, and level)
+  m.sit = 1; m.dip = clamp(s.z - m.h - SIT_EYE, -.4, .4); m.dipV = 0;
+  m.lean = mul(cross(m.fwd, up), Math.tan(s.roll));
+  m.rest = Math.abs(s.tilt) > .01 ? m.pitch : null; m.pitch = clamp(m.pitch + s.tilt, -1.5, 1.5);
+}
+// (walk(): to is the way and the pace asked for)
+function runsOut(dt, to) {
+  const m = me, s = m.slid, v = len(s.v), asked = len(to), grounded = m.vr === 0 && m.h <= floorAt(m.dir) + .01;
+  m.wide *= Math.exp(-dt * 4);
+  const next = v - (grounded ? held('s') || stick.y > .4 ? 15 : 6.5 : 0) * dt;
+  if (next < Math.max(asked, 4.5) || !len(m.go) || Math.abs(time - s.at) > .2) { m.slid = null; return; }   // (done, or stopped by something, or long ago)
+  s.at = time;
+  const way = norm(sub(s.v, mul(m.dir, dot(s.v, m.dir)))), a = asked ? Math.atan2(dot(to, cross(way, m.dir)), dot(to, way)) : 0;
+  s.v = m.go = mul(veer(way, m.dir, clamp(a, -1.6 * dt, 1.6 * dt)), next);
+}
+// What stands about that you would run into: its foot, how wide it is there, how high, and whether it goes to a point
+function standsNear() {
+  const at = cam.pos, near = (p, m) => len(sub(p, at)) < m, out = [];
+  for (const t of planet.trees) if (near(t.pos, 52)) out.push([t.pos, 1.2 * t.r + .45, t.h, 1]);
+  for (const t of planet.spikes) if (near(t.pos, 52)) out.push([t.pos, t.r + .5, t.h, t.flat ? 0 : 1]);
+  for (const f of planet.finds) if (near(f.pos, 60)) {
+    if (f.what === 'stones') { for (let i = 0; i < f.n; i++) if (i !== f.skip) out.push([stoneAt(f, i), .9, 3.7, 0]); }
+    else out.push([f.pos, f.what === 'wreck' ? 2.1 : 1, f.what === 'wreck' ? 2.3 : 1.4, 0]);
+  }
+  if (typeof town !== 'undefined') for (const [d, r, high] of town.solid) if (gapTo(d, me.dir) < 60) out.push([mul(d, planet.R + heightAt(d)), r, high || 1.2, 0]);   // (the huts)
+  return out;
+}
+// and what moves: the ship, the animals, the feet of the sleeper
+function movesNear() {
+  const out = [], S = sleeper, m = me, R = planet.R, B = living.breed;
+  if (ship.parked || ship.aloft || ship.coming) out.push([sub(ship.pos, mul(norm(ship.pos), 1.4)), 1.75, 3.1, 0]);
+  if (B) for (const H of living.herds) if (gapTo(H.mid, m.dir) < 60) for (const b of H.beasts) if (gapTo(b.d, m.dir) < 14) out.push([mul(b.d, R + heightAt(b.d)), .3 + B.girth * b.size, B.leg * b.size + 1, 0]);
+  if (S && S.pose && !S.still && dream.on && dot(S.pose.d, m.dir) > 0) {
+    if (S.pose.eyes) for (const f of S.pose.feet) out.push([mul(norm(f.toe), R + heightAt(norm(f.toe))), f.L.thick[3] + 2, Math.max(len(f.ankle) - len(f.toe), 4) + 8, 0]);
+  }
+  return out;
+}
+// How far you have to turn, radians a second, to get by the nearest thing in your way: nobody can steer between trees at 20 m/s
+// by looking alone, and running into one is no fun. It is little unless you are about to
+function dodge(s, up, way, speed) {
+  const at = mul(up, planet.R + me.h), side = cross(way, up);
+  let best = 0, soon = 1e9;
+  for (const list of [s.near, s.moves]) for (const [foot, r, high] of list) {
+    const q = sub(foot, at), along = dot(q, way), far = speed * .9 + 2;
+    if (along < 0 || along > far || along > soon || dot(q, up) + high < -.3) continue;
+    const off = dot(q, side), room = r + 1.1 - Math.abs(off);
+    if (room <= 0) continue;
+    soon = along;
+    const t = Math.max(along - r * .5, .4) / speed, by = Math.abs(off) < .3 && s.turn ? -Math.sign(s.turn) : Math.sign(off) || 1;   // (squarely ahead: the way you turn already)
+    best = -by * clamp(2 * room / (speed * t * t), 0, 2.6);
+  }
+  return best;
+}
+// Something solid in the way: you glance off along it, and lose speed by how squarely you met. d: where you would be; r: where
+// you are to be, and the new way
+function glances(s, d, z, v) {
+  const R = planet.R;
+  for (const list of [s.near, s.moves]) for (const [foot, r, high, sharp] of list) {
+    const up = norm(foot), over = z - (len(foot) - R), wide = (sharp ? r * (1 - clamp(over / high, 0, 1)) : r) + .5;
+    if (over > high || over < -6) continue;
+    const q = sub(mul(d, len(foot)), foot), off = sub(q, mul(d, dot(q, d))), gap = len(off);
+    if (gap >= wide) continue;
+    const out = gap > .02 ? mul(off, 1 / gap) : mul(s.way, -1), into = -dot(v, out), speed = len(v);
+    d = norm(add(d, mul(out, (wide - gap) / R)));
+    if (into <= 0) continue;
+    const square = Math.min(into / speed, 1), along = add(v, mul(out, into)), l = len(along);
+    // (met head on there is no way along it: it is the side you look to)
+    const side = cross(out, up), to = l > speed * .12 ? mul(along, 1 / l) : mul(side, dot(side, me.fwd) < 0 ? -1 : 1);
+    v = add(mul(to, speed * (1 - .72 * square * square)), mul(out, .6));
+    if (square > .3 && time - (s.struck || -9) > .3) { s.struck = time; s.knock = square * speed; }
+  }
+  return [d, v];
+}
+// whether the ground falls away under you faster than you fall: not for the small steps in it, but for a flight of a third of
+// a second or more, looked for along the arc you would fly
+function takesOff(p, v, up, g) {
+  for (const [t, gap] of [[.07, 0], [.15, .02], [.32, .24]]) {
+    const q = add(p, add(mul(v, t), mul(up, -g * t * t / 2)));
+    if (len(q) - planet.R - Math.max(bedAt(norm(q)), planet.sea ? 0 : -1e9) < gap) return false;
+  }
+  return true;
+}
+// One step of h seconds. f: 1 tucked in or pushing, -1 digging in; r: which way you lean
+function slips(s, h, f, r) {
+  const m = me, p = planet, R = p.R, G = (p.K.g || 7) * SLIDE.pull, up = m.dir;
+  let v = s.v;
+  { const flat = sub(v, mul(up, dot(v, up))), l = len(flat); if (l > .05) s.way = mul(flat, 1 / l); s.flat = l; }
+  // Where you look, there you carve, but not where you only look back; and a and d lean you over to one side
+  const side = cross(s.way, up), a = Math.atan2(dot(m.fwd, side), dot(m.fwd, s.way)), most = lerp(SLIDE.turn[0], SLIDE.turn[1], smooth(5, 26, s.flat));
+  let want = clamp((a * smooth(2, 1.3, Math.abs(a)) * s.heeds + r) * 3.2, -most, most) * (s.on ? 1 : .35);
+  if (s.on && s.flat > .8) { const by = dodge(s, up, s.way, s.flat); if (by) want = clamp(want + by, -2.8, 2.8); }
+  s.turn += (want - s.turn) * (1 - Math.exp(-h * 9));
+  if (r) m.fwd = veer(m.fwd, up, s.turn * h * Math.abs(r));   // (and the eye goes round with you)
+  // a hop, also a moment before you come down or after you have left the ground
+  if (time - s.wants < .14 && (s.on || s.air < .1 && !s.hopped)) {
+    v = add(v, mul(s.on ? s.n : up, SLIDE.hop * (p.K.jump || 4.6) / 4.6));   // (square to the ground, so that nothing of your speed goes into it)
+    s.wants = -9; s.hopped = true; s.on = false; s.air = 0; s.hops = true;
+  }
+  const tuck = f > .15 ? 1 - f / 3 : 1, drag = p.atmo ? SLIDE.drag * tuck : 0;
+  if (s.on) {
+    // the slope pulls; what lies there holds, more where a hollow presses you into it; and to carve costs a little
+    const n = s.n, steep = dot(up, n), holds = (s.under === SAND && p.sea === 1 && m.h < 1.1 ? .05 : SLICK[s.under] || .09) * G;
+    v = add(v, mul(sub(mul(n, steep), up), G * h));
+    let l = len(v), less = holds * Math.max(steep + s.load / G, 0) + drag * l * l + .1 * l * most * (s.turn / most) ** 2;
+    s.dig += ((f < -.15 ? -f : 0) - s.dig) * (1 - Math.exp(-h * 12));
+    less += s.dig * SLIDE.brake * (s.under === ICE ? .5 : s.under === ROCK ? .8 : 1);
+    v = mul(v, l > .001 ? Math.max(l - less * h, 0) / l : 0);
+    // on the flat, or to get going, one long push after another
+    const top = s.under === ICE ? SLIDE.rink : SLIDE.push;
+    if (f > .15 && l < top) {
+      const was = s.kick; s.kick += h / 1.05;
+      const q = s.kick % 1;
+      if (q < .55) v = add(v, mul(l > .5 ? mul(v, 1 / (len(v) || 1)) : sub(s.way, mul(n, dot(s.way, n))), (9 * (1 - (l / (top + .6)) ** 2) + 3.6 * holds) * f * Math.sin(Math.PI * q / .55) ** 2 * h));
+      if (Math.floor(s.kick) !== Math.floor(was)) { s.foot = -(s.foot || 1); s.pushes = true; }
+    } else s.kick = .1;
+    v = veer(v, n, s.turn * h);
+  } else {
+    const l = len(v);
+    v = add(mul(v, 1 - drag * l * h), mul(up, -G * h));
+    if (s.flat > .5) { const w = mul(up, dot(v, up)); v = add(w, veer(sub(v, w), up, s.turn * h)); }
+    s.air += h;
+  }
+  let to = add(mul(up, R + m.h), mul(v, h)), d = norm(to), z = len(to) - R;
+  [d, v] = glances(s, d, z, v);
+  let bed = bedAt(d);
+  const sea = p.sea && bed < -.12, lava = p.sea > 1 && bed < .1 || deep(d) && p.sea !== 1;
+  if (lava && z <= Math.max(bed, 0) + .02) return scalds(s, d, v);
+  if (sea) { if (z <= 0) return skips(s, d, v); bed = 0; }
+  const speed = len(v);
+  if (s.on) {
+    if (z > bed + .001 && speed > 1.5 && (z - bed > .6 || takesOff(to, v, norm(to), G))) { s.on = false; s.air = 0; s.hopped = false; s.hops = false; m.h = z; }
+    else {
+      // The ground turns you, and that takes nothing; but where it comes up like a wall there is a limit to what your legs
+      // take: hard is how far it has turned you up within the last couple of metres, radians
+      const n = bedFaces(d, .3), into = -dot(v, n), on = add(v, mul(n, into)), l = len(on);
+      s.hard = Math.max(s.hard * Math.exp(-speed * h / 1.6) + Math.max(into, 0) / Math.max(speed, .5), 0);
+      const keep = 1 - Math.min(smooth(.5, 1.1, s.hard) * Math.max(into, 0) / Math.max(speed, .5) * 2.2, .6);
+      v = l > 1e-4 ? mul(on, speed * keep / l) : v;
+      s.load += (clamp(into / Math.max(h, 1e-4), -G, 3 * G) - s.load) * (1 - Math.exp(-h * 12));
+      s.n = n; m.h = bed;
+    }
+  } else if (z <= bed) {
+    // Down again: what goes into the ground is lost, and the harder it is the more of the rest with it. On a slope that falls
+    // the way you fly nothing goes into it, and that gives a little on top
+    const n = bedFaces(d), into = Math.max(-dot(v, n), 0), on = add(v, mul(n, into)), l = len(on), clean = s.air > .45 && into < .13 * speed + .5;
+    v = mul(on, (clean ? l * 1.05 : Math.max(l - Math.max(into - 1.5, 0) * .14, l * .5)) / (l || 1));
+    s.on = true; s.n = n; s.load = 0; s.hard = 0; m.h = bed;
+    s.landed = { into: Math.max(into, (s.landed || { into: 0 }).into), clean, air: s.air };
+    s.air = 0; s.hopped = false;
+  } else m.h = z;
+  s.went += gapTo(m.dir, d);
+  m.dir = d; s.v = v;
+}
+// Water at that pace carries you: a stone's throw, a ring where you touched, and on, a little slower each time; and when it no
+// longer does, you are in it
+function skips(s, d, v) {
+  const m = me, up = norm(d), flat = sub(v, mul(up, dot(v, up))), l = len(flat);
+  m.dir = d; m.h = 0;
+  s.rings = s.rings || []; s.splash = l;
+  if (l < SLIDE.skip) { s.v = mul(flat, .5); s.sinks = 1; return; }
+  s.v = add(mul(flat, (l * .93 - .3) / l), mul(up, (2.4 + .05 * l) * Math.sqrt((planet.K.g || 7) / 7)));
+  s.on = false; s.air = 0; s.hopped = true; s.skipped = (s.skipped || 0) + 1;
+}
+// Lava throws you back. The way to the nearest ground is found, and that is where you go
+function scalds(s, d, v) {
+  const m = me, up = m.dir, flat = sub(v, mul(up, dot(v, up))), l = len(flat), [e] = levelAt(up), bad = q => planet.sea > 1 && bedAt(q) < .25 || deep(q);
+  let way = null;
+  for (let x = 1.5; x < 220 && !way; x *= 1.35) for (let k = 0; k < 24 && !way; k++) { const w = veer(e, up, k * Math.PI / 12); if (!bad(outFrom(up, w, x)) && !bad(outFrom(up, w, x + 2))) way = w; }
+  way = way || mul(s.way, -1);
+  const into = -dot(flat, way), glance = add(flat, mul(way, Math.max(into, 0) * 1.6));
+  const to = bad(up) ? mul(way, Math.max(l * .85, 9)) : l > .1 && len(glance) > .5 ? mul(glance, Math.max(.8, 3 / len(glance))) : mul(way, 3);
+  s.v = add(to, mul(up, bad(up) ? 4.5 : 1.6)); m.h = Math.max(m.h, bedAt(up), planet.sea > 1 ? 0 : -1e9) + .02;
+  s.on = false; s.air = 0; s.hopped = true; s.burnt = true;
+}
+function slide(dt) {
+  const m = me, s = m.slide, up0 = m.dir;
+  if (!(dt > 0)) return;
+  // looking about, as on foot
+  const swing = look.x * SENS + (held('arrowright') - held('arrowleft')) * dt * 1.6;
+  m.fwd = norm(add(m.fwd, mul(cross(m.fwd, m.dir), swing)));
+  m.pitch = clamp(m.pitch - look.y * SENS + (held('arrowup') - held('arrowdown')) * dt * 1.2, -1.5, 1.5);
+  const f = clamp(held('w') - held('s') - stick.y, -1, 1), r = Math.abs(stick.x) < .12 ? held('d') - held('a') : clamp(held('d') - held('a') + stick.x, -1, 1), space = !!held(' ');
+  if (space && !s.held) s.wants = time;
+  s.held = space;
+  s.swing += (Math.abs(swing) / dt - s.swing) * (1 - Math.exp(-dt * 14)); s.heeds = lerp(.3, 1, smooth(4.2, 1.7, s.swing));   // (nor while the eye is thrown round to something)
+  if (time - s.looked > .3 || s.looked > time) { s.looked = time; s.near = standsNear(); }
+  s.moves = movesNear();
+  s.under = trodden(m.dir);
+  if (s.under === WATER && !(planet.sea && heightAt(m.dir) < -.12) && planet.sea === 1 && heightAt(m.dir) < .2) s.under = SAND;
+  s.landed = null; s.hops = s.pushes = s.burnt = false; s.splash = s.knock = 0;
+  for (let i = 0, n = Math.max(1, Math.ceil(dt * 120 - .01)); i < n && !s.sinks; i++) slips(s, dt / n, f, r);
+  m.vr = s.on ? 0 : dot(s.v, m.dir) || -.01;
+  m.go = sub(s.v, mul(m.dir, dot(s.v, m.dir)));
+  m.fwd = toward(m.dir, add(m.dir, m.fwd));
+  const speed = len(s.v), flat = len(m.go);
+  s.side = cross(s.way, m.dir); s.stepped = gapTo(up0, m.dir);
+  s.face = norm(mix3(s.face || s.way, s.on ? norm(s.v) : norm(add(s.way, mul(m.dir, clamp(m.vr / Math.max(flat, 6), -.5, .4)))), 1 - Math.exp(-dt * 8)));
+  s.pushing = s.on && f > .15 && speed < (s.under === ICE ? SLIDE.rink : SLIDE.push);
+  // the eye, sprung: it goes with you and takes the edge off whatever you go over
+  const calm = STILL.matches, K = 12, D = 2 * K * .85, w = dot(s.v, m.dir), low = SLIDE.eye - .1 * smooth(.3, 1, f) * smooth(9, 16, flat) - .12 * Math.abs(s.turn) / 1.7;
+  for (let i = 0; i < 4; i++) { const h = dt / 4; s.vz += ((m.h + low - s.z) * K * K + (w - s.vz) * D) * h; s.z += s.vz * h; }
+  { const least = Math.max(m.h + .4, UPRIGHT.has(matAt(m.dir)) ? -1e9 : heightAt(m.dir) + .3); if (s.z < least) { s.z = least; s.vz = Math.max(s.vz, w); } }
+  const lean = calm ? 0 : clamp(s.turn / lerp(...SLIDE.turn, smooth(5, 26, flat)), -1, 1) * smooth(3, 13, flat) * SLIDE.roll + (s.on && f > .15 && flat < 12 ? .022 * Math.sin(s.kick * Math.PI) : 0);
+  s.roll += (lean - s.roll) * (1 - Math.exp(-dt * 7));
+  // (and it looks where you are going: down a slope a little down, and over a crest down to where you will land)
+  const falls = Math.atan2(s.vz, Math.max(flat, 5)), ahead = dot(m.fwd, s.way);
+  s.tilt += ((calm ? 0 : clamp(falls * .5, -.32, .24) * ahead) - s.tilt) * (1 - Math.exp(-dt * 4.5));
+  m.wide += ((calm ? 0 : 1.7 * smooth(7, 32, flat)) - m.wide) * (1 - Math.exp(-dt * 2.6));
+  s.off = mix3(s.off, s.n, 1 - Math.exp(-dt * 7));
+  m.off = mix3(m.off, [0, 0, 0], 1 - Math.exp(-dt * 5));
+  const flatOff = sub(s.off, mul(m.dir, dot(s.off, m.dir))), pitch = clamp(m.pitch + s.tilt, -1.55, 1.55);
+  cam.pos = add(add(mul(m.dir, planet.R + s.z), mul(flatOff, .4)), m.off);
+  cam.fwd = add(mul(m.fwd, Math.cos(pitch)), mul(m.dir, Math.sin(pitch)));
+  cam.up = norm(add(m.dir, mul(cross(m.fwd, m.dir), Math.tan(s.roll))));
+  if (ship.coming) come(dt);
+  within(s.stepped);
+  throwsUp(s, dt, flat);
+  leavesTrack(s);
+  strikes(s, flat);
+  // it is over when you have all but stopped, or the water has you
+  s.slow = s.on && speed < SLIDE.slow && time - s.since > .8 ? s.slow + dt : 0;
+  if (s.sinks || s.slow > .5 || s.dig > .5 && speed < 1.6) getsUp();
+}
+
+// ---- what is seen of it
+//
+// What you throw up, in lumps that come apart as they fly: where each bit left the ground, how it set off, when, for how long it
+// is seen, its characters from first to last, its ink, how the air holds it and how fast it falls. All of it goes by the time
+// since then alone.
+// For each ground: its characters, thick, thinner and all but gone; what is in the light, and what is in the shade of itself or
+// is earth (a colour, or the ground's own so many times over); and those two last. Among them are clods (r: laySelf())
+const thrown = [], TOSS = {
+  [SNOW]: ['%#*&*', "**'*:", "'.*,", [1, 1, 1], [.6, .7, .9], .4, 5], [ICE]: ['/*<\\', "'/*:", "'.,", [.9, .98, 1], [.5, .68, .84], .2, 7], [SAND]: ['%*:#', ':*.', '.,', 1.5, .55, .35, 6],
+  [GRASS]: ['/\\v*|', "/\\'\"", "',", [.86, .95, .45], [.24, .18, .1], .35, 6], [DRY]: ['%*:', ':*.', '.,', 1.5, .5, .35, 6], [ROCK]: ['*:%', ':.', '.', [.66, .62, .58], .6, .25, 7],
+  [LAVA]: ['*%', "*'", "'.", [1, .55, .16], [.8, .25, .06], .3, 4], [WATER]: ['*%:', "':*", "'.,", [.92, .98, 1], [.5, .66, .82], .25, 8],
+};
+const flown = (b, a) => sub(add(b.p, mul(b.v, (1 - Math.exp(-b.hold * a)) / b.hold)), mul(b.d, b.falls * a * a * .5));   // where one is after a seconds
+// n bits in a fan, from the place `at` off to the side `out`, so many metres a second: they leave in a few streams, each at its own
+// slant, that waver a little and lie in the air as streaks. along: how much faster than you they go your way, or they would
+// be behind you before you saw them; over: the seconds they are spread over
+function throwUpBits(n, at, out, fast, along, over = 0, under = me.slide.under, streams = 4) {
+  const s = me.slide, d = me.dir, [thick, thin, last, light, dark, hold, falls] = TOSS[under] || TOSS[ROCK], any = () => Math.random() - .5, one = q => q[Math.floor(Math.random() * q.length)], own = under === LAVA, lum = .03 + 1.75 * s.lum;
+  while (thrown.length && (time - thrown[0].t > thrown[0].long + .1 || thrown.length > 640 || thrown[0].t > time)) thrown.shift();
+  for (let i = Math.floor(n + Math.random()); i > 0; i--) {
+    const k = i % streams, w = lerp(.2, 1.15, (k + .5) / streams) + .1 * Math.sin(time * 8 + k * 2.4) + .05 * any(), much = fast * (.9 + .22 * Math.sin(time * 5 + k * 1.7) + .1 * any()), u = over * Math.random();
+    const v = add(add(s.v, mul(out, much * Math.cos(w))), add(mul(d, much * Math.sin(w)), mul(s.way, along * (.8 + .3 * Math.sin(k * 2.1)) + .07 * len(s.v))));
+    // (LOOSE lights it by the ground it is over, and its ink is reckoned from that: as bright as this in the sun, and duller in the shade)
+    const tone = Math.random() < .75 ? light : dark, bright = (.85 + .3 * Math.random()) / (own ? 1 : lum), ink = (tone.length ? tone : s.coat.map(c => c * tone)).map(c => c * bright), clod = Math.random() < (under === GRASS && tone === light ? 0 : .07);   // (what comes out of a meadow in lumps is earth)
+    thrown.push({
+      p: sub(add(at, mul([any(), any(), any()], .05)), mul(s.v, u)), v: add(v, mul([any(), any(), any()], clod ? 1.5 : .35)), d, t: time - u, long: (planet.atmo ? .45 : 1.5) + .4 * Math.random(), c: [one(thick), one(thin), one(last)], ink, own, r: clod ? (.01 + .02 * Math.random() ** 2) * (under === WATER || under === ICE ? .6 : 1) : 0,
+      clod: clod && (tone.length ? tone : s.coat.map(c => Math.min(c * tone, 1))).map(c => c ** 2.2 * .85), hold: planet.atmo ? hold : .01, falls: planet.atmo ? falls : (planet.K.g || 7) * SLIDE.pull,
+    });
+  }
+}
+// from under you as you go: a little always, a plume to the outside of a turn, a fan ahead where you dig in, and a puff as you land
+function throwsUp(s, dt, flat) {
+  const m = me, up = m.dir, lean = s.roll / SLIDE.roll, on = mul(up, planet.R + m.h + .05), at = (x, z) => add(on, add(mul(s.side, x), mul(s.way, z)));
+  if (time - s.coated > .5 || s.coated > time) { s.coated = time; s.coat = coatOf(up).slice(0, 3).map(v => Math.min(v, 1) ** (1 / 2.2)); s.lum = Math.max(s.coat[0] * .3 + s.coat[1] * .59 + s.coat[2] * .11, .05); s.pale = s.lum > .4; }
+  if (s.splash) {
+    ripples.push({ p: mul(up, planet.R + .03), t: time, big: clamp(s.splash / 16, .6, 1.4) });
+    for (const j of [-1, 1]) throwUpBits(60 + s.splash * 3, at(j * .3, 1.4), mul(s.side, j), 2.4 + .11 * s.splash, 1, .12, WATER, 5);
+    return;
+  }
+  if (s.burnt) for (const j of [-1, 1]) throwUpBits(30, at(j * .2, 1), mul(s.side, j), 3, 0, .1, LAVA);
+  if (s.landed && s.landed.into > 1.2) for (let k = 0; k < 9; k++) { const a = k * .698; throwUpBits(5 + 2.2 * Math.min(s.landed.into, 12), at(.25 * Math.sin(a), 1.25), add(mul(s.side, Math.sin(a)), mul(s.way, Math.cos(a) * .7)), 1.1 + .24 * s.landed.into, .5, .1, s.under, 2); }
+  if (!s.on || flat < 2.5) return;
+  // (thrown a little ahead of you, so that you see it go up before you are through it)
+  const fast = smooth(4, 18, flat), hard = Math.abs(lean) * fast, out = lean > 0 ? -1 : 1;
+  for (const j of [-1, 1]) throwUpBits(dt * 45 * fast, at(j * .15, 1.45), mul(s.side, j), 1.5, 1, dt, s.under, 2);
+  if (hard > .12) throwUpBits(dt * 960 * hard, at(out * .28, 1.75), mul(s.side, out), 1.4 + .12 * flat, 2, dt);
+  if (hard > .4) throwUpBits(dt * 90 * hard, at(-out * .72, 1.45), mul(s.side, -out), 1.4, 1.1, dt, s.under, 2);   // (and from under the glove)
+  if (s.dig > .1) for (const j of [-1, 1]) throwUpBits(dt * 480 * s.dig * smooth(1.5, 9, flat), at(j * .24, 1.6), add(mul(s.side, j * .75), mul(s.way, .6)), 1.7 + .16 * flat, 1.2, dt);
+}
+// The way you have come: a mark under each boot, every so often, and where the ground had you not at all a gap
+const TRACK = 640, trail = { of: null, at: [], went: 0 };
+function leavesTrack(s) {
+  const L = trail;
+  if (L.of !== planet.seed) { L.of = planet.seed; L.at = []; L.went = 0; }
+  L.went += s.stepped; s.sinceMark = (s.sinceMark || 0) + s.stepped;
+  const wet = s.under === WATER || s.under === LAVA;
+  if (!s.on || wet) { s.lifted = true; return; }
+  if (s.sinceMark < .45) return;
+  s.sinceMark = 0;
+  // (deeper on the side you lean to, and wider apart where you dig in)
+  const wide = .17 + .12 * s.dig, foot = j => { const d = outFrom(me.dir, s.side, j * wide); return mul(d, planet.R + Math.max(heightAt(d), bedAt(d)) + .03); };
+  // (LOOSE lights a letter by the ground it lies on: on pale ground the line is half as light as that, on dark it is lighter)
+  L.at.push({ a: foot(-1), b: foot(1), went: L.went, first: !!s.lifted, much: ({ [SNOW]: 1, [SAND]: .9, [GRASS]: .7, [DRY]: .7, [ICE]: .55, [ROCK]: .4 })[s.under] || .5, pale: s.pale, ink: s.coat.map(c => Math.min(c / s.lum * (s.pale ? .36 : .95), 1)) });
+  s.lifted = false;
+  if (L.at.length > TRACK) L.at.splice(0, 40);
+}
+// Rings on water, where you touched it
+const ripples = [];
+// all of that, in letters (smallLetters())
+function slideLetters(f) {
+  const W = gl.drawingBufferWidth, H = gl.drawingBufferHeight, { cw, ch } = view, L = trail;
+  if (L.of === planet.seed && L.at.length > 1) {
+    // Each line is gone along from its new end to its old one, and a stroke is put down wherever it has got a character
+    // further on the screen, the stroke that lies the way the line runs there
+    const stroke = (dx, dy) => { const k = Math.abs(dy) * cw / (Math.abs(dx) * ch + 1e-6); return k > 1.9 ? '|' : k > .42 ? dx * dy > 0 ? '\\' : '/' : '-'; };
+    for (const j of ['a', 'b']) {
+      let last = null;
+      for (let i = L.at.length - 1; i > 0; i--) {
+        const q = L.at[i], shows = q.much * smooth(150, 70, L.went - q.went);
+        if (shows < .05) break;
+        const v = sub(q[j], cam.pos), z = dot(v, cam.fwd);
+        if (z < .7 || z > 260 || dot(q[j], cam.pos) < 0) { last = null; continue; }
+        const [x, y, , far] = onPicture(q[j], f);
+        if (x < -W || x > 2 * W || y < -H || y > 2 * H) { last = null; continue; }
+        // (far off the two lines are one)
+        if (j === 'b' && Math.abs(onPicture(q.a, f)[0] - x) < cw * .8 && Math.abs(onPicture(q.a, f)[1] - y) < ch * .8) { last = null; continue; }
+        if (last) {
+          const dx = x - last[0], dy = y - last[1], n = Math.max(Math.abs(dx) / cw, Math.abs(dy) / ch);
+          if (n < .85) continue;
+          const c = stroke(dx, dy), m = Math.min(Math.round(n), 40);
+          for (let k = 0; k < m; k++) { const t = k / m, X = last[0] + dx * t, Y = last[1] + dy * t; letter(Math.round(X), Math.round(Y), last[2] + (far - last[2]) * t, c, q.ink, shows * (q.pale ? .8 : .62), clamp(X, 0, W), clamp(Y, 0, H)); }
+        }
+        last = q.first ? null : [x, y, far];
+      }
+    }
+  }
+  for (let i = ripples.length - 1; i >= 0; i--) {
+    const q = ripples[i], age = time - q.t;
+    if (age > 2.4 || age < 0) { ripples.splice(i, 1); continue; }
+    const [e, g] = levelAt(norm(q.p));
+    for (const [late, much] of [[0, 1], [.35, .6]]) {
+      const r = (.5 + 3.2 * Math.max(age - late, 0) ** .7) * q.big, n = Math.round(clamp(r * 13, 12, 44));
+      if (age <= late) continue;
+      for (let k = 0; k < n; k++) {
+        const a = k / n * 2 * Math.PI, p = add(q.p, add(mul(e, r * Math.cos(a)), mul(g, r * Math.sin(a)))), [x, y, z, far] = onPicture(p, f);
+        if (z < .8 || far > 120) continue;
+        const to = onPicture(add(p, add(mul(e, -.3 * Math.sin(a)), mul(g, .3 * Math.cos(a)))), f), dx = to[0] - x, dy = to[1] - y, k2 = Math.abs(dy) * cw / (Math.abs(dx) * ch + 1e-6);
+        letter(Math.round(x), Math.round(y), far, k2 > 1.6 ? '|' : k2 > .5 ? dx * dy > 0 ? '\\' : '/' : '-', [.85, .94, 1], much * .75 * smooth(2.4, .5, age), clamp(x, 0, W), clamp(y, 0, H));
+      }
+    }
+  }
+  for (const b of thrown) {
+    const a = time - b.t;
+    if (a < 0 || a > b.long) continue;
+    const p = flown(b, a), [x, y, z, far] = onPicture(p, f);
+    if (z < .35) continue;
+    letter(Math.round(x), Math.round(y), far, b.c[Math.min(Math.floor(a / b.long * 3.4), 2)], b.ink, smooth(b.long, b.long * .45, a) * .95, b.own ? -1 : clamp(x, 0, W), clamp(y, H * .4, H));
+  }
+}
+// You, as much of you as you see: two boots before you, and on the side you lean to a glove that trails in what lies there; or
+// one and then the other, reaching ahead and pushing back, where you push yourself along
+const HIDE = [.075, .062, .055], STRAP = [.3, .24, .17], WORN = [.27, .26, .235];
+function laySelf() {
+  const m = me, s = m.slide, up = m.dir, flat = len(m.go), t = time;
+  // (the way your body lies: along the way you go, over with the lean, and up and down with it as far as the eye goes and a little more)
+  const steep = Math.asin(clamp(dot(s.face, up), -1, 1)), a = s.tilt + .3 * (steep - s.tilt), ahead = toward(up, add(up, s.way)), r0 = cross(ahead, up), fwd = add(mul(ahead, Math.cos(a)), mul(up, Math.sin(a))), u0 = cross(r0, fwd);
+  const c = Math.cos(s.roll), n = Math.sin(s.roll), rt = sub(mul(r0, c), mul(u0, n)), u = add(mul(u0, c), mul(r0, n));
+  const under = s.on ? s.n : bedFaces(up), foot = sub(mul(up, planet.R + (s.on ? m.h : Math.max(bedAt(up), planet.sea ? 0 : -1e9))), cam.pos), gw = dot(under, sunDir()) > .3 ? dot(under, foot) : -1e5, at = (x, y, z) => add(mul(rt, x), add(mul(u, y), mul(fwd, z)));
+  if (time > s.see || s.see > time + 2) { s.see = time + .3; s.sun = sunOn(up); }
+  s.lit += (s.sun - s.lit) * .12;
+  const P = (a, ra, b, rb, col, part) => piece(a, ra, b, rb, col, part, s.lit, 0, SHIP, under, gw);
+  const dig = s.dig, air = s.on ? 0 : smooth(0, .5, s.air), shiver = s.on && !STILL.matches ? .01 * smooth(4, 20, flat) : 0;
+  for (const j of [-1, 1]) {
+    // (heels on the ground and toes up; they tremble a little with it, stand wide where you dig in, and hang loose in the air)
+    const x = j * (.12 + .1 * dig + .02 * air), y = shiver * Math.sin(t * 31 + j * 2) - .07 * air * (1 + .5 * Math.sin(t * 1.7 + j)), z = 1.1 - .02 * j + .05 * dig, part = j < 0 ? 254 : 255, away = .1 - .13 * dig + .08 * air;
+    const heel = at(x, y - .86, z), ball = at(x + j * .035, y - .69, z + away * .65), toe = at(x + j * .05, y - .615, z + away), ankle = at(x * .97, y - .79, z - .07), shaft = at(x * .94, y - .725, z - .27), knee = at(x * .9, y - .6, z - .5);
+    P(at(.1 * j, -.8, .16), .1, knee, .085, WORN, part); P(knee, .084, shaft, .068, WORN, part);
+    P(shaft, .072, ankle, .058, HIDE, part); P(heel, .05, ball, .057, HIDE, part); P(ball, .057, toe, .047, HIDE, part);
+    P(at(x - .035, y - .745, z - .035), .016, at(x + .035, y - .745, z - .035), .016, STRAP, part);
+  }
+  // the clods in what you throw up
+  let n_ = 0;
+  for (let i = thrown.length - 1; i >= 0 && n_ < 44; i--) {
+    const b = thrown[i], a = time - b.t;
+    if (!b.r || a < 0 || a > b.long) continue;
+    const p = sub(flown(b, a), cam.pos), size = b.r * smooth(b.long, b.long * .5, a);
+    if (dot(p, cam.fwd) < .9) continue;
+    n_++; piece(p, size, add(p, mul(b.v, .0022)), size * .6, b.clod, 254, s.lit, b.own ? .7 : 0, SHIP, under, gw);
+  }
+  s.hand = s.hand || { [-1]: 0, 1: 0 };
+  for (const j of [-1, 1]) {
+    const push = s.pushing && (s.foot || 1) === j ? s.kick % 1 : -1, over = j * s.roll > 0 ? smooth(.25, .6, Math.abs(s.roll) / SLIDE.roll) * (s.on ? 1 : .2) : 0;
+    s.hand[j] += ((push >= 0 ? 1 : over) - s.hand[j]) * .16;
+    const much = s.hand[j];
+    if (much < .04) continue;
+    const reach = push < 0 ? 1.12 + .02 * Math.sin(t * 9) : push < .55 ? lerp(1.3, .6, smooth(0, .55, push)) : lerp(.6, 1.3, smooth(.55, 1, push)), lift = push < .55 ? 0 : .2 * Math.sin(Math.PI * (push - .55) / .45);
+    // (the arm comes in from the corner of the eye; the palm lies flat, its fingers out to the side and down)
+    const x = j * lerp(.95, .54, much), y = lerp(-1.2, -.54, much) + lift, z = lerp(.65, reach, much), part = j < 0 ? 254 : 255, out = push < 0 ? 1 : .35;
+    const wrist = at(x, y, z), palm = at(x + j * .075 * out, y - .045, z + .075 - .03 * out), tip = at(x + j * .165 * out, y - .13, z + .17 - .1 * out);
+    P(at(x + j * .1, y - .16, z - .66), .072, at(x - j * .01, y + .01, z - .07), .05, WORN, part); P(at(x - j * .012, y + .012, z - .085), .061, wrist, .056, HIDE, part);
+    P(wrist, .05, palm, .056, HIDE, part); P(palm, .055, tip, .034, HIDE, part);
+    P(at(x - j * .01, y - .02, z + .05), .026, at(x + j * .01, y - .075, z + .135), .02, HIDE, part);
+  }
+}
+
+// ---- what is heard of it
+//
+// Two of the recordings that go on and on: a waterfall close by, which is all hiss, let through only as far as snow or sand or
+// grass has it under a sledge, and over it the rain, which is grains. How loud and how bright they are goes by how fast you go
+// and how hard you carve. In the air there is only the air (windNow()).
+// For each ground: from where to where the one is let through, Hz, and how much of it; the same of the other, up to where
+const SCRAPE = .25, SCRAPES = {
+  [SNOW]: [240, 1500, 1, 3200, .16], [ICE]: [420, 1100, .4, 5200, .2], [SAND]: [420, 1900, .62, 4200, .34], [GRASS]: [260, 1200, .6, 3000, .34],
+  [DRY]: [190, 900, .74, 2600, .34], [ROCK]: [130, 700, .8, 2100, .4], [LAVA]: [90, 520, .9, 1700, .4], [WATER]: [300, 2600, .8, 5000, .12],
+};
+let scraped = null;
+function scraping() {
+  if (!ac) return;
+  const s = mode === 'walk' && !menu.open ? me.slide : null;
+  if (!scraped || scraped.ac !== ac) {
+    if (!s) return;
+    const band = (type, hz) => { const f = ac.createBiquadFilter(); f.type = type; f.frequency.value = hz; f.Q.value = 0; return f; }, gain = () => { const g = ac.createGain(); g.gain.value = 0; return g; };
+    const a = { from: band('highpass', 240), to: band('lowpass', 1500), g: gain() }, b = { from: band('highpass', 900), to: band('lowpass', 3000), g: gain() };
+    for (const [q, name, slow] of [[a, 'fall', .9], [b, 'rain', .8]]) { q.from.connect(q.to).connect(q.g); q.g.connect(outside); steady(name, q.from, .5, slow); }
+    scraped = { ac, a, b };
+  }
+  const { a, b } = scraped, t = ac.currentTime, on = s && document.hasFocus() && ac.state === 'running', lag = on && s.on ? .06 : .035;
+  const flat = s ? len(me.go) : 0, fast = smooth(.8, 24, flat), hard = s ? Math.max(Math.abs(s.roll) / SLIDE.roll, 1.5 * s.dig) : 0, [lo, hi, one, top, two] = SCRAPES[s ? s.under : SNOW] || SCRAPES[ROCK];
+  // (it lies the heavier on the ear the more of you lies on the ground: a hollow presses, a crest lets go)
+  const loud = on && s.on ? SCRAPE * fast ** .7 * (.62 + .38 * hard) * clamp(1 + s.load / 40, .6, 1.4) : 0, no = planet.atmo ? 1 : 0;
+  a.g.gain.setTargetAtTime(loud * one * (no || .5), t, lag); b.g.gain.setTargetAtTime(loud * two * no * (.5 + .5 * hard), t, lag);
+  if (!loud) return;
+  a.from.frequency.setTargetAtTime(no ? lo : 40, t, .1); a.to.frequency.setTargetAtTime(no ? hi * (.55 + .75 * fast + .5 * hard) : 240, t, .1);
+  b.to.frequency.setTargetAtTime(top * (.6 + .5 * fast + .35 * hard), t, .1);
+}
+// and what comes once: a push, a hop, coming down, touching water, a tree
+function strikes(s, flat) {
+  if (!ac || ac.state !== 'running' || !document.hasFocus()) return;
+  const air = planet.atmo, say = (name, vol, o = {}) => (air ? play(name, vol, { to: steps, ...o }) : play(name, vol, { ...o, hz: 320, to: master })), any = () => .94 + .12 * Math.random(), under = UNDER[s.under] || 'rock', heavy = takes[under + '+'] ? under + '+' : under;
+  if (s.splash) say('wade+', clamp(.28 + s.splash / 50, .3, .8), { rate: 1.12 * any() });
+  if (s.pushes) say(under, STEP * .55, { rate: .72 * any(), side: .25 * (s.foot || 1), hz: 3200 });
+  if (s.hops) say(under, STEP * .7, { rate: .85 * any(), hz: 4200 });
+  if (s.landed && s.landed.into > .8) {
+    const hard = smooth(.5, 13, s.landed.into);
+    if (!say('thud', STEP * (.35 + 1.1 * hard), { rate: s.landed.clean ? .78 : .95 * any() })) puff(150, .7, .1 + .25 * hard, .006, .2, master);
+    say(heavy, STEP * (.3 + .8 * hard), { rate: (s.landed.clean ? .62 : .78) * any(), hz: 2200 + 5000 * hard });
+  }
+  if (s.knock) { say('thud', STEP * smooth(0, 14, s.knock)); say('leaves', STEP * .8 * smooth(0, 10, s.knock), { rate: 1.1 }); }
+  if (s.burnt) say('crackle', .3);
+}
+
+// ---- the first time
+//
+// What nobody would guess is said once, in the line at the bottom, the first time there is a use for it, and never to
+// somebody who has done it already: c, as you run down a slope (taught: what has been said or done, a bit for each, kept with
+// what is set)
+const first = { word: '', key: '', bit: 0, since: -1e9, run: 0, at: 0 };
+function learns(bit) { if (!(opts.taught & bit)) setTo('taught', opts.taught | bit); }
+function firstTime() {
+  const F = first, m = me, dt = clamp(time - F.at, 0, .1);
+  F.at = time;
+  if (F.bit && time - F.since < 5 && time >= F.since && !(F.bit === 1 && m.slide)) return F;
+  F.bit = 0;
+  if (mode !== 'walk' || m.hang || m.mount || m.slide) return null;
+  const going = len(m.go), falls = !(opts.taught & 1) && m.vr === 0 && going > 4 && dot(gradeAt(m.dir), m.go) / going < -SLIDE.steep && slidable();
+  F.run = falls ? F.run + dt : 0;
+  if (F.run > .25) { Object.assign(F, { word: 'slide', key: pad_.on ? named('b') : 'c', bit: 1, since: time, run: 0 }); learns(1); return F; }
+  return null;
 }
 
 // ---- streams
@@ -13805,7 +14432,7 @@ let rush = 0, rushAt = 0;
 function windNow(t = ac.currentTime) {
   const thick = airAt(len(cam.pos) - planet.R), gust = thick ? breeze() : 0;
   rush = mode === 'fly' ? Math.max(len(ship.vel), rush * Math.exp(-Math.max(t - rushAt, 0))) : 0, rushAt = t;
-  const past = mode === 'fly' ? Math.hypot(rush, gust) : mode === 'walk' ? gust * 4 + (me.mount ? Math.abs(me.mount.v) * 1.3 : 0) : 0, push = Math.sqrt(thick) * past / 24;
+  const past = mode === 'fly' ? Math.hypot(rush, gust) : mode === 'walk' ? gust * 4 + (me.mount ? Math.abs(me.mount.v) * 1.3 : me.slide ? len(me.slide.v) * 1.3 : 0) : 0, push = Math.sqrt(thick) * past / 24;
   return { gust, level: (mode === 'fly' ? .03 : .05) * push / (1 + .15 * push), hz: 350 + 9 * past, q: lerp(1.6, .7, thick) };
 }
 
@@ -15267,6 +15894,9 @@ function toCells(reach) {
   gl.uniform1f(u.uPix, 2 * cam.fy / (rows * 3));
   gl.uniform1iv(u.uLine, [...LINES].map(c => GLYPHS.indexOf(c)));
   gl.uniform1iv(u.uStroke, [..."-'"].map(c => GLYPHS.indexOf(c)));
+  gl.uniform3fv(u.uRingN, planet && planet.ring ? planet.ring.n : [0, 1, 0]);
+  gl.uniform1f(u.uClock, STILL.matches ? 0 : time % 7200);
+  gl.uniform1iv(u.uRay, [...".':|"].map(c => GLYPHS.indexOf(c)));
   gl.uniform1f(u.uCalm, shower.eye && len(sub(cam.pos, shower.eye)) + 9 * len(sub(cam.fwd, shower.way)) > 3 ? 1 : Math.min(1.15 * shower.calm, 1));   // (a view set down anew is at rest)
   gl.uniform1f(u.uSee, 1 + (SEE - 1) * sky.tw[2]);
   gl.uniform1f(u.uFogs, foggy() && mode !== 'loading' && !ui.journal && len(cam.pos) - planet.R < murk.top ? murk.takes * murk.now : 0);
@@ -15350,19 +15980,19 @@ function put(x, y, str, style = 1) {
 
 const TOUCHES = [
   ['in the ship', ['left', 'thrust and strafe'], ['right', 'steer'], ['up down', 'climb and sink'], ['land', 'and step out']],
-  ['on foot', ['left', 'walk'], ['right', 'look'], ['sit', 'keep still and one may come'], ['jump', 'or leap, or lunge']],
+  ['on foot', ['left', 'walk'], ['right', 'look'], ['sit', 'keep still and one may come'], ['slide', 'at a run or on a slope'], ['jump', 'or leap, or lunge']],
   ['anywhere', ['chart', 'of the planet'], ['menu', 'and the memory card']],
   ['', ['ride', 'one that has come'], ['climb', 'take hold']],
 ];
 const padHelp = () => [
   ['in the ship', ['left', 'thrust and strafe'], ['right', 'steer'], [`${named('a')} l2`, 'up and down'], ['l1 r1', 'roll'], ['r2', 'boost'], [named('x'), 'land']],
-  ['on foot', ['left', 'walk'], ['right', 'look'], ['r2', 'run'], [named('a'), 'jump, leap, lunge'], [named('b'), 'sit, and the day goes by'], [named('x'), 'ride, climb, board, call the ship'], ['r1', 'take hold']],
+  ['on foot', ['left', 'walk'], ['right', 'look'], ['r2', 'run'], [named('a'), 'jump, leap, lunge'], [named('b'), 'sit, and the day goes by'], [named('b'), 'slide, at a run or on a slope'], [named('x'), 'ride, climb, board, call the ship'], ['r1', 'take hold']],
   ['anywhere', ['start', 'menu'], ['select', 'chart of the planet'], [named('y'), 'memory card']],
   ['on a page', [named('a'), 'choose'], [named('b'), 'back']],
 ];
 const KEYS = [
   ['in the ship', ['mouse', 'steer'], ['w a s d', 'thrust and strafe'], ['space c', 'up and down'], ['q e', 'roll'], ['shift', 'boost'], ['f', 'land']],
-  ['on foot', ['mouse', 'look'], ['w a s d', 'walk'], ['shift', 'run'], ['space', 'jump'], ['c', 'sit, and the day goes by'], ['f', 'ride, climb, board, call the ship']],
+  ['on foot', ['mouse', 'look'], ['w a s d', 'walk'], ['shift', 'run'], ['space', 'jump'], ['c', 'sit, and the day goes by'], ['c', 'slide, at a run or on a slope'], ['f', 'ride, climb, board, call the ship']],
   ['anywhere', ['esc', 'menu'], ['tab', 'chart of the planet'], ['j', 'memory card'], ['n', 'next planet'], ['t', "today's world"], ['m', 'sound']],
   ['', ['p', 'save the view as a text file'], ['l', 'link to this place and moment'], ['v', 'the render under the text'], ['- =', 'size of the characters'], ['i', 'frame rate']],
 ];
@@ -15373,7 +16003,7 @@ function fDoes() {
   if (graspable()) return 'climb';
   if (me.mount) return deep(me.dir) ? '' : 'get off';
   if (ridable()) return 'ride';
-  return mode !== 'walk' || ship.coming ? '' : beside() ? (surveyed() ? 'lift off' : 'board') : 'call ship';
+  return mode !== 'walk' || ship.coming || me.slide && !beside() ? '' : beside() ? (surveyed() ? 'lift off' : 'board') : 'call ship';
 }
 
 // Which way a point lies from the way you face: radians to the right of straight ahead. It is taken in the
@@ -15504,13 +16134,13 @@ function drawText() {
   if (!opts.line) return drawOver(cols, bar);
   put(0, bar, ' '.repeat(tgrid.cols), 3);
   put(0, bar + 1, ' '.repeat(tgrid.cols), 3);
-  const tag = mode === 'fly' ? ' FLY  ' : mode === 'walk' ? (me.hang ? ' CLIMB' : me.mount ? ' RIDE ' : me.seated ? ' SIT  ' : ' WALK ') : ' planet.txt ';
+  const tag = mode === 'fly' ? ' FLY  ' : mode === 'walk' ? (me.hang ? ' CLIMB' : me.mount ? ' RIDE ' : me.slide ? ' SLIDE' : me.seated ? ' SIT  ' : ' WALK ') : ' planet.txt ';
   put(0, bar, tag, 4);
   // After the world's name, the one key that does something here and now, or what the ship is doing by itself. (With
   // touch the button that does it says so.)
   const does = fDoes(), hint = !playing ? '' : !touched && document.pointerLockElement !== canvas ? 'click to steer'
              : ship.setting > 0 && mode === 'fly' ? 'setting down' : ship.leaving && mode === 'fly' ? 'lifting off' : ship.coming && mode === 'walk' ? 'ship coming'
-             : touched ? '' : does ? `f ${does}` : ship.guide && mode === 'fly' ? (ship.guide.lands ? 'landing' : 'going down') : '';
+             : touched ? '' : firstTime() ? `${first.key} ${first.word}` : does ? `f ${does}` : ship.guide && mode === 'fly' ? (ship.guide.lands ? 'landing' : 'going down') : '';
   // [text, side, importance, style]: on a narrow screen the least important parts are left out
   let parts = [[ui.note, 0, 9]];
   if (mode !== 'loading') {
@@ -15573,7 +16203,7 @@ function drawOver(cols, bar) {
       const y0 = Math.round(r.top * k / tgrid.ch), y1 = Math.round(r.bottom * k / tgrid.ch), style = keys.has(b.dataset.k) ? 4 : 12;
       for (let y = y0; y < y1; y++) put(x0, y, ' '.repeat(x1 - x0), style);
       // (f's button says what f does here, and is dim where it does nothing)
-      const f = b.dataset.k === 'f', walks = mode === 'walk', label = !f ? (walks && b.dataset.k === 'c' ? (me.seated ? 'stand' : 'sit') : walks && b.dataset.k === ' ' ? (me.hang ? 'lunge' : me.mount ? 'leap' : 'jump') : b.textContent) : does ? does.replace(' ship', '') : mode === 'walk' ? 'call' : 'land';
+      const f = b.dataset.k === 'f', walks = mode === 'walk', label = !f ? (walks && b.dataset.k === 'c' ? (me.seated || me.slide ? 'stand' : slidable() ? 'slide' : 'sit') : walks && b.dataset.k === ' ' ? (me.hang ? 'lunge' : me.mount ? 'leap' : 'jump') : b.textContent) : does ? does.replace(' ship', '') : mode === 'walk' ? 'call' : 'land';
       if (f && b.getAttribute('aria-label') !== label) b.setAttribute('aria-label', label);
       put(Math.floor((x0 + x1 - label.length) / 2), Math.floor((y0 + y1 - 1) / 2), label, style);
     }
@@ -16642,6 +17272,7 @@ async function newPlanet(seed, at, wake) {
     Object.assign(sky, { ahead: 0, rate: 1, slots: {} });
     me.seated = false; me.sit = 0; me.mount = me.hang = me.drift = null; me.wide = 0; me.grip = 1;
     me.go = [0, 0, 0]; me.off = [0, 0, 0]; me.dip = me.dipV = 0;
+    me.slide = me.slid = null;
     planet.visit = false; sleeper = null; planet.hill = planet.since = null; townFor(null); dream.none = null; dream.due = 0; quake = null;
     Object.assign(almanac, { sun: null, from: null, job: null, fresh: true });
     design(seed);
@@ -16797,6 +17428,7 @@ function frame(now) {
     townStep(dt);
     rushing();
     patter();
+    scraping();
     playTune();
     fogOpens(real);
     felt_();

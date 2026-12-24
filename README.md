@@ -33,6 +33,10 @@ you the ground will bear it; in under three seconds from close by and never more
 far side of the planet. Where none will, on a reef or at the foot of a cliff, it holds in the air by
 you instead.
 Mountains can be walked up. Where the ground gets steep you go on with your hands, ever slower, up to where it is all but a wall.
+And they can be slid down. Run and press `C`, and you are on your back and off: the slope pulls you, and you carve
+the way you look. Ice hardly holds you, snow a little, rock most of all. Over a crest you fly, with all the speed you had,
+and if you come down on a slope that falls as you do you lose none of it; go fast enough and water carries you, too.
+`space` kicks off, `S` brakes, and `C` has you up and running.
 With the sound on, the signals you have not read call out from a few hundred metres, louder as you come
 closer and in the ear on their side. Each call is a pulse of the beam's light, heard as much later
 as sound takes to come that far, so a beam across a valley is seen to pulse and then heard. Each one
@@ -143,7 +147,7 @@ the part of an address that a browser never sends anywhere. A text too long for 
 | mouse | steer, look |
 | `W` `A` `S` `D` | thrust and strafe, walk |
 | `space` `C` | up and down, jump |
-| `C` | on foot, sit: the day goes by, and animals come to look at you |
+| `C` | on foot, sit: the day goes by, and animals come to look at you; running or on a slope, slide |
 | `Q` `E` | roll |
 | `shift` | boost, run, gallop |
 | `F` | land, from wherever you are, and step out; on foot, whatever you face: climb on an animal that has come to you, take hold, board the ship, or call it; on a surveyed world, lift off |
