@@ -138,22 +138,22 @@ const S = 1024;   // cube map face size
 const SIDE = S;   // (by a name of its own, where S is the sleeper)
 
 // Every surface is drawn with its own set of characters, listed light to heavy. Land is dots, commas and
-// crosses. The ones that run together into long lines across the screen (- ~ =) are kept off the land:
-// they are for what really is level and moves, water and lava (dim cloud has ~ too, the lander - and =).
+// ticks. The ones that run together into long lines across the screen (- ~ = +) are kept off the land:
+// they are for what really is level and moves, water and lava (dim cloud has ~ too, the lander - = and +).
 const VOID = 0, SKY = 1, CLOUD = 2, WATER = 3, SAND = 4, GRASS = 5, DRY = 6, ROCK = 7, SNOW = 8, TREE = 9, LAVA = 10, ICE = 11, CRYSTAL = 12, SPIRE = 13, SHIP = 14, RING = 15, AURORA = 16, METEOR = 17, FOAM = 18, BEAST = 19;
 const RAMPS = [
   " .'`+*",       // void
   ' .',           // sky
   ' .:~',         // cloud
   ' .-~=',        // water
-  ' .,:;',        // sand
-  ' .,;+',        // grass
-  ' .,:;+',       // dry ground
-  ' .:^+#',       // rock
-  ' .:+*',        // snow
+  " .',:",        // sand
+  " .',\"",        // grass
+  " .',:\"",       // dry ground
+  ' .:^*',        // rock
+  " .'\"",         // snow
   ' .:+*%&#',     // tree
   ' .:~=*%#@',    // lava
-  ' .,:;+',       // ice
+  ' .,:"',        // ice
   ' .:+<>*#',     // crystal
   ' .:|!#',       // spire
   ' .:-=+*#',     // ship
@@ -180,6 +180,7 @@ const LIFT = [1, 1, 1, 1, 1, 1, 1, 1, 1, .72, 1, 1, 1, 1, 1, 1, 1, 1, 1, .5];
 // one even field; later, a slope in the sun takes it and one in shade does not, and an ice plain only where it glints.
 const WAIT = [];
 WAIT[ROCK] = .1; WAIT[SNOW] = .1333; WAIT[ICE] = .1;
+WAIT[SAND] = WAIT[GRASS] = WAIT[DRY] = .001;   // (these wait for no more light, and only go by the light on the ground round about, as those do: CELLS)
 
 // heights are metres, colour stops run from the shore (0) to the highest peak (1),
 // tau is how much red/green/blue light the air scatters straight overhead,
@@ -193,7 +194,7 @@ const KINDS = [
     rock: '#59544c', ice: '#f1f5fa', snow: .6, polar: 1.3, bed: '#c9b783', ground: [SAND, GRASS, DRY],
     sea: 1, deepCol: '#051d44', shallow: '#1b8088',
     tau: [.05, .12, .3], atmo: .36, cover: [.45, .6], cloudCol: '#ffffff',
-    props: [{ mat: TREE, n: 7000, col: '#356b30', r: [1.3, 2.1], h: [4, 9], hn: [.03, .42], wet: .42 }],
+    props: [{ mat: TREE, n: 7000, col: '#456440', alt: '#a8703a', r: [1.3, 2.1], h: [4, 9], hn: [.03, .42], wet: .42 }],
     signal: '#ff6a3d',
   },
   {
@@ -203,7 +204,7 @@ const KINDS = [
     rock: '#5e5a50', ice: '#f1f5fa', snow: .9, polar: .8, bed: '#e6d6a0', ground: [SAND, GRASS, GRASS],
     sea: 1, deepCol: '#03254f', shallow: '#22b8b0',
     tau: [.045, .11, .28], atmo: .36, cover: [.38, .5], cloudCol: '#ffffff',
-    props: [{ mat: TREE, n: 5000, col: '#3a8538', r: [1.3, 2], h: [5, 10], hn: [.04, .6], wet: .3 }],
+    props: [{ mat: TREE, n: 5000, col: '#44724a', alt: '#8c9a50', r: [1.3, 2], h: [5, 10], hn: [.04, .6], wet: .3 }],
     signal: '#ffa53a',
   },
   {
@@ -245,7 +246,7 @@ const KINDS = [
     rock: '#4a4248', ice: '#efe9f0', snow: .68, polar: 1, bed: '#a89a84', ground: [SAND, GRASS, DRY],
     sea: 1, deepCol: '#062a2b', shallow: '#3f8a7e',
     tau: [.07, .09, .17], atmo: .38, cover: [.45, .6], cloudCol: '#f4f0f4',
-    props: [{ mat: TREE, n: 7000, col: '#2c4a3c', r: [1.2, 2], h: [3, 8], hn: [.03, .45], wet: .45, glow: .35, glowCol: '#9ef07c', night: true }],
+    props: [{ mat: TREE, n: 7000, col: '#2c4a3c', alt: '#94582c', r: [1.2, 2], h: [3, 8], hn: [.03, .45], wet: .45, glow: .3, glowCol: '#74d6c4', night: true }],
     signal: '#ffd23f',
   },
   {
@@ -1227,7 +1228,7 @@ function scatter() {
     for (let n = -giants.length; n < count; n++) {
       // centres are uniform over the sphere: cube texels shrink toward the edges, so picking
       // texels uniformly would crowd the props there
-      const [d, r, hh] = n < 0 ? giants[-n - 1] : [onSphere(), rf(P.r[0], P.r[1]), rf(P.h[0], P.h[1])];
+      let [d, r, hh] = n < 0 ? giants[-n - 1] : [onSphere(), rf(P.r[0], P.r[1]), rf(P.h[0], P.h[1])];
       const [f, cu, cv] = cubeUV(d), ci = Math.round(cu), cj = Math.round(cv);
       if (ci < 1 || cj < 1 || ci > S - 2 || cj > S - 2) continue;
       const d0 = faceDir(f, ci, cj), texel = planet.R * len(sub(faceDir(f, ci + 1, cj, dq), d0));   // texel size here, metres
@@ -1236,6 +1237,20 @@ function scatter() {
       const k = cj * S + ci, H = planet.height[f], A = planet.albedo[f], h0 = H[k], hn = h0 / top;
       if (hn < P.hn[0] || hn > P.hn[1] || h0 < .3 || (n >= 0 && (A[k * 4 + 3] || wet[f * S * S + k] / 255 < P.wet))) continue;   // not on top of another
       if ((Math.abs(H[k + 1] - H[k - 1]) + Math.abs(H[k + S] - H[k - S])) / (2 * texel) > 1.4) continue;   // too steep
+      // a fir's size and colour: small at the edge of a wood and tall inside it, some of them young; and here and there
+      // a grove of another colour
+      const seed = (n * 7.31) % 97, part = v => v - Math.floor(v);
+      let alt = 0, tone = c;
+      if (P.mat === TREE) {
+        if (n >= 0) {
+          const inside = smooth(P.wet, P.wet + .14, wet[f * S * S + k] / 255), young = part(n * .5698403) < .16;
+          hh = Math.max(hh * lerp(.6, 1.22, inside) * (.74 + .5 * part(n * .6180339)) * (young ? .55 : 1), 2.4);
+          r = Math.max(r * (.74 + .26 * part(n * .7548777)) * lerp(.85, 1, inside) * (young ? .72 : 1), .75);
+          alt = P.alt ? smooth(.16, .3, noise(d0[0] * planet.R / 75 + 7, d0[1] * planet.R / 75, d0[2] * planet.R / 75)) * (part(n * .8191725) < .86 ? 1 : 0) : 0;
+        }
+        const other = hex(P.alt || P.col);
+        tone = [0, 1, 2].map(q => Math.min(lerp(c[q] ** 2.2, other[q] ** 2.2, alt) * lerp([.85, .95, 1.1][q], [1.15, 1.08, .8][q], part(seed * .618)) * (.85 + .3 * part(seed * .37)), 1) ** (1 / 2.2));
+      }
       for (let j = cj - w; j <= cj + w; j++) for (let i = ci - w; i <= ci + w; i++) {
         const q = j * S + i, dist = len(sub(faceDir(f, i, j, dq), d0)) * planet.R / r;
         if (dist >= 1.4) continue;
@@ -1245,33 +1260,33 @@ function scatter() {
           // do not fade into the ground's colour (trees and rock spires only). It is still ground:
           // paintFace gives it the ground's material, so it is not drawn with boughs or strata.
           if (!A[q * 4 + 3] && (P.mat === TREE || P.mat === SPIRE)) {
-            A[q * 4] = c[0] * 200; A[q * 4 + 1] = c[1] * 200; A[q * 4 + 2] = c[2] * 200; A[q * 4 + 3] = 1;
+            A[q * 4] = tone[0] * 200; A[q * 4 + 1] = tone[1] * 200; A[q * 4 + 2] = tone[2] * 200; A[q * 4 + 3] = 1;
           }
           continue;
         }
         const v = h0 + hh * (P.flat ? smooth(1, .55, dist) : P.mat === TREE ? 1 - dist / .9 : Math.pow(1 - dist, .8));
         if (v <= H[q]) continue;
         H[q] = v;
-        A[q * 4] = c[0] * 255; A[q * 4 + 1] = c[1] * 255; A[q * 4 + 2] = c[2] * 255; A[q * 4 + 3] = 1 + (P.glow || 0) * 254;
+        A[q * 4] = tone[0] * 255; A[q * 4 + 1] = tone[1] * 255; A[q * 4 + 2] = tone[2] * 255; A[q * 4 + 3] = 1 + (P.glow || 0) * 254;
         planet.mat[f][q] = P.mat;
       }
-      if (P.mat === TREE) planet.trees.push({ pos: mul(d0, planet.R + h0), h: hh, r, seed: (n * 7.31) % 97 });
+      if (P.mat === TREE) planet.trees.push({ pos: mul(d0, planet.R + h0), h: hh, r, seed, alt });
       else planet.spikes.push({ pos: mul(d0, planet.R + h0), h: hh, r, flat: !!P.flat });
       if (n < 0) tip = Math.max(tip, h0 + hh);
     }
-    if (P.mat === TREE) { planet.treeCol = linear(c); planet.treeGlow = P.glow || 0; planet.treeGlowCol = linear(hex(P.glowCol || P.col)); planet.treeNight = P.night ? 1 : 0; }
+    if (P.mat === TREE) { planet.treeCol = linear(c); planet.treeAlt = linear(hex(P.alt || P.col)); planet.treeGlow = P.glow || 0; planet.treeGlowCol = linear(hex(P.glowCol || P.col)); planet.treeNight = P.night ? 1 : 0; }
   }
   // A fir's boughs spread wider than its cone, and nobody walks in under them: each tree has a reach,
   // 1.1 m beyond its boughs. Where two reaches would meet, both are drawn in, as far as 0.45 m from the
   // boughs, so there is a way between two trees unless their boughs all but touch.
   const byX = planet.trees.slice().sort((a, b) => a.pos[0] - b.pos[0]);
   byX.forEach((t, i) => {
-    t.reach = t.r * 1.2 + 1.1;
+    t.reach = t.r * 1.5 + 1.1;
     for (const step of [-1, 1]) for (let j = i + step; byX[j] && Math.abs(byX[j].pos[0] - t.pos[0]) < 12; j += step) {
       const o = byX[j];
       if (len(sub(o.pos, t.pos)) > 12) continue;   // near in x only, anywhere round the planet
       const gap = aside(norm(o.pos), t.pos) - (t.r + o.r) * 1.2 - 2.2;
-      if (gap < .5) t.reach = Math.min(t.reach, t.r * 1.2 + 1.1 - Math.min(.65, (.5 - gap) / 2));
+      if (gap < .5) t.reach = Math.min(t.reach, t.r * 1.5 + 1.1 - Math.min(.65, (.5 - gap) / 2));
     }
   });
   planet.top = Math.max(Math.max(top, M.top) + 22, tip + 2);   // tallest prop on the highest ground, or the tip of the tallest giant
@@ -1522,7 +1537,7 @@ uniform vec4 uFind[3], uFindB[3];   // the things to find, the stones first, the
 uniform vec4 uTree[12], uTreeB[12];   // the nearest trees: base position and height; radius and a seed
 uniform int uTreeN;
 uniform vec2 uTreeFade;
-uniform vec3 uTreeCol, uTreeGlowCol;   // the trees' colour, and the colour they glow if they glow
+uniform vec3 uTreeCol, uTreeAlt, uTreeGlowCol;   // the trees' colour, and the colour they glow if they glow
 uniform float uTreeGlow, uTreeNight;   // how much they glow; 1 if only at night
 uniform vec4 uMark;   // where the giants of a grove light the ground round them: its middle, and the cosine of its reach
 uniform vec4 uBeacon[5];
@@ -1864,22 +1879,22 @@ float thing(vec3 q, float what, float more, out float part) {
 // between the tiers. At fade 0 the fir is a small cone hidden inside it, so what shows there is the
 // terrain's own tree, and a tree grows out of it as the fade rises. part is which piece is nearest: 0 the trunk,
 // 1 + i tier i, the middle counted with the tier at its height.
-const float FIR_OUT = 1.2, FIR_PAD = .45;   // the widest the boughs reach: FIR_OUT r + FIR_PAD metres
-float firTiers(float h) { return clamp(floor(h / 1.25), 4., 7.); }
+const float FIR_OUT = 1.5, FIR_PAD = .45;   // the widest the boughs reach: FIR_OUT r + FIR_PAD metres
+float firTiers(float h) { return clamp(floor(h / 1.25), 4., 11.); }
 float fir(vec3 q, float r, float h, float fade, float seed, out float part) {
   float outline = r * FIR_OUT + FIR_PAD, rho = length(q.xz);
   part = 0.;
   // outside the widest tier the distance to it is a safe step, so the exact shape is only worked out close by
   if (rho - outline > .6) return rho - outline;
-  float n = firTiers(h), low = .3 + h * .06, gap = (h * .86 - low) / n, a = rho > 1e-4 ? atan(q.x, q.z) : 0., d = 1e3;
+  float n = firTiers(h), low = .06 + h * .02, gap = (h * .86 - low) / n, a = rho > 1e-4 ? atan(q.x, q.z) : 0., d = 1e3;
   float i0 = clamp(floor((q.y - low) / gap), 0., n - 1.), arms = 7. + floor(mod(seed, 3.));
   for (int j = -1; j <= 1; j++) {
     float i = i0 + float(j);
     if (i < 0. || i > n - 1.) continue;
-    float yb = low + gap * i, E = outline * (1. - yb / h), tall = max(E * .9, gap * 1.7);
-    float tip = .5 + .5 * cos(a * arms + i * 2.4 + seed);
-    tip *= tip * tip;   // the branches reach out to points, with room between them
-    float R = E * (.8 + .2 * tip), y = q.y - yb + .18 * tip * smoothstep(.5, 1., rho / E);
+    float yb = low + gap * i, E = outline * (1. - yb / h) * (i < .5 ? 1. : .86 + .14 * fract(i * .618 + seed * .37)), tall = max(E * .9, gap * 1.7);
+    float turn = a * arms + i * 2.4 + seed, tip = .5 + .5 * cos(turn), arm = mod(floor(turn / 6.2831853 + .5), arms);
+    tip *= tip * tip;   // the branches reach out to points, with room between them, some further than others
+    float R = E * (.72 + .28 * tip * (.4 + .6 * fract(arm * .618 + i * .377 + seed * .73))), y = q.y - yb + (.14 + .05 * (n - i)) * tip * smoothstep(.5, 1., rho / E);
     float dt = sdCappedCone(vec3(q.x, y - tall * .5, q.z), tall * .5, R, R * .05);
     if (dt < d) { d = dt; part = 1. + i; }
   }
@@ -2294,13 +2309,15 @@ vec3 needles(vec3 alb, vec3 n, vec3 up, float mu, vec3 sun, vec3 thru, float tip
   return alb * light + sqrt(alb) * thru * pow(max(dot(rd, uSun), 0.), 3.) * tips * .3;
 }
 
+// (the sun is still up for the clouds when it has set for the land under them: they burn on, orange and then red, until it
+// is well down)
 // (the ring's shadow lies across the cloud tops as it does across the land)
 // (and after sunset the sky's own light where they are, a little of it: their shade is all they show of it, soft)
 vec3 cloudLit(vec3 d) {
   float mu = dusk(dot(d, uSun));
   float thick = cloudAt(normalize(d + uSun * .025));
   vec3 p = d * (uR + uCloud.y);
-  vec3 c = uCloudCol * (uSunCol * sunTint(mu, .7) * smoothstep(-.12, .2, mu) * mix(1., .4, thick) * sunShows(p) * ringShade(p)
+  vec3 c = uCloudCol * (uSunCol * sunTint(mu, .7) * smoothstep(-.2, .02, mu) * mix(1., .4, thick) * sunShows(p) * ringShade(p)
                       + skyCol() * smoothstep(-.3, .2, mu) * .15 + .01);
   if (uTwilight.x > 0.) c += uCloudCol * duskAt(p) * .3;
   if (uMoon.w > 0.) c += uCloudCol * moonlight(d, normalize(uMoon.xyz - p)) * mix(.14, .05, thick);
@@ -2797,6 +2814,16 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
     dusky = duskLight(duskSky, d, n);
     amb += dusky;
   }
+  // tussocks, as far off as the picture can show them, by their sunny sides and their shady ones
+  if (!sea && (mat == ${GRASS}. || mat == ${DRY}.) && F < 2.8) {
+    vec3 q = p * 1.1;
+    n = normalize(n + (vec3(n3(q), n3(q + 13.), n3(q + 29.)) - .5) * .6 * fine(F, 1.4));
+  } else if (!sea && (mat == ${SAND}. || mat == ${SNOW}.) && F < 3.) {
+    // and the ripples the wind leaves in sand and snow, that wander and run out
+    vec3 lies = vec3(.954, -.3, 0.), along = normalize(lies - d * dot(d, lies) + 1e-4);
+    float w = dot(p, lies) * 4.2 + 9. * n3(p * .16) + 2.6 * n3(p * .6 + 5.);
+    n = normalize(n - along * cos(w) * .26 * smoothstep(.34, .6, n3(p * .11 + 21.)) * smoothstep(.9, .97, dot(n, d)) * fine(F, 1.1));
+  }
   float ndl = max(dot(n, uSun), 0.), vis = 1.;
   if (ndl > 0.) vis = shadow(p + n * .3, uSun);
   if (ndl > 0. || sea) vis *= skyShade(p) * stoneShade(p, uSun);   // a face turned from the sun has no use for it
@@ -2804,6 +2831,8 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
   if (ndl > 0. || sea) vis *= sleeperShade(p, uSun);
 #endif
   vec3 sun = uSunCol * sunTint(mu, 1.5) * vis;
+  // (what is in shade has the light of the whole sky over it, and what the sunlit land about it throws up: by day no hillside is black)
+  if (!sea) amb += mix(skyLit, vec3(dot(skyLit, LUMA)), .4) * (.24 + .12 * dot(n, d)) * (1. - smoothstep(.05, .5, dot(sun, LUMA) * ndl));
   vec3 light = sun * ndl + amb;
   // The ship's engine, burning while it is in the air by itself, lights the ground under it once it gets dark,
   // as the headlamp does: by day the sun drowns it. It is a throttled engine and no searchlight, so what it
@@ -2837,6 +2866,12 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
     // (not on a crystal within ten metres, where its glow is drawn darker and no longer drowns it: a crystal is
     // clear, and the mottling's grain would crawl over its faces as you walk)
     alb *= mix(1., .55 + .9 * det, (1. - smoothstep(3., 6., l)) * fine(F, 1.5 * Fd) * (mat == ${CRYSTAL}. ? smoothstep(3., 11., t) : 1.));
+    // grass and dry ground are worn thin in patches some metres across, and grown thick in others
+    if (mat == ${GRASS}. || mat == ${DRY}.) {
+      float lies = n3(p * .17 + 3.1) * .65 + n3(p * .52 + 9.7) * .35, shows = fine(F, 3.5);
+      alb = mix(alb, alb * vec3(.92, .72, .5), smoothstep(.53, .66, lies) * shows * .85);
+      alb *= mix(vec3(1.), vec3(.62, .8, .58), smoothstep(.47, .34, lies) * shows * .8);
+    }
     // round the wreck (the second of the things to find) the ground is scorched: black under it, dying away
     // raggedly over a few metres
     float burnt = length(p - uFind[1].xyz);
@@ -2855,7 +2890,7 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
     // all, and it would be drawn as a wall of #. The ground at its foot has some of its colour and glow, by the
     // filtering of the maps, and is drawn darker by as much as it has, or it stands out as a bright wedge.
     float dim = 1.;
-    if (mat == ${CRYSTAL}.) em *= mix(1., .35 + .9 * abs(dot(n, normalize(vec3(.4, .8, .45)))), fine(F, 1.5));
+    if (mat == ${CRYSTAL}.) em *= mix(1., .3, day) * mix(1., .35 + .9 * abs(dot(n, normalize(vec3(.4, .8, .45)))), fine(F, 1.5));
     if (t < 11. && (mat == ${CRYSTAL}. || (em > 0. && byCrystal(d)))) {
       dim = mix(1., mix(.3, 1., smoothstep(3., 11., t)), mat == ${CRYSTAL}. ? 1. : min(al.a / .25, 1.));
       em *= dim;
@@ -3310,7 +3345,7 @@ bool trees(vec3 ro, vec3 rd, inout float tEnd, out vec3 col) {
     vec3 up = normalize(tr.xyz), o = ro - tr.xyz;
     float fade = 1. - smoothstep(uTreeFade.x, uTreeFade.y, length(o));
     if (fade <= 0.) continue;
-    vec2 b = sphere(o - up * (h * .5), rd, length(vec2(h * .56, r * 1.3 + .6)));
+    vec2 b = sphere(o - up * (h * .5), rd, length(vec2(h * .56, r * 1.6 + .6)));
     if (b.y <= 0. || b.x >= tEnd) continue;
     vec3 ax = normalize(cross(up, abs(up.y) < .9 ? vec3(0., 1., 0.) : vec3(1., 0., 0.))), az = cross(ax, up);
     vec3 lo = vec3(dot(o, ax), dot(o, up), dot(o, az)), ld = vec3(dot(rd, ax), dot(rd, up), dot(rd, az));
@@ -3336,7 +3371,8 @@ bool trees(vec3 ro, vec3 rd, inout float tEnd, out vec3 col) {
     vec3 n = nl.x * ax + nl.y * up + nl.z * az;
     float mu = dot(up, uSun), day = smoothstep(-.25, .25, mu);
     // how far out on its tier the point is: 1 at the ends of the branches, 0 in the dark middle of the tree
-    float tips = smoothstep(.72, .97, length(q.xz) / ((r * FIR_OUT + FIR_PAD) * max(1. - q.y / h, .05)));
+    float own = part > 1.5 ? .86 + .14 * fract((part - 1.) * .618 + seed * .37) : 1.;   // (as wide as its own tier is)
+    float tips = smoothstep(.62, .9, length(q.xz) / ((r * FIR_OUT + FIR_PAD) * own * max(1. - q.y / h, .05)));
     vec3 sunC = uSunCol * sunTint(mu, 1.5) * skyShade(p) * (1. - uTreeB[i].z);   // (z: what of it the sleeper keeps off)
     // The sun on a bough, and the sun that comes through one: the light that shines through is seen at the
     // edges of the tree against the sun, where the boughs are turned sideways to it and their shadow test
@@ -3345,8 +3381,12 @@ bool trees(vec3 ro, vec3 rd, inout float tEnd, out vec3 col) {
     // A little variety from tree to tree; the ends of the branches lighter and yellower; clumps of needles,
     // which fade out as the tree gets further off before they are as small as a character.
     float F = ts * uPix * 8.;
-    vec3 alb = uTreeCol * mix(vec3(.85, .95, 1.1), vec3(1.15, 1.08, .8), fract(seed * .618)) * (.85 + .3 * fract(seed * .37))
-             * mix(.35, 2., tips) * mix(vec3(1.), vec3(1.15, 1.1, .75), tips) * mix(1., .7 + .6 * n3(q * 2.2 + seed), fine(F, .45));
+    // (the needles lie along the boughs, in sprays that run out from the trunk and down, each tier's its own)
+    vec3 lie = vec3(q.xz / max(length(q.xz), .01) * 13., q.y * 1.3 + seed + part * 4.7).xzy;
+    float spray = mix(n3(lie), n3(lie * vec3(3.1, 3.7, 3.1) + 5.), .2 + .45 * fine(F, .12));
+    n = normalize(n + (up * .4 + ax * (n3(lie + 9.) - .5) * 2. + az * (n3(lie + 17.) - .5) * 2.) * fine(F, .35));
+    vec3 alb = mix(uTreeCol, uTreeAlt, uTreeB[i].w) * mix(vec3(.85, .95, 1.1), vec3(1.15, 1.08, .8), fract(seed * .618)) * (.85 + .3 * fract(seed * .37))
+             * mix(.24, 1.75, tips) * mix(vec3(1.), vec3(1.15, 1.1, .75), tips) * mix(1., .5 + smoothstep(.3, .7, spray), fine(F, .35));
     // A glowing tree glows most at the ends of its branches; some glow only at night, in a colour of their
     // own. Within a few metres the glow draws back to the very ends and the tree leaves the bloom: the glow
     // of a whole tree at arm's length is a wall of light, and its tiers and dark middle do not read.
@@ -3356,12 +3396,12 @@ bool trees(vec3 ro, vec3 rd, inout float tEnd, out vec3 col) {
                                    : alb * vec3(1.5, 1.4, 1.15) * (1. - day) * max(dot(n, -rd), 0.) / (1. + ts * ts / 250.);
     col = needles(alb, n, up, mu, sun, sun, tips, rd, uTwilight.x > 0. ? duskLight(twEye, up, n) : vec3(0.))
         + lamped
-        + (uTreeNight > .5 ? uTreeGlowCol * smoothstep(-.05, -.3, mu) * (.4 + .6 * tips) : alb) * uTreeGlow * 3.2 * mix(.25 + 1.5 * tips, 1.2 * tips * tips, near);
-    glow = uTreeGlow * (.25 + .75 * tips) * (uTreeNight > .5 ? smoothstep(-.05, -.3, mu) : 1.) * (1. - near);
+        + (uTreeNight > .5 ? uTreeGlowCol * smoothstep(-.05, -.3, mu) * (.03 + .97 * tips * tips * n3(q * 3.1 + seed)) : alb) * uTreeGlow * 3.2 * mix(.25 + 1.5 * tips, 1.2 * tips * tips, near);
+    glow = uTreeGlow * (uTreeNight > .5 ? .7 * tips : .25 + .75 * tips) * (uTreeNight > .5 ? smoothstep(-.05, -.3, mu) : 1.) * (1. - near);
     byMoon(moonSeen(alb) * (.4 + .6 * tips), p, up, n, true);
     tEnd = ts;
     mat = ${TREE}.;
-    pid = 7. + float(i) * 8. + part;   // which tree, and which of its tiers
+    pid = 7. + float(i) * 8. + (part > .5 ? 1. + mod(part - 1., 7.) : 0.);   // which tree, and which of its tiers
     found = true;
   }
 
@@ -3559,10 +3599,10 @@ void pour(vec3 ro, vec3 rd, float tEnd, inout vec3 col, inout vec3 st, inout vec
     float b = dot(rd, u), d = dot(rd, o), e = dot(u, o), den = max(1. - b * b, 1e-3), s = (e - b * d) / den, t = b * s - d;
     if (s < 0. || t < 0. || t > tEnd + 1.) continue;
     vec3 off = o + rd * t - u * s;
-    float side = dot(off, normalize(cross(rd, u))), wide = max(w * (1. + s * .02), uPix * t * 1.6), x = abs(side) / wide;
+    float side = dot(off, normalize(cross(rd, u))), wide = max(w * (1. + s * .05), uPix * t * 1.6), x = abs(side) / wide;
     if (x > 1.) continue;
-    float when = uTime - sqrt(2. * s / 7.), n = n3(vec3(when * 5., side * 1.3 + 7. * float(i), float(i) * 3.)) * .6 + n3(vec3(when * 13., side * 3., 5.)) * .4;
-    float a = smoothstep(1., .35, x) * smoothstep(.25 + .006 * s, .55 + .004 * s, n + .25 * (1. - x)) * .95;
+    float when = uTime - sqrt(2. * s / 7.), n = n3(vec3(when * 3., side / wide * 5. + 7. * float(i), float(i) * 3.)) * .6 + n3(vec3(when * 8., side / wide * 11., 5.)) * .4;
+    float a = smoothstep(1., .3, x) * smoothstep(.2, .7, n + .35 - x * .3 - s * .014) * .9;
     vec3 up = -u;
     float mu = dot(up, uSun), day = smoothstep(-.25, .25, mu);
     col = mix(col, uFallC * (uSunCol * sunTint(mu, 1.5) * smoothstep(-.05, .2, mu) * .55 + skyCol() * day * .45 + .02), a);
@@ -3720,17 +3760,19 @@ void main() {
     if (ringA > .3) mat = ${RING}.;
   }
 
-  float tAir = tEnd * (pid > 199.5 && pid < 220. ? .55 : 1.), clear = 1., fog = 1.;   // clear: how much of what is above the clouds they let through; fog: the cloud round the eye
+  // (over: how much of the sky the clouds seen from under them hide, and with it the air beyond them)
+  float over = 0., tAir = (high ? min(tEnd, sphere(ro, rd, uR + uAtmo).y) : tEnd) * (pid > 199.5 && pid < 220. ? .55 : 1.), clear = 1., fog = 1.;   // clear: how much of what is above the clouds they let through; fog: the cloud round the eye
   if (uCloud.w > 0.) {
     vec2 s = sphere(ro, rd, uR + uCloud.y);
     for (int i = 0; i < 2; i++) {
       float tc = i == 0 ? s.y : s.x;
       if (tc <= 0. || tc >= tEnd) continue;
       vec3 d = normalize(ro + rd * tc);
-      float a = cloudAt(d) * uCloud.w * smoothstep(0., 3., tc);
+      // (a cloud is deep: what stands only a little way up into it is seen through some of it, with no line where it goes in)
+      float a = cloudAt(d) * uCloud.w * smoothstep(0., 3., tc) * smoothstep(0., 45., tEnd - tc);
       if (a < .002) continue;   // clear sky here: nothing to light
       col = mix(col, cloudLit(d), a);
-      tAir = mix(tAir, tc, a);
+      if (high || tEnd < 9e4) tAir = mix(tAir, tc, a); else over = a;
       glow *= 1. - a;
       st *= 1. - a;
       mt *= 1. - a;
@@ -3766,7 +3808,8 @@ void main() {
   vec3 tr;
   float halo = dot(col, vec3(1.));   // the sun's glow, where the ray is in open space
   vec3 sc = atmosphere(ro, rd, tAir, tr);
-  { vec3 u0 = normalize(ro); float day = smoothstep(-.02, .3, dot(u0, uSun)), low = exp(-max(dot(rd, u0), 0.) * 3.2); sc *= mix(vec3(1.), vec3(2.3, 2.0, 1.6), low * day); }
+  if (over > 0.) { over *= exp(-4. * uCloud.y / uAtmo); sc *= 1. - over; tr = pow(tr, vec3(1. - over)); }
+  { vec3 u0 = normalize(ro); float day = smoothstep(-.02, .3, dot(u0, uSun)), low = exp(-max(dot(rd, u0), 0.) * 3.2); sc *= mix(vec3(1.), vec3(1.6, 1.5, 1.32), low * day * smoothstep(60., 420., tAir)); }
   // stars, meteors and the aurora are lost in a daylit sky
   float dark = clamp(1. - dot(sc, vec3(4.)), 0., 1.);
   au *= dark * tr;
@@ -3869,6 +3912,8 @@ uniform int uCount;
 uniform float uInk;
 uniform float uBack[${RAMPS.length}], uGain[${RAMPS.length}], uLift[${RAMPS.length}];
 uniform sampler2D uFlakes;   // a snowflake in the cell: how bright, how far (as the info buffer has it), how far up the cell, whether near
+uniform int uLeafy[15];      // what grows underfoot: its characters
+uniform vec3 uHues[6];       // and its colours; and the signals'
 uniform ivec3 uBirdChars;   // a bird: its wings down, level and up
 uniform ivec3 uFlakeChars;   // the characters it is drawn with: a mark at the top of the cell, a star, a mark at the bottom
 uniform vec2 uTreeFade;      // where the firs drawn in full go over into the plain cones the land holds for them, metres
@@ -4225,10 +4270,14 @@ void main() {
   // through it
   vec4 fl = texelFetch(uFlakes, ivec2(cell), 0);
   float spark = 0.;
-  if (fl.r > 0. && fl.g < nearest) {
+  if (fl.a > .1 && fl.a < .2 && fl.g < nearest) {
+    glyph = uLeafy[int(fl.b * 255. + .5)];
+    // (against the sky it is lit no more than the sky lights it from behind)
+    fg = min(uHues[int(fl.r * 255. - .5)] * (.03 + (m == ${SKY} || m == ${CLOUD} ? .42 : 1.75) * dot(avg, vec3(.299, .587, .114))) * mix(.45, 1.25, (fl.a * 255. - 28.) / 20.), 1.);
+  } else if (fl.r > 0. && fl.g < nearest) {
     glyph = fl.a > .8 ? uFlakeChars.y : fl.a > .5 ? (fl.r > .5 ? uFlakeChars.y : uFlakeChars.x) : fl.a > .2 ? uBirdChars[int(fl.b * 255. + .5)] : fl.b > .5 ? uFlakeChars.x : uFlakeChars.z;
     spark = fl.a > .5 && fl.a < .8 ? fl.r : 0.;   // (a firefly)
-    fg = (spark > 0. ? vec3(1., .92, .42) : vec3(.86, .9, 1.)) * fl.r;
+    fg = (spark > 0. ? fl.b > .5 ? uHues[5] : vec3(1., .92, .42) : vec3(.86, .9, 1.)) * fl.r;
   }
 
   o0 = vec4(fg, float(glyph) / 255.);
@@ -4354,23 +4403,14 @@ void main() {
   }
   if (uRaw > .5) { o = vec4(textureLod(uScene, uv, 0.).rgb * (1. - over.a) + over.rgb, 1.); return; }
   vec4 a = texelFetch(uC0, ci, 0);
-  // the colour behind the characters is blended between cell centres, so it has no steps (and its alpha, the cell's own,
-  // is what the ink is divided by: CELLS. It is never under .5 there, and before the first cells are drawn it is 0)
-  // (but not across the edge of a thing: there it is the scene's own picture, so the edge is as sharp as that is)
-  vec3 behind = textureLod(uC1, uv, 0.).rgb;
-  {
-    ivec2 size = textureSize(uInfo, 0), per = size / ivec2(uGrid), at = ivec2(uv * vec2(size));
-    vec2 g = uv * uGrid - .5, w = fract(g);
-    float z = -120. * log(max(1. - texelFetch(uInfo, at, 0).b, .002)), off = 0.;
-    for (int i = 0; i < 4; i++) {
-      ivec2 n = clamp(ivec2(floor(g)) + ivec2(i & 1, i >> 1), ivec2(0), ivec2(uGrid) - 1);
-      for (int k = 0; k < 2; k++) {
-        float zn = -120. * log(max(1. - texelFetch(uInfo, n * per + ivec2(per.x / 2, k == 0 ? per.y / 6 : per.y - 1 - per.y / 6), 0).b, .002));
-        off = max(off, step(.22 * min(z, zn) + .5, abs(z - zn)));
-      }
-    }
-    if (off > 0.) behind = textureLod(uScene, uv, 0.).rgb * (texelFetch(uInfo, at, 0).r * 255. < 2.5 ? .93 : .84);
-  }
+  // Behind the characters is the scene's own picture, a little darker, so the edge of a thing is as sharp as it is there and
+  // the ground moves under them as it does there, not cell by cell. (In empty space it is no lighter than the cell pass has
+  // it: a star stays the one character. The alpha of that pass is what the ink is divided by: never under .5 there, and
+  // before the first cells are drawn it is 0)
+  int m = int(texelFetch(uInfo, ivec2(uv * vec2(textureSize(uInfo, 0))), 0).r * 255. + .5);
+  vec3 behind = textureLod(uScene, uv, 0.).rgb;
+  behind *= (m < 3 ? .93 : m == ${LAVA} || m == ${ROCK} ? mix(.84, .5, smoothstep(.3, .62, behind.r - behind.b)) : m == ${CRYSTAL} ? .62 : m == ${FOAM} ? .72 : .84);
+  if (m == ${VOID}) behind = min(behind, textureLod(uC1, uv, 0.).rgb);
   vec3 col = mix(behind, a.rgb, min(ink(uAtlas, int(a.a * 255. + .5), f) / max(texelFetch(uC1, ci, 0).a, .5), 1.));
   // light spilling from what glows. It levels off, so it cannot push a cell to plain white and hide its character.
   // The glow is held on square texels smaller than a cell, so each level is read as much further up as keeps
@@ -4445,7 +4485,7 @@ layout(location = 5) in vec4 aGround;   // the ground under it: which way that f
 uniform vec3 uFwd, uRight, uUp, uSun;
 uniform vec2 uFov;
 uniform int uPass;
-out vec3 vAt, vFace;
+out vec3 vAt, vFace, vOn;
 flat out vec4 vCoat, vLit;
 void main() {
   vec3 y = aTo.xyz - aFrom.xyz;
@@ -4453,6 +4493,7 @@ void main() {
   y = l > 1e-3 ? y / l : aGround.xyz;
   vec3 x = normalize(cross(y, abs(y.y) < .9 ? vec3(0., 1., 0.) : vec3(1., 0., 0.)));
   vFace = x * aBall.x + y * aBall.y + cross(x, y) * aBall.z;
+  vOn = aBall.xyz * mix(aFrom.w, aTo.w, aBall.w) + vec3(0., l * aBall.w, 0.);   // where on the piece this is, m
   vAt = aBall.w > .5 ? aTo.xyz + vFace * aTo.w : aFrom.xyz + vFace * aFrom.w;
   if (uPass == 0) {
     // its shadow: every point of it moved along the sunlight to the ground it stands on. A sun lower than 14 degrees over
@@ -4475,9 +4516,17 @@ uniform int uPass;             // 0 its shadow, 1 its colour, 2 what the cell pa
 uniform vec3 uPos, uSun, uSunL, uSkyL, uBounce, uMoonL, uMoonD;   // the light: the sun's, the sky's, the ground's, the moon's, and where the moon is
 uniform vec4 uTwilight;
 uniform float uMoonUp, uDark, uHaze, uShade;
-in vec3 vAt, vFace;
+in vec3 vAt, vFace, vOn;
 flat in vec4 vCoat, vLit;
 out vec4 o;
+float speck(vec3 p) { p = fract(p * vec3(.1031, .1030, .0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
+float mottle(vec3 p) {
+  vec3 i = floor(p), f = p - i;
+  f *= f * (3. - 2. * f);
+  vec2 e = vec2(0., 1.);
+  return mix(mix(mix(speck(i), speck(i + e.yxx), f.x), mix(speck(i + e.xyx), speck(i + e.yyx), f.x), f.y),
+             mix(mix(speck(i + e.xxy), speck(i + e.yxy), f.x), mix(speck(i + e.xyy), speck(i + e.yyy), f.x), f.y), f.z);
+}
 // the headlamp, as SCENE has it
 float lamp(float dark, float t) {
   float open = 1. - uTwilight.z, night = mix(1. / (1. + t * t / 250.), ${MOON_LAMP.toFixed(2)} / (1. + t * t * ${MOON_REACH.toFixed(1)} / 250.), uMoonUp);
@@ -4497,9 +4546,15 @@ void main() {
   }
   if (uPass == 2) { o = vec4(vLit.z / 255., clamp(vLit.y, 0., 1.), 1. - exp(-t / 120.), vCoat.a / 255.); return; }
   vec3 rd = vAt / t, n = normalize(vFace), d = normalize(uPos + vAt);
-  vec3 light = uSunL * vLit.x * max(dot(n, uSun) * .78 + .22, 0.) + uSkyL * (.95 + .4 * dot(n, d)) + uBounce * vLit.x * (.5 - .5 * dot(n, d))
-             + uMoonL * max(dot(n, uMoonD), 0.) + vec3(1.5, 1.4, 1.15) * max(dot(n, -rd), 0.) * lamp(uDark, t);
-  vec3 col = vCoat.rgb * (light + vLit.y * 6.);
+  vec3 light = uSunL * vLit.x * max(dot(n, uSun) * .78 + .22, 0.) + uSkyL * (.95 + .4 * dot(n, d)) * (2. - vLit.x) + uBounce * vLit.x * (.5 - .5 * dot(n, d))
+             + uMoonL * max(dot(n, uMoonD), 0.) + vec3(1.5, 1.4, 1.15) * max(dot(n, -rd), 0.) * lamp(uDark, t) * (vCoat.a < 253.5 ? 1. : .22);   // (your own lamp lights what is before you)
+  vec3 coat = vCoat.rgb;
+  if (vCoat.a < 253.5) {
+    coat *= .8 + .4 * mottle(vOn * 3.4 + vCoat.a);
+    coat = mix(coat, coat * .3 + vec3(.66, .56, .4), vLit.w * smoothstep(.1, -.7, dot(n, d)));
+    light += uSunL * vLit.x * pow(1. - max(dot(n, -rd), 0.), 3.) * smoothstep(.1, 1., dot(rd, uSun)) * 1.6;
+  }
+  vec3 col = coat * (light + vLit.y * 6.);
   o = vec4(pow(1. - exp(-col * 1.3), vec3(.4545)), exp(-t * uHaze));
 }`;
 // the ball every piece is drawn from: two half balls, one for either end, with the band between them
@@ -4561,13 +4616,15 @@ float lamp(float dark, float t) {
 }
 void main() {
   float t = length(vAt), x = vWay.x * vWay.w, s = vWay.y, white = vWay.z;
-  gl_FragDepth = t / (t + 60.);
+  // (a fall is let through the ground close before it: the maps cannot hold a wall as steep as the one it falls from)
+  float near = max(t - 1.8 * smoothstep(.6, 1., white), .5 * t);
+  gl_FragDepth = near / (near + 60.);
   // (its edges are ragged, and more so where it falls)
   if (abs(vWay.x) > 1. - .3 * n3(vec3(s * mix(.9, .3, white), vWay.x * 2., 3.)) * (1. - .3 * white)) discard;
-  float calm = n3(vec3(x * 1.7, s * .8 - uRun.x, 1.)), a = n3(vec3(x * 2.3, s * .42 - uRun.y, 7.)), b = n3(vec3(x * 5., s * .85 - uRun.z, 11.));
+  float calm = n3(vec3(x * 4.6, s * .45 - uRun.x, 1.)) * .7 + n3(vec3(x * 1.3, s * .22 - uRun.x * .5, 5.)) * .45, a = n3(vec3(x * 2.3, s * .42 - uRun.y, 7.)), b = n3(vec3(x * 5., s * .85 - uRun.z, 11.));
   float foam = mix(smoothstep(.72, .82, calm) * .7, smoothstep(.12, .5, a * .6 + b * .4), white);
   foam = max(foam, smoothstep(.8, 1., abs(vWay.x)) * .25 * (1. - white));
-  if (uPass == 2) { o = vec4((white > .42 ? ${SPIRE}. : foam > .5 ? ${FOAM}. : ${WATER}.) / 255., 0., 1. - exp(-t / 120.), 0.); return; }
+  if (uPass == 2) { o = vec4((white > .42 ? ${AURORA}. : foam > .5 ? ${FOAM}. : ${WATER}.) / 255., 0., 1. - exp(-t / 120.), 0.); return; }
   vec3 rd = vAt / t, d = normalize(uPos + vAt), n = normalize(d + (vec3(calm, a, b) - .5) * .5);
   float sheen = .05 + .75 * pow(1. - max(dot(-rd, n), 0.), 4.), spark = pow(max(dot(reflect(rd, n), uSun), 0.), 40.) * vSun;
   vec3 light = uSunL * vSun * max(dot(d, uSun), 0.) + uSkyL + uMoonL * max(dot(d, uMoonD), 0.) + vec3(1.5, 1.4, 1.15) * lamp(uDark, t) * .7;
@@ -4653,6 +4710,23 @@ gl.bindBuffer(gl.ARRAY_BUFFER, streamShapes.points);
 gl.bindVertexArray(lifeShapes.quad);
 }
 
+// what `cut` names of the maps, put on the GPU: of each face the smallest rectangle that holds it
+function patchPlanet(cut) {
+  const boxes = new Map();
+  for (const id of cut.keys()) {
+    const f = Math.floor(id / (S * S)), i = id % S, j = Math.floor(id % (S * S) / S), b = boxes.get(f) || [S, S, 0, 0];
+    boxes.set(f, [Math.min(b[0], Math.max(i - 1, 0)), Math.min(b[1], Math.max(j - 1, 0)), Math.max(b[2], Math.min(i + 1, S - 1)), Math.max(b[3], Math.min(j + 1, S - 1))]);
+  }
+  for (const [unit, faces, n, format, type] of [[0, planet.height, 1, gl.RED, gl.FLOAT], [1, planet.normal, 4, gl.RGBA, gl.UNSIGNED_BYTE], [2, planet.albedo, 4, gl.RGBA, gl.UNSIGNED_BYTE], [11, planet.mat, 1, gl.RED, gl.UNSIGNED_BYTE]]) {
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    for (const [f, [i0, j0, i1, j1]] of boxes) {
+      const w = i1 - i0 + 1, h = j1 - j0 + 1, part = new faces[f].constructor(w * h * n);
+      for (let j = 0; j < h; j++) part.set(faces[f].subarray(((j0 + j) * S + i0) * n, ((j0 + j) * S + i0 + w) * n), j * w * n);
+      gl.texSubImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X + f, 0, i0, j0, w, h, format, type, part);
+    }
+    if (n === 4) gl.generateMipmap(gl.TEXTURE_CUBE_MAP);
+  }
+}
 function uploadPlanet() {
   const cube = (unit, faces, internal, format, type, mips, size = S) => {
     gl.activeTexture(gl.TEXTURE0 + unit);
@@ -4683,7 +4757,7 @@ const EDGES = '_/\\|()\'",.^-~';
 // of the cell, only outlines may use, or every edge on the land could take a bracket.
 const LINES = '[|]_/\\';
 const PLAIN = [...new Set(RAMPS.slice(0, BEAST).join('') + EDGES + LINES)].join('');   // all but the animals'
-const GLYPHS = [...new Set(PLAIN + RAMPS[BEAST] + 'v')].join('');
+const GLYPHS = [...new Set(PLAIN + RAMPS[BEAST] + 'v"oyYx')].join('');
 const FONT = GLYPHS + Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i)).filter(c => !GLYPHS.includes(c)).join('');
 // The glyphs are chosen by how much ink they have, so the font decides the picture: it is drawn in the
 // one embedded in the page, the one it was made in, and in the system's own only if that will not load.
@@ -4756,7 +4830,8 @@ function buildAtlas() {
     // and shade show as - ~ =. Its white water, which is all light, is scaled against its own heaviest mark, so it
     // is drawn in flecks, ' mostly and : where it is brightest (or fills the cell: CELLS), rather than as a field of :.
     const heavy = [...chars].map(c => mean[GLYPHS.indexOf(c)]).sort((a, b) => b - a);
-    const top = m === WATER ? heavy[0] + heavy[1] : m === FOAM ? heavy[0] : view.ink;
+    // The land is scaled against its own heaviest mark too, or in the sun it would all be that mark, an even field of it.
+    const top = m === WATER ? heavy[0] + heavy[1] : m === FOAM ? heavy[0] : m >= SAND && m <= SNOW || m === ICE ? 1.2 * heavy[0] : view.ink;
     for (let level = 0; level < 16; level++) {
       const want = level / 15 * top;
       let best = GLYPHS.indexOf(chars[0]);   // (the lightest a material has: the white water has no blank)
@@ -4839,6 +4914,7 @@ function resize() {
   gl.generateMipmap(gl.TEXTURE_2D);
   buildAtlas();
   padRows();
+  menu.dirty = true;
 }
 
 // ---- game
@@ -4858,7 +4934,7 @@ const me = { dir: [0, 1, 0], h: 0, fwd: [1, 0, 0], pitch: 0, vr: 0, lean: [0, 0,
 const look = { x: 0, y: 0 }, stick = { x: 0, y: 0 };
 const keys = new Set();
 const held = k => (keys.has(k) ? 1 : 0);
-const ui = { note: '', msg: '', until: 0, minor: false, held: null, help: false, helped: false, chart: false, journal: false, told: false, stats: false, leave: -1, padRow: 1e9, padTop: 2 };
+const ui = { note: '', msg: '', until: 0, minor: false, held: null, help: false, helped: false, chart: false, journal: false, told: false, tell: 1e9, stats: false, leave: -1, padRow: 1e9, padTop: 2 };
 
 // What has been found is kept in the browser, by seed, so a planet you come back to is as you left it:
 // one character for each signal, a dot, one for each of the other things, a dot and whether you have stood
@@ -4879,11 +4955,11 @@ recall();
 function keep() {
   if (planet.visit) return;   // (wakeVisit())
   recall();   // another tab may have found something since, on another planet or on this one
-  const [sig = '', fnd = '', stood = ''] = typeof kept[planet.seed] === 'string' ? kept[planet.seed].split('|')[0].split('.') : [];
+  const [sig = '', fnd = '', stood = '', , lay = ''] = typeof kept[planet.seed] === 'string' ? kept[planet.seed].split('|')[0].split('.') : [];
   const marks = (list, old) => list.map((x, i) => (x.got || old[i] === '1' ? 1 : 0)).join('');
   // (signals read in another tab meanwhile were read when this one cannot say)
   const read = marks(planet.beacons, sig), n = read.split('1').length - 1, order = planet.order.length === n ? planet.order : Array(n).fill(null);
-  kept[planet.seed] = [`${read}.${marks(planet.finds, fnd)}.${planet.mark.got || stood === '1' ? 1 : 0}.${order.map(i => (i === null ? '-' : i)).join('')}${planet.hill ? `.${hillCode(planet.hill)}` : ''}`,
+  kept[planet.seed] = [`${read}.${marks(planet.finds, fnd)}.${planet.mark.got || stood === '1' ? 1 : 0}.${order.map(i => (i === null ? '-' : i)).join('')}${planet.hill ? `.${hillCode(planet.hill)}` : lay ? `.${lay}` : ''}`,
     planet.name, planet.K.label, Math.floor(Date.now() / 1000)].join('|');
   try { localStorage.setItem('planet.txt', JSON.stringify(kept)); } catch (e) { /* no storage */ }
 }
@@ -4991,13 +5067,127 @@ function snowStep(dt) {
     if (wx !== x || wy !== y || wz !== z) for (let c = 0; c < 3; c++) flakes[k + c] = cam.pos[c] + e[c] * wx + g[c] * wy + up[c] * wz;
   }
 }
+// ---- what grows underfoot
+// Grass in tufts, flowers in drifts of a kind, reeds along the streams, shells by the sea, dry stalks and stones where little
+// grows. Each stands at a place of its own, two at most to a texel of the maps, worked out from where that is, so it is there
+// again when you come back to it. They are drawn as characters laid over the picture (snowCells()), hidden by whatever is in
+// front of them and lit as the ground behind them is (CELLS). Far off a tuft is one mark; near by it is a few blades, each a
+// line of strokes, that lean over as the wind goes by.
+const LEAFY = "\"',|/\\*ovYy.x@:";   // the characters they are made of
+const HUES = {   // the grass, the grass gone to straw, and the flowers: three kinds to a world
+  temperate: ['#a9d15a', '#dcc67c', '#ffffff', '#ffd95e', '#ffa7ae'],
+  ocean: ['#9be36c', '#e6d58a', '#fff3f7', '#ff8fb8', '#ffb347'],
+  overgrown: ['#a7b765', '#c99652', '#e9a8ff', '#c7b8ff', '#ffe08a'],
+  arid: ['#b8925a', '#8d6236', '#ffd9a0', '#ff9a5c', '#f4e3c2'],
+  frozen: ['#6f7f86', '#8a7a62', '#4e6472', '#a9c4d2', '#6f7f86'],
+  molten: ['#6a5a55', '#8a6a58', '#ff7a2a', '#5a4a48', '#ff9a4a'],
+  airless: ['#8f8a82', '#6d6862', '#b9b2a6', '#77716a', '#8f8a82'],
+};
+const PLANTS_OUT = 19, MARKS = 9000;
+const plants = { of: null, at: null, known: new Map(), more: false, list: [], marks: new Float32Array(MARKS * 5), n: 0 };
+// a number of its own for each texel, and as many more as it needs
+const lot = (key, n) => { let h = Math.imul(key ^ Math.imul(n + 1, 0x9E3779B1), 0x85EBCA6B); h = Math.imul(h ^ h >>> 13, 0xC2B2AE35); return ((h ^ h >>> 16) >>> 0) / 4294967296; };
+// what stands at place n of texel (i, j) of face f, if anything does
+function sprout(f, i, j, n) {
+  const p = planet, key = (f * S + j) * S + i, u = k => lot(key, n * 16 + k), d = faceDir(f, i + u(1) - .5, j + u(2) - .5), m = matAt(d), h = heightAt(d), world = p.K.label, R = p.R;
+  if (p.sea && h < .25 || solidGround(m)) return null;
+  // (the texels are smaller toward the corners of a face: as many plants to a square metre there as in the middle)
+  const s = (2 * i + 1) / S - 1, t = (2 * j + 1) / S - 1, v = u(3) * (1 + s * s + t * t) ** 1.5, size = .7 + .6 * u(4), thing = (kind, hue, tall) => ({ p: mul(d, R + h), up: d, kind, hue, tall: tall * size, ph: 6.28 * u(5), out: PLANTS_OUT * (.35 + .65 * u(6)), lot: u(7) });
+  // along a stream, in its wet margin, reeds
+  let by = 1e9;
+  for (const q of plants.banks) by = Math.min(by, gapTo(q.d, d) - q.half);
+  if (by < -.1) return null;
+  if (by < 1.5) return v < .5 * (1.5 - by) ? thing('reed', u(8) < .3 ? 1 : 0, 1.25) : null;
+  if (m === GRASS || m === DRY) {
+    if (world === 'airless') return v < .05 ? thing('stone', 1, .1) : null;
+    if (world === 'arid') return v < .07 ? thing('tuft', 1, .4) : v < .1 ? thing('stone', 0, .12) : null;
+    const drift = noise(d[0] * R / 13, d[1] * R / 13, d[2] * R / 13), sort = noise(d[0] * R / 31 + 40, d[1] * R / 31, d[2] * R / 31);
+    if (n === 0 && v < smooth(.08, .42, drift) * (m === GRASS ? .7 : .4)) return thing('flower', u(10) < .22 ? 2 : sort < -.12 ? 2 : sort < .14 ? 3 : 4, .3);
+    return v < (m === GRASS ? .55 : .3) * (1 - .6 * smooth(.1, .4, -drift)) ? thing('tuft', m === GRASS && u(9) > .12 ? 0 : 1, m === GRASS ? .34 : .42) : null;
+  }
+  if (n) return null;
+  if (m === SAND) return world === 'arid' ? v < .035 ? thing('tuft', 0, .45) : v < .07 ? thing('stone', 1, .1) : null : h > 1.3 ? v < .16 ? thing('tuft', 1, .5) : null : v < .05 ? thing('shell', 2 + Math.floor(3 * u(8)), .05) : null;
+  if (m === SNOW) return v < .03 ? thing('stalk', 1, .5) : null;
+  if (m === ROCK) return v < .05 ? thing('stone', world === 'molten' && u(8) < .3 ? 2 : 0, .12) : null;
+  return null;
+}
+const solidGround = m => m === TREE || m === SPIRE || m === CRYSTAL || m === WATER || m === LAVA || m === ICE;
+// everything that grows within sight of here, looked up again every metre and a half you go; what has not been worked out
+// before a little at a time, over a few frames
+function growRound(up) {
+  const p = planet, P = plants, here = [];
+  let made = 0;
+  if (P.of !== p) { P.known.clear(); P.of = p; }
+  P.at = up; P.list = []; P.more = false;
+  P.banks = [];
+  for (const T of p.streams || []) for (const q of T.at) if (gapTo(q.d, up) < PLANTS_OUT + 4) P.banks.push(q);
+  // (every texel within reach, and always in the same order, so none comes and goes as you walk, nor which of two is in front)
+  texelsNear(up, PLANTS_OUT, (f, k) => {
+    const key = f * S * S + k;
+    let has = P.known.get(key);
+    if (!has) {
+      if (++made > 170 && !me.fresh) { P.more = true; return; }
+      P.known.set(key, has = [0, 1].map(n => sprout(f, k % S, Math.floor(k / S), n)).filter(Boolean));
+    }
+    here.push([key, has]); P.list.push(...has);
+  });
+  if (P.known.size > 24000) P.known = new Map(here);
+}
+// the marks they make on the picture this frame: which cell, how far off, which character, which colour and how light, 0 to 1
+function plantMarks(cols, rows) {
+  const P = plants, up = norm(cam.pos);
+  P.n = 0;
+  if (mode === 'loading' || !planet || len(cam.pos) - planet.R - groundAt(up) > 16) return 0;
+  if (P.of !== planet || P.more || gapTo(P.at, up) > 1.5) growRound(up);
+  const cu = cross(cam.right, cam.fwd), t = time, air = planet.atmo > 0 ? 1 : 0, blow = levelAt(up)[0], cw = 2 * cam.fx / cols, ch = 2 * cam.fy / rows;
+  const mark = (x, y, far, c, hue, light = .7) => { const cx = Math.floor(x), cy = Math.floor(y); if (cx < 0 || cy < 0 || cx >= cols || cy >= rows || P.n >= MARKS) return; P.marks.set([cy * cols + cx, far, LEAFY.indexOf(c), hue, light], P.n++ * 5); };
+  for (const q of P.list) {
+    const r = sub(q.p, cam.pos), z = dot(r, cam.fwd);
+    if (z < .8) continue;
+    const far = len(r);
+    if (far > q.out) continue;
+    const x = (dot(r, cam.right) / z / cam.fx * .5 + .5) * cols, y = (dot(r, cu) / z / cam.fy * .5 + .5) * rows, tall = q.tall / z / ch;
+    if (x < -6 || x > cols + 6 || y > rows + 1 || y < -tall - 1) continue;
+    // the wind: a little always, and gusts that cross the ground
+    const gust = Math.max(Math.sin(t * .55 - dot(q.p, blow) * .11), 0) ** 4, lean = air * (.1 * Math.sin(t * 1.4 + q.ph) + .5 * gust + .07 * gust * Math.sin(t * 6 + q.ph));
+    if (q.kind === 'stone') { mark(x, y, far, tall > .8 ? 'o' : '.', q.hue); continue; }
+    if (q.kind === 'shell') { mark(x, y, far, q.lot < .4 ? 'v' : q.lot < .7 ? '@' : '.', q.hue); continue; }
+    const strand = (dx, bend, high, head, hue) => {
+      // one blade from its foot up: a stroke for each row it rises, by how far over it leans there, dark low down and light at its tip
+      const n = Math.max(1, Math.round(high));
+      for (let k = 0; k < n; k++) {
+        const a = bend * (.45 + .8 * (k + .5) / n), over = Math.tan(a) * (k + .5) * ch / cw;
+        mark(x + dx + over, y + k, far, k === n - 1 && head ? head : a > .24 ? '/' : a < -.24 ? '\\' : '|', k === n - 1 && head ? hue : q.kind === 'flower' ? 0 : hue ?? q.hue, k === n - 1 && head ? .85 : (k + .5) / n);
+      }
+    };
+    if (q.kind === 'flower') {
+      const head = q.hue === 3 ? 'o' : q.hue === 2 ? '*' : '@';
+      if (tall < 1.6) mark(x, y + tall * .6, far, tall < .6 ? '.' : head === '@' ? 'o' : head, q.hue); else strand(0, lean * .8 + .2 * (q.lot - .5), tall, head, q.hue);
+      continue;
+    }
+    if (q.kind === 'reed') {
+      if (tall < 1.6) mark(x, y + tall * .5, far, '|', q.hue); else for (const [dx, b, high] of [[-.9, -.16, .8], [0, .03, 1], [.9, .2, .7]]) strand(dx, b + lean * .7, tall * high, ':', 1);
+      continue;
+    }
+    if (q.kind === 'stalk') { strand(0, .3 * (q.lot - .5) + lean * .4, tall, tall > 2 ? 'y' : 0, q.hue); continue; }
+    if (tall < .7) mark(x, y + tall * .5, far, (y % 1) + tall * .5 > .55 ? "'" : ',', q.hue);
+    else if (tall < 1.7) mark(x, y + tall * .5, far, q.lot < .5 ? '"' : lean > .3 ? '/' : 'v', q.hue);
+    else {
+      // a tuft: the nearer the more blades, those outside shorter and further over, and no two tufts alike
+      const n = Math.min(3 + Math.floor(tall * .8), 11), any = (k, s) => (q.lot * s + k * .618) % 1;
+      for (let k = 0; k < n; k++) { const b = ((k + .5) / n * 2 - 1) * .45 + .3 * (any(k, 71) - .5); strand(b * Math.min(tall, 7) * .5, b + lean, tall * (1 - 1.4 * b * b) * (.6 + .5 * any(k, 37)), 0, any(k, 53) < .2 ? 1 : q.hue); }
+    }
+  }
+  return P.n;
+}
+
 // The flakes into a texture of the cells: how bright, how far, how far up its cell, whether near
 function snowCells() {
-  const { cols, rows } = view, n = cols * rows * 4, count = Math.round(FLAKES * snow.now), birds = birdsNow(), sparks = sparksNow(), spray = sprayNow();
-  if (snow.tex.length === n && !count && !birds.length && !sparks.length && !spray.length && !snow.drawn) return;   // still empty, and the size of the grid
+  const { cols, rows } = view, n = cols * rows * 4, count = Math.round(FLAKES * snow.now), birds = birdsNow(), sparks = [...sparksNow(), ...leadsNow()], spray = sprayNow(), growing = plantMarks(cols, rows);
+  if (snow.tex.length === n && !count && !birds.length && !sparks.length && !spray.length && !growing && !snow.drawn) return;   // still empty, and the size of the grid
   if (snow.tex.length !== n) snow.tex = new Uint8Array(n);
   snow.tex.fill(0);
-  snow.drawn = count > 0 || birds.length > 0 || sparks.length > 0 || spray.length > 0;
+  snow.drawn = count > 0 || birds.length > 0 || sparks.length > 0 || spray.length > 0 || growing > 0;
   const up = cross(cam.right, cam.fwd), day = smooth(-.25, .25, dot(norm(cam.pos), sunDir())), shows = sunShows(cam.pos);
   for (let i = 0; i < count; i++) {
     const r = [flakes[i * 3] - cam.pos[0], flakes[i * 3 + 1] - cam.pos[1], flakes[i * 3 + 2] - cam.pos[2]];
@@ -5018,8 +5208,14 @@ function snowCells() {
     snow.tex[k + 2] = 255 * (cy % 1);
     snow.tex[k + 3] = d < 10 ? 255 : 0;
   }
+  // what grows: its colour and its character in place of how bright and how far up
+  for (let i = 0; i < growing; i++) {
+    const [cell, away, c, hue, light] = plants.marks.subarray(i * 5, i * 5 + 5), k = cell * 4, far = Math.max(255 * (1 - Math.exp(-away / 120)) - 2.5, 1);
+    if (snow.tex[k] && snow.tex[k + 1] <= far) continue;
+    snow.tex[k] = hue + 1; snow.tex[k + 1] = far; snow.tex[k + 2] = c; snow.tex[k + 3] = 28 + 20 * light;
+  }
   // and the birds, each in the cell it is in, by how its wings are
-  for (const [at, wings, spark] of [...birds, ...sparks.map(([q, lights]) => [q, 0, lights]), ...spray.map(([q, white]) => [q, -1, white])]) {
+  for (const [at, wings, spark, own] of [...birds, ...sparks.map(([q, lights, own]) => [q, 0, lights, own]), ...spray.map(([q, white]) => [q, -1, white])]) {
     const r = sub(at, cam.pos), z = dot(r, cam.fwd);
     if (z < 1) continue;
     const sx = dot(r, cam.right) / z / cam.fx, sy = dot(r, up) / z / cam.fy;
@@ -5027,7 +5223,7 @@ function snowCells() {
     const k = (Math.floor((sy * .5 + .5) * rows) * cols + Math.floor((sx * .5 + .5) * cols)) * 4, far = 255 * (1 - Math.exp(-len(r) / 120));
     if (snow.tex[k] && snow.tex[k + 1] <= far) continue;
     if (wings < 0) { snow.tex.set([255 * clamp(spark * (.16 + .84 * day * shows), .04, 1), far, 255 * (((sy * .5 + .5) * rows) % 1), 0], k); continue; }   // (a drop of spray)
-    snow.tex.set(spark < 1.5 ? [255 * spark, far, 0, 160] : [255 * clamp(.32 + .68 * day * shows, .05, 1), far, wings, 80], k);
+    snow.tex.set(spark < 1.5 ? [255 * spark, far, own ? 255 : 0, 160] : [255 * clamp(.32 + .68 * day * shows, .05, 1), far, wings, 80], k);
   }
   gl.activeTexture(gl.TEXTURE14);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, cols, rows, 0, gl.RGBA, gl.UNSIGNED_BYTE, snow.tex);
@@ -5481,7 +5677,7 @@ function walk(dt) {
       // steeper than about 60 degrees is a wall
       const rise = floorAt(norm(add(here, mul(way, .75)))) - base;
       if (rise >= .75 * 1.7) return null;
-      if (deep(to)) { wet = true; return null; }
+      if (deep(to) && !deep(m.dir)) { wet = true; return null; }   // (whoever has fallen into deep water makes for the shore)
       // No step goes in under a tree or the ship. Someone already under one (set down there by the ship)
       // walks freely until they are out, or two trees close together would hold them where they stand.
       if (solid.some(([at, reach]) => aside(to, at) < reach && aside(m.dir, at) >= reach)) return null;
@@ -5544,9 +5740,12 @@ function within(stride) {
     planet.order.push(planet.beacons.indexOf(b));
     keep();
     sing(planet.beacons.indexOf(b));
+    if (signals < planet.beacons.length) Object.assign(leads, { of: planet, at: time + 3.9, from: b.dir, to: null });
+    if (signals === 1) ui.tell = time + 10;   // (and once, that there is a chart)
+    tune.next = Math.min(tune.next, Math.max(time + 8, tune.ends + 2));
     if (signals < planet.beacons.length && planet.beacons.length > 2 && !planet.hill && !dream.never && dream.none !== planet.seed) dream.due = time + 3.1;
     // (the last of them read on its back, it has the word: the survey is complete once it lies still)
-    if (signals === planet.beacons.length && sleeper) continue;
+    if (signals === planet.beacons.length && sleeper && dream.on) continue;
     // each signal read puts one of the planet's other things on the chart
     const shows = planet.finds[signals - 1] && !planet.finds[signals - 1].got ? '. a place marked on the chart' : '';
     say(signals < planet.beacons.length ? `signal ${signals} of ${planet.beacons.length}: ${facts(readAt)[signals - 1]}${shows}`
@@ -5831,7 +6030,7 @@ function berth(d, fwd, shown = 0, lee = false, look = me.pitch) {
   for (const [way, far, seen] of shown ? [...front, ...out] : [...out, ...front]) {
     const spot = norm(add(mul(d, R), mul(way, far))), [centre, lo, hi, bed] = seat(spot, way);
     const m = matAt(spot), prop = m === TREE || m === CRYSTAL || m === SPIRE;
-    const clear = Math.min(1.9, ...woods.map(t => aside(spot, t.pos) - t.r * 1.2));
+    const clear = Math.min(1.9, ...woods.map(t => aside(spot, t.pos) - t.r * 1.5));
     // (the things to find: the hull and legs reach 1.75 m from the ship's middle, and the fallen stone lies along
     // the ring, its ends 1.4 m from its place)
     const onThing = planet.finds.some(f => len(sub(f.pos, feet)) < 40 && (f.what === 'stones'
@@ -6216,14 +6415,16 @@ function arrive(at) {
 // Esc stops the world where it is and opens it: a plain list over the dimmed picture. Up and down go through it, enter does
 // what a line says, left and right turn what it sets; the mouse and a finger do the same. What is set is kept in the
 // browser, apart from what has been found.
-const SET = 'planet.txt/set', opts = { sound: 1, volume: 8, look: 5, flip: 0, line: 0 };
+const SET = 'planet.txt/set', opts = { sound: 1, music: 1, volume: 8, look: 5, flip: 0, line: 0 };
 try { Object.assign(opts, JSON.parse(localStorage.getItem(SET) || '{}')); } catch (e) { /* no storage, or nothing sensible in it */ }
+if (opts.size) { view.size = clamp(opts.size, 3, 16); view.picked = true; }
 const menu = { open: false, page: '', at: 0, veil: 0, dirty: false, since: 0, sure: '', spots: [] };
 const loudness = () => (muted ? 0 : .6 * (opts.volume / 8) ** 1.6) * (menu.open ? .35 : 1);
 const pull = () => 2 ** ((opts.look - 5) / 2);   // how far a move of the mouse or a finger turns the eye: 1 in the middle
 function level_() { if (ac) master.gain.setTargetAtTime(loudness(), ac.currentTime, .15); }
 function setTo(k, v) {
   opts[k] = v;
+  if (k === 'music' && ac) { drones.gain.setTargetAtTime(v, ac.currentTime, .4); if (!v) hush(); }
   try { localStorage.setItem(SET, JSON.stringify(opts)); } catch (e) { /* not kept, then */ }
   level_();
 }
@@ -6256,6 +6457,7 @@ function menuRows() {
     { name: 'controls', go: () => { menu.page = 'controls'; ui.help = true; menu.at = 0; } },
     { name: 'journal', go: () => { closeMenu(); ui.journal = true; } },
     { name: 'sound', says: muted ? 'off' : 'on', go: mute, turn: mute },
+    { name: 'music', says: opts.music ? 'on' : 'off', go: () => setTo('music', opts.music ? 0 : 1), turn: () => setTo('music', opts.music ? 0 : 1) },
     { name: 'volume', says: bars(opts.volume), turn: step('volume') },
     { name: touched ? 'look speed' : 'mouse speed', says: bars(opts.look), turn: step('look') },
     { name: 'invert look', says: opts.flip ? 'on' : 'off', go: () => setTo('flip', opts.flip ? 0 : 1), turn: () => setTo('flip', opts.flip ? 0 : 1) },
@@ -6306,34 +6508,34 @@ function drawMenu(cols, rowsIn) {
   const p = planet, rows = menuRows(), slim = cols < 62, x = slim ? 4 : Math.max(8, Math.floor(cols * .13)), says = slim ? 18 : 22;
   menu.spots = [];
   if (menu.page === 'controls') {
-    put(x, 3, 'controls', 9);
-    const y = drawKeys(cols, x, 5) + 1;
-    put(x - 2, y, '>', 11); put(x, y, 'back', 9);
-    menu.spots.push([y, y + 1, x - 3, x + 12, x]);
+    const small = rowsIn < 32, x1 = small ? 4 : x, y = Math.min(drawKeys(cols, x1, small ? 2 : 5, rowsIn - 3) + 1, rowsIn - 2);
+    put(x1, small ? 0 : 3, 'controls', 9);
+    put(x1 - 2, y, '>', 11); put(x1, y, 'back'.padEnd(9), 9);
+    menu.spots.push([y - 1, y + 2, x1 - 3, x1 + 12, x1]);
     return;
   }
-  const space = rows.length * 2 + 9 < rowsIn ? 2 : 1;
-  let y = Math.max(2, Math.floor((rowsIn - rows.length * space - 5) * .42));
+  const tall = rows.length * 2 + 9 < rowsIn, two = !tall && cols > x + 2 * says + 34, down = two ? Math.ceil(rows.length / 2) : rows.length, space = tall || down * 2 + 7 < rowsIn ? 2 : 1;
+  let y = Math.max(1, Math.floor((rowsIn - down * space - 5) * .42));
   put(x, y, p.name, 9);
   put(x, y + 1, `${KIND(p.K.label)}, ${surveyed() ? 'all of it read' : `${signals} of ${p.beacons.length} signals read`}`, 10);
   y += 4;
   rows.forEach((r, i) => {
-    const on = i === menu.at, at = y + i * space;
-    if (on) put(x - 2, at, '>', 11);
-    put(x, at, r.name, on ? 9 : 10);
-    if (r.says) put(x + says, at, r.says, on ? 9 : 10);
-    menu.spots.push([at - (space > 1 ? .5 : 0), at + (space > 1 ? 1.5 : 1), x - 3, x + says + 14, x + says]);
+    const on = i === menu.at, at = y + i % down * space, x0 = x + (i < down ? 0 : says + 18);
+    if (on) put(x0 - 2, at, '>', 11);
+    put(x0, at, r.name, on ? 9 : 10);
+    if (r.says) put(x0 + says, at, r.says, on ? 9 : 10);
+    menu.spots.push([at - (space > 1 ? .5 : 0), at + (space > 1 ? 1.5 : 1), x0 - 3, x0 + says + 14, x0 + says]);
   });
 }
 // The keys: what they do in the ship beside what they do on foot, and under both the ones that work anywhere; one under
 // the other on a screen too narrow for two. Returns the line under the last of them.
-function drawKeys(cols, x0, y0) {
-  const wide = i => Math.max(...[HELP[i], HELP[i ^ 2]].flatMap(h => h.slice(1).map(q => q[1].length))) + 2, w = [wide(0), wide(1)], two = cols >= x0 + w[0] + w[1] + 24;
+function drawKeys(cols, x0, y0, end = 1e9) {
+  const HELP = touched ? TOUCHES : KEYS, wide = i => Math.max(...[HELP[i], HELP[i ^ 2]].flatMap(h => h.slice(1).map(q => q[1].length))) + 2, w = [wide(0), wide(1)], two = cols >= x0 + w[0] + w[1] + 24;
   let y = y0, low = y0;
   HELP.forEach(([head, ...rows], i) => {
     const right = two && i % 2, x = x0 + (right ? 12 + w[0] : 0), top = right ? y - rows.length - 2 : y;
-    put(x, top, head, 11);
-    rows.forEach(([k, what], j) => { put(x, top + j + 1, k.padEnd(9), 9); put(x + 9, top + j + 1, ` ${what}`, 10); });
+    if (top < end) put(x, top, head, 11);
+    rows.forEach(([k, what], j) => { if (top + j + 1 >= end) return; put(x, top + j + 1, k.padEnd(9), 9); put(x + 9, top + j + 1, ` ${what}`, 10); });
     low = Math.max(low, top + rows.length + 1);
     if (!right) y += rows.length + 2;
   });
@@ -6344,7 +6546,7 @@ function drawKeys(cols, x0, y0) {
 //
 // Nothing but the world, and for a moment what there is to press here and now: near an animal that trusts you or the ship
 // for as long as you are, and otherwise when it first comes up and then not again for a while.
-const STAYS = { climb: 1e9, 'let go': 3, ride: 1e9, board: 1e9, 'lift off': 1e9, land: 4, 'get off': 3.5 };
+const STAYS = { climb: 1e9, 'let go': 3, ride: 1e9, board: 1e9, 'lift off': 1e9, land: 4, 'get off': 3.5, 'call ship': 5 };
 const prompt_ = { word: '', since: -1e9, last: {} };
 function drawPrompt(cols, low) {
   const free = !touched && document.pointerLockElement !== canvas, does = touched || ui.chart || ui.journal ? '' : ship.guide && mode === 'fly' ? 'dive' : fDoes();
@@ -6356,6 +6558,8 @@ function drawPrompt(cols, low) {
   }
   const on = does && time - prompt_.since < (STAYS[does] || (does === 'dive' ? 6 : 0));
   if (free) return put((cols - 20) / 2, low, 'click to look around', 10);
+  if (ui.chart || time < ui.tell - 60) ui.tell = 1e9;
+  if (!on && time > ui.tell && time < ui.tell + 6) { put((cols - 10) / 2, low, 'tab', 11); put((cols - 10) / 2 + 5, low, 'chart', 9); }
   if (!on) return;
   const x = Math.floor((cols - does.length - 3) / 2);
   put(x, low, does === 'dive' ? 'w' : 'f', 11); put(x + 3, low, does, 9);
@@ -6378,6 +6582,7 @@ function sizeBy(more) {
   if (!booted || lost) return;   // no picture to size
   view.size = clamp(view.size - Math.sign(more), 3, 16);
   view.picked = true;   // a size the player chose is never changed behind their back
+  setTo('size', view.size);
   stats.drops = stats.drops.filter(step => step !== 'size');
   resize();
   menu.dirty = true;
@@ -6546,15 +6751,23 @@ for (const b of [...pad.children, ...pad2.children]) {
 // comes by. They graze, look up as you come, and bolt from whoever runs at them, from the ship low overhead and from the
 // sleeper's feet. Sit down near them and keep still, and they come over to look at you.
 //
-// coat, pale, dark: the colours of the back, of the belly and the horns, and of the legs. The rest are metres: how long a
-// leg is, half the body's length, how thick it is, how long the neck and the horns; on: the ground they live on; low: the
-// pitch of their voice, Hz.
+// coat, pale, dark: the colours of the back, of what is light on it, and of the mane, the tail and the legs; hoof, bone: of
+// the hooves and of what is on its head. under: how light it is below. In metres: how long a leg is, half the body's length,
+// how thick it is, how long the neck; hump: how high its shoulders stand, by its thickness, and humpAt where; carry: how
+// upright it holds its neck, and set how high that starts; horn: how big what it wears is, and wears which; tail, mane: how
+// long the tail and what kind of mane; on: the ground they live on; low: the pitch of their voice, Hz,
+// and voice the rest of it (lowing()).
 const BREEDS = {
-  temperate: { coat: '#c26a32', pale: '#ecd9b2', dark: '#6b4227', leg: 1.9, long: .95, girth: .62, neck: 1.9, horn: .75, on: [GRASS, DRY], low: 150 },
-  ocean: { coat: '#cf7d42', pale: '#f6e8c8', dark: '#74492f', leg: 1.6, long: .8, girth: .52, neck: 1.5, horn: .4, on: [GRASS, SAND], low: 190 },
-  overgrown: { coat: '#dccfba', pale: '#fff4e0', dark: '#7a688c', leg: 2.3, long: .9, girth: .56, neck: 2.3, horn: 1, on: [GRASS, DRY], low: 130 },
-  arid: { coat: '#7a4527', pale: '#f3dfc0', dark: '#4a2a1a', leg: 2.9, long: .8, girth: .5, neck: 2.6, horn: 0, on: [SAND, DRY], low: 170 },
-  frozen: { coat: '#80573c', pale: '#d2bda2', dark: '#4c3324', leg: 1.35, long: 1.15, girth: .98, neck: .8, horn: 1, on: [SNOW, ICE], low: 95 },
+  // a horse with antlers
+  temperate: { coat: '#96502a', pale: '#e8d6b0', dark: '#2c1b14', hoof: '#1a1310', bone: '#e6d8b8', under: .5, leg: 1.42, long: .92, girth: .54, neck: 1.28, set: .3, carry: .86, hump: .06, humpAt: .55, horn: .78, wears: 'antlers', tail: 1, mane: 1, on: [GRASS, DRY], low: 150, voice: [17, .8, 520, 1250, 1, [1.2, 1.1, .82]] },
+  // a small quick deer of the shores
+  ocean: { coat: '#b87a42', pale: '#fdf3de', dark: '#5a3620', hoof: '#1d1512', bone: '#4a3a2c', under: .95, leg: 1.2, long: .74, girth: .4, neck: 1, set: .3, carry: 1, hump: 0, humpAt: .5, horn: .5, wears: 'spikes', tail: .26, mane: 0, on: [GRASS, SAND], low: 250, voice: [0, 0, 760, 1800, .42, [.9, 1.16, .8]] },
+  // pale, with horns that sweep right back
+  overgrown: { coat: '#c9beb2', pale: '#fff8ec', dark: '#4e4559', hoof: '#221c26', bone: '#3b3340', under: .7, leg: 1.62, long: .88, girth: .5, neck: 1.42, set: .3, carry: .95, hump: .1, humpAt: .55, horn: 1.05, wears: 'sweep', tail: .3, mane: 1, on: [GRASS, DRY], low: 205, voice: [8.5, .6, 640, 1550, .85, [.96, 1.05, .92]] },
+  // tall, humped, with a mane that stands up
+  arid: { coat: '#7d4a2c', pale: '#ecd3a8', dark: '#301b12', hoof: '#1a100c', bone: '#000000', under: .9, leg: 2.15, long: .8, girth: .5, neck: 1.95, set: .2, carry: 1.02, hump: .42, humpAt: .12, horn: 0, wears: '', tail: .8, mane: 2, on: [SAND, DRY], low: 118, voice: [0, 0, 330, 820, 1.5, [.86, 1, 1.1]] },
+  // low and heavy, its coat down to its knees
+  frozen: { coat: '#5b3b28', pale: '#b59f80', dark: '#33221a', hoof: '#15100d', bone: '#d9cba9', under: 0, leg: .98, long: 1.05, girth: .82, neck: .74, set: -.1, carry: .2, hump: .3, humpAt: .55, shag: 1, horn: .95, wears: 'boss', tail: .2, mane: 0, on: [SNOW, ICE], low: 64, voice: [24, .55, 270, 640, .75, [1.1, 1, .76], 2.2] },
 };
 const living = { breed: null, herds: [], flocks: [], pace: 0, was: null, told: false, still: 0, songs: 0, n: 0, company: -9, calm: -9 };
 const gapTo = (a, b) => len(sub(a, b)) * planet.R;   // metres between two places, near enough each other
@@ -6574,7 +6787,7 @@ function meadow(d, m) {
 // Where the herds and the flocks of a new world are, by its seed
 function settle() {
   const p = planet, r = mulberry(hashStr(p.seed + ' herds')), breed = BREEDS[p.K.label];
-  Object.assign(living, { breed: breed && Object.assign({}, breed, ...['coat', 'pale', 'dark'].map(k => ({ [k]: linear(hex(breed[k])) }))), herds: [], flocks: [], was: null, still: 0 });
+  Object.assign(living, { breed: breed && Object.assign({}, breed, ...['coat', 'pale', 'dark', 'hoof', 'bone'].map(k => ({ [k]: linear(hex(breed[k])) }))), herds: [], flocks: [], was: null, still: 0 });
   if (!breed) return;
   const any = () => { const z = r() * 2 - 1, a = r() * Math.PI * 2, q = Math.sqrt(1 - z * z); return [q * Math.cos(a), z, q * Math.sin(a)]; };
   const about = (d, near, far) => outFrom(d, veer(levelAt(d)[0], d, r() * 2 * Math.PI), near + (far - near) * r());
@@ -6684,7 +6897,7 @@ function herdStep(H, dt, fears) {
     else if (guest) {
       // someone is sitting there: the boldest come right up, in front of where they look, and the others graze nearer
       const k = b.kid ? 2 + i : ranks.indexOf(b), stop = B.long + B.neck * .9 + (k < 2 ? 1.5 + 1.6 * k : 5 + 1.6 * k);
-      const spot = outFrom(me.dir, veer(me.fwd, me.dir, (k & 1 ? 1 : -1) * (.2 + .16 * k)), stop), far = gapTo(b.d, spot);
+      const at = a => outFrom(me.dir, veer(me.fwd, me.dir, (k & 1 ? 1 : -1) * (.2 + .16 * k + a)), stop), spot = at([0, .5, 1, -1, 1.7, -1.7, 2.6].find(a => walkable(at(a))) || 0), far = gapTo(b.d, spot);
       if (far > .9 && gapTo(b.d, me.dir) > 2.6 || far > 6) { way = toward(b.d, spot); pace = far > 11 ? 3.4 : 1.5; neck = .55; }
       else if (k < 3 || Math.sin(t * .4 + i * 2) > .2) { b.look = me.dir; neck = k < 2 ? .27 + .1 * Math.sin(t * .6 + i * 2) : .85; b.sniffs = k < 2; }
       // (one that has looked you over for a while trusts you from then on)
@@ -6771,6 +6984,30 @@ function birdsNow() {
   }
   return out;
 }
+// The light that leaves a signal as it is read does not end overhead. It goes on across the sky to the nearest one not yet
+// read and down behind the edge of the world there, and the embers of it hang along its way for a while, so whoever looks
+// up late still sees where it went.
+const leads = { of: null, at: 0, from: null, to: null, way: null, far: 0 }, LEAD = { high: 130, fast: 60, room: 5, lasts: 11 };
+function leadsNow() {
+  const L = leads, t = time - L.at, R = planet.R, out = [];
+  if (L.of !== planet || t < 0) return out;
+  if (!L.to) {
+    const left = planet.beacons.filter(b => !b.got).sort((a, b) => dot(b.dir, L.from) - dot(a.dir, L.from))[0];
+    if (!left) { L.of = null; return out; }
+    Object.assign(L, { to: left.dir, way: toward(L.from, left.dir), far: R * Math.acos(clamp(dot(L.from, left.dir), -1, 1)) });
+    // (and the one it goes to is heard to answer)
+    if (soundsNow()) { const i = planet.beacons.indexOf(left), side = .6 * Math.sin(bearing(mul(left.dir, R))), now = ac.currentTime; felt(note(i) / 2, now + .05, .03, side); felt(note(i), now + .5, .03, side); ping(i, .7, side, 1, now + 1.3); }
+  }
+  const head = Math.min(t * LEAD.fast, L.far);
+  if (t - L.far / LEAD.fast > LEAD.lasts) { L.of = null; return out; }
+  for (let s = 0; s <= head; s += LEAD.room) {
+    const age = t - s / LEAD.fast, u = s / L.far, w = s / R;
+    if (age > LEAD.lasts * (.4 + .6 * (s * .1236 % 1))) continue;   // (they go out one by one)
+    const up = lerp(LEAD.high, 8, smooth(.3, 1, u)) + 30 * Math.sin(Math.PI * Math.min(u * 2, 1)) - age * age * .12;
+    out.push([mul(add(mul(L.from, Math.cos(w)), mul(L.way, Math.sin(w))), R + up), age < .3 ? 1 : .8, 1]);
+  }
+  return out;
+}
 // Fireflies, on the worlds with grass, once it is dark: each keeps to its own few metres of the meadow, drifting, and
 // lights up for a moment and goes out. They are fixed in the world, one to a few metres, wherever you walk.
 const SPARKS = 150, SPARK_ROOM = 46;
@@ -6792,53 +7029,100 @@ function sparksNow() {
 // ---- how they are drawn (LIFE_SHAPE, drawLife()): each piece's two ends from the eye and their radii, its colour and
 // the number its outline goes by, how much sun it has, its glow and its material, and the ground under it
 const PIECE = 20, laid = new Float32Array(PIECE * 1200);
-function piece(a, ra, b, rb, col, part, lit, glow, mat, g, gw) {
+function piece(a, ra, b, rb, col, part, lit, glow, mat, g, gw, under = 0) {
   if ((living.n + 1) * PIECE > laid.length) return;
-  laid.set([a[0], a[1], a[2], ra, b[0], b[1], b[2], rb, col[0], col[1], col[2], part, lit, glow, mat, 0, g[0], g[1], g[2], gw], living.n++ * PIECE);
+  laid.set([a[0], a[1], a[2], ra, b[0], b[1], b[2], rb, col[0], col[1], col[2], part, lit, glow, mat, under, g[0], g[1], g[2], gw], living.n++ * PIECE);
+}
+// One animal: a trunk deep at the chest and drawn up at the loins, four jointed legs on hooves, an arched neck with a mane,
+// a head with ears and whatever it wears, and a tail. The further off it is the fewer pieces it takes, and the small ones
+// shrink away before they are left out. No two coats of a herd are quite the same.
+function coatOn(b, B) {
+  if (!b.coat || b.coatOf !== B) { b.coatOf = B; b.coat = B.coat.map((c, i) => b.bold < .4 ? lerp(c, B.dark[i], b.bold * .9) : lerp(c, B.pale[i], (b.bold - .4) * .35)); b.sock = b.bold > .72 ? B.pale : B.dark; }
+  return b.coat;
 }
 function layBeast(b, B, part, far) {
   const R = planet.R, up = b.d, f = b.f, r = cross(f, up), s = b.size, h = b === me.mount ? me.high : heightAt(up), run = smooth(3, 7, b.v), go = smooth(0, .7, b.v);
-  const o = sub(mul(up, R + h), cam.pos), at = (x, y, z) => [0, 1, 2].map(i => o[i] + r[i] * x + up[i] * y + f[i] * z);
-  // the ground it stands on, by the heights before and behind it and to either side
-  const l = B.long * s, hz = heightAt(outFrom(up, f, l)) - heightAt(outFrom(up, f, -l)), hx = heightAt(outFrom(up, r, .5)) - heightAt(outFrom(up, r, -.5));
-  const lie = clamp(hz / (2 * l), -.7, .7), g = norm(sub(sub(up, mul(f, lie)), mul(r, clamp(hx, -.7, .7)))), gw = dot(g, o);
-  const P = (a, ra, c, rc, col) => piece(a, ra * s, c, rc * s, col, part, b.lit, 0, BEAST, g, gw);
-  const rock = run * .12 * Math.sin(b.ph + .6), bob = (run * .2 * Math.max(Math.sin(b.ph), 0) + .03 * go * Math.sin(b.ph * 2)) * s;
-  const top = (B.leg + B.girth * .5) * s + bob, G = B.girth, rear = at(0, top + (rock - lie) * l, -l), front = at(0, top + (.08 - rock + lie) * l, l);
-  P(rear, G * .9, front, G, B.coat);
-  P(add(rear, mul(up, -.3 * G * s)), G * .78, add(front, mul(up, -.3 * G * s)), G * .86, B.pale);
-  // the legs: walking, each foot in its turn; running, the fore feet together and then the hind
+  // (from here on in metres of an animal of size 1: so far to its right, up and ahead of the ground it stands on)
+  const o = sub(mul(up, R + h), cam.pos), at = (x, y, z) => [0, 1, 2].map(i => o[i] + (r[i] * x + up[i] * y + f[i] * z) * s), out = (p, way, k) => [0, 1, 2].map(i => p[i] + way[i] * k * s);
+  const l = B.long, G = B.girth, hz = heightAt(outFrom(up, f, l * s)) - heightAt(outFrom(up, f, -l * s)), hx = heightAt(outFrom(up, r, .5)) - heightAt(outFrom(up, r, -.5));
+  const lie = clamp(hz / (2 * l * s), -.7, .7), side = clamp(hx, -.7, .7), g = norm(sub(sub(up, mul(f, lie)), mul(r, side))), gw = dot(g, o);
+  // (nothing thinner than the picture can show; the fine parts gone by 34 m)
+  const thin = far * .0011 / s, fine = smooth(34, 24, far), coat = coatOn(b, B);
+  const P = (a, ra, c, rc, col, under = 0, glow = 0) => piece(a, Math.max(ra, thin) * s, c, Math.max(rc, thin) * s, col, part, b.lit, glow, BEAST, g, gw, under);
+  const rock = run * .11 * Math.sin(b.ph + .6), top = B.leg + G * .5 + run * .2 * Math.max(Math.sin(b.ph), 0) + .03 * go * Math.sin(b.ph * 2) + .008 * Math.sin(time * 1.7 + b.ph);
+  const line = z => top + z * (lie - rock) + .04 * (z + l);
+  // the trunk, and the ridge of its shoulders
+  const chest = at(0, line(.62 * l) - .03 * G, .62 * l), loin = at(0, line(-.3 * l) + .2 * G, -.3 * l), rump = at(0, line(-.8 * l) + .1 * G, -.8 * l);
+  if (far > 95) P(chest, .97 * G, rump, .85 * G, coat, B.under);
+  else {
+    P(chest, G, loin, .78 * G, coat, B.under); P(loin, .78 * G, rump, .87 * G, coat, B.under);
+    P(at(0, line(B.humpAt * l) + (.45 + B.hump) * G, B.humpAt * l), .56 * G, at(0, line((B.humpAt - .55) * l) + .4 * G, (B.humpAt - .55) * l), .5 * G, coat);
+    if (B.shag) { P(at(0, line(.6 * l) - .5 * G, .6 * l), .66 * G, at(0, line(-.75 * l) - .44 * G, -.75 * l), .6 * G, B.dark); P(at(0, line(.1 * l) + .52 * G, .1 * l), .52 * G, at(0, line(-.35 * l) + .44 * G, -.35 * l), .5 * G, B.pale); }
+  }
+  // the legs: walking, each foot in its turn; running, the fore feet together and then the hind. A fore leg bends forward at
+  // the knee, a hind one forward at the stifle and back at the hock
+  const thick = .5 + .75 * G;
   for (let k = 0; k < 4; k++) {
-    const z = k < 2 ? .92 : -.92, x = (k & 1 ? 1 : -1) * G * .55, w = b.ph + lerp([0, Math.PI, Math.PI * 1.5, Math.PI * .5][k], [0, .5, Math.PI, Math.PI + .5][k], run);
+    const fore = k < 2, j = k & 1 ? 1 : -1, w = b.ph + lerp([0, Math.PI, Math.PI * 1.5, Math.PI * .5][k], [0, .5, Math.PI, Math.PI + .5][k], run);
     const reach = Math.sin(w) * lerp(.3, .62, run) * B.leg * go, lift = Math.max(Math.cos(w), 0) * lerp(.14, .34, run) * B.leg * go;
-    const zz = (z * B.long + reach) * s, foot = at(x * s, lie * zz + lift * s + .1 * s, zz), hip = at(x * s, B.leg * s + bob + lie * z * l, z * l);
-    if (far < 45) {
-      // (a joint half way, forward before and backward behind)
-      const knee = add(mul(add(hip, foot), .5), mul(f, (k < 2 ? .1 : -.16) * B.leg * s * (.5 + lift)));
-      P(hip, .24 * G + .06, knee, .13, B.coat); P(knee, .12, foot, .1, B.dark);
-    } else P(hip, .24 * G + .06, foot, .12, B.dark);
+    const z = (fore ? .68 : -.8) * l, x = j * G * .48, zf = z + reach - (fore ? 0 : .1 * l), hip = at(x * .8, line(z) + (fore ? -.05 : .08) * G, z), foot = at(x, lie * zf + side * x + lift + .07, zf);
+    const along = (t, y) => [0, 1, 2].map(i => lerp(hip[i], foot[i], t) + f[i] * y * s), upper = (fore ? .5 : .66) * G;
+    if (far > 95) { P(hip, .8 * upper, foot, .1 * thick, b.sock); continue; }
+    const bent = along(.63, fore ? .03 * B.leg + .5 * lift : -.11 * B.leg - .15 * lift);
+    if (!fine) { P(hip, upper, bent, .11 * thick, coat); P(bent, .1 * thick, foot, .085 * thick, b.sock); continue; }
+    const first = along(.36, fore ? -.05 * B.leg : .1 * B.leg + .25 * lift), last = along(.91, (fore ? -.02 : -.035) * B.leg - .12 * lift);
+    P(hip, upper, first, .18 * thick, coat, .4 * B.under); P(first, .18 * thick, bent, .095 * thick, coat); P(bent, .09 * thick, last, .064 * thick, b.sock); P(last, .07 * thick, foot, .1 * thick, B.hoof);
   }
   // the neck, from down in the grass to up and looking round; the head hangs, or is level
-  const a = lerp(-1.02, 1.15, b.neck) + lie * .5, nod = b.neck < .3 ? .05 * Math.sin(time * 2.6 + b.ph) : 0, base = add(front, add(mul(up, .3 * G * s), mul(f, .5 * G * s)));
-  const eye = b.look ? toward(up, b.look) : f, turn = clamp(Math.atan2(dot(eye, r), dot(eye, f)), -1.1, 1.1) * (b.sniffs ? 1 : smooth(.4, .8, b.neck)), way = veer(f, up, turn);
-  const hd = add(base, mul(add(mul(veer(f, up, turn * .4), Math.cos(a + nod)), mul(up, Math.sin(a + nod))), B.neck * s));
+  const a = lerp(-1.15, B.carry - .35 * run, b.neck) + lie * .5 + (b.neck < .3 ? .05 * Math.sin(time * 2.6 + b.ph) : .04 * go * Math.sin(b.ph * 2)), base = at(0, line(.78 * l) + B.set * G, .78 * l + .34 * G);
+  const eye = b.look ? toward(up, b.look) : f, turn = clamp(Math.atan2(dot(eye, r), dot(eye, f)), -1.1, 1.1) * (b.sniffs ? 1 : smooth(.4, .8, b.neck)), way = veer(f, up, turn), half = veer(f, up, turn * .4);
+  const rise = add(mul(half, Math.cos(a)), mul(up, Math.sin(a))), crest = add(mul(half, -Math.sin(a)), mul(up, Math.cos(a))), mid = out(out(base, rise, .5 * B.neck), crest, (.03 + .08 * b.neck) * B.neck), hd = out(base, rise, B.neck);
   // (one that has come to look at you looks you in the eye)
-  const hang = norm(add(mul(way, lerp(.55, .98, smooth(.1, .6, b.neck))), mul(up, lerp(-.83, -.18, smooth(.1, .6, b.neck))))), face = norm(add(mul(hang, 1 - b.eyed), mul(norm(hd), -b.eyed)));
-  P(base, .42 * G + .06, hd, .17, B.coat);
-  P(hd, .24, add(hd, mul(face, .6 * s)), .15, B.coat);
-  if (far > 70) return;
-  P(add(hd, mul(face, .62 * s)), .15, add(hd, mul(face, .72 * s)), .13, B.dark);
-  const swish = .25 * Math.sin(time * 1.7 + b.ph);
-  P(add(rear, mul(f, -G * .75 * s)), .1, add(rear, add(add(mul(f, -(G * .8 + .3) * s), mul(up, (run * .5 - .62) * s)), mul(r, swish * s))), .07, B.dark);
-  const wide = cross(face, up), crown = add(hd, mul(up, .16 * s)), tall = b.kid ? .22 : Math.max(B.horn, .28);
-  for (const j of [-1, 1]) P(crown, .07, add(crown, add(mul(up, tall * .85 * s), add(mul(wide, j * tall * .5 * s), mul(face, -.25 * tall * s)))), .035, b.kid || !B.horn ? B.coat : B.pale);
+  const hang = norm(add(mul(way, lerp(.5, .9, smooth(.1, .6, b.neck))), mul(up, lerp(-.86, -.42, smooth(.1, .6, b.neck))))), face = norm(add(mul(hang, 1 - b.eyed), mul(norm(hd), -b.eyed)));
+  const brow = norm(sub(up, mul(face, dot(up, face) - 1e-3))), wide = norm(cross(face, brow)), big = b.kid ? 1.32 : 1;
+  if (far > 95) { P(base, .46 * G, hd, .17, coat); P(hd, .19, out(hd, face, .6), .12, coat); return; }
+  P(base, .56 * G, mid, .32 * G + .04, coat, .6 * B.under); P(mid, .32 * G + .04, hd, .17 * big, coat, .4 * B.under);
+  P(hd, .19 * big, out(hd, face, .3 * big), .15 * big, coat); P(out(hd, face, .3 * big), .145 * big, out(hd, face, .56 * big), .1 * big, coat);
+  P(out(hd, face, .57 * big), .1 * big, out(hd, face, .63 * big), .088 * big, B.dark);
+  // the tail: a long one hangs and swings, and streams out behind as it runs; a short one goes up, white, as it bolts
+  const dock = at(0, line(-.8 * l) + .62 * G, -.8 * l - .62 * G), swing = .16 * Math.sin(time * 1.6 + b.ph) + .12 * go * Math.sin(b.ph);
+  if (B.tail > .3) {
+    const t1 = out(out(dock, f, -.14 - .3 * run), up, -.32 * B.tail + .2 * run), t2 = out(out(out(t1, f, -.04 - .5 * run), up, -.6 * B.tail + .42 * run), r, swing);
+    P(dock, .06, t1, .1, B.dark); P(t1, .1, t2, .04, B.dark);
+  } else P(dock, .07, out(out(dock, f, -.12), up, lerp(-B.tail, .2, run)), .05, run > .3 ? B.pale : coat);
+  // what it wears on its head
+  const crown = out(hd, brow, .13 * big), T = b.kid ? 0 : B.horn, H = (from, r0, x, y, z, r1, j) => { const to = out(out(out(from, wide, x * T * j), brow, y * T), face, z * T); P(from, r0, to, r1, B.bone); return to; };
+  if (T) for (const j of [-1, 1]) {
+    const root = out(crown, wide, .06 * j);
+    if (B.wears === 'antlers') {
+      const p1 = H(root, .045, .3, .5, -.42, .036, j), p2 = H(p1, .036, .3, .52, .16, .014, j);
+      if (fine) { const q = [0, 1, 2].map(i => lerp(root[i], p1[i], .3)), m = [0, 1, 2].map(i => lerp(p1[i], p2[i], .5)); H(q, .03 * fine, .06, .26, .34, .01, j); H(p1, .03 * fine, .02, .36, .22, .01, j); H(m, .024 * fine, .16, .3, -.1, .008, j); }
+    } else if (B.wears === 'sweep') {
+      let q = root;
+      for (const [y, z, r0, r1] of [[.42, -.16, .07, .06], [.24, -.38, .06, .045], [-.06, -.42, .045, .026], [-.26, -.26, .026, .008]]) q = H(q, r0, .1, y, z, r1, j);
+    } else if (B.wears === 'boss') { const p1 = H(root, .11, .3, -.14, .02, .075, j); H(p1, .075, .16, .3, .14, .018, j); }
+    else H(H(root, .04, .1, .6, -.24, .028, j), .028, .04, .4, .16, .008, j);
+  }
+  if (!fine) return;
+  // ears, that turn now and then; eyes, that give the lamp back in the dark; a blaze on some; the mane
+  const flick = Math.max(Math.sin(time * .9 + b.ph * 3), 0) ** 24 * Math.sin(time * 22) * .12, dark = smooth(.05, -.12, dot(up, sunDir()));
+  for (const j of [-1, 1]) {
+    P(out(crown, wide, .1 * j * big), .055 * fine * big, out(out(out(crown, wide, (.23 + flick) * j * big), brow, .2 * big), face, -.09), .018 * fine, coat);
+    const e = out(out(out(hd, face, .17 * big), wide, .158 * j * big), brow, .05 * big), seen = Math.max(dot(norm(e), mul(norm(add(face, mul(wide, .9 * j))), -1)), 0);
+    if (dark * seen > .2) P(e, .045, e, .045, [.9, 1, .55], 0, .5 * dark * seen * smooth(40, 6, far)); else P(e, .036 * fine, e, .036 * fine, [.012, .01, .008]);
+  }
+  if (b.bold > .5 && b.bold < .8) P(out(out(hd, face, .1), brow, .14 * big), .055 * fine, out(out(hd, face, .46 * big), brow, .085 * big), .04 * fine, B.pale);
+  if (B.mane) for (let i = 0; i < 6; i++) {
+    const u = (i + .4) / 6, on = u < .5 ? [0, 1, 2].map(q => lerp(base[q], mid[q], u * 2)) : [0, 1, 2].map(q => lerp(mid[q], hd[q], u * 2 - 1)), c = out(on, crest, lerp(.5 * G, .15, u) - .02), wave = .05 * Math.sin(time * 2.1 + i * .9 + b.ph) + .05 * run * Math.sin(b.ph * 2 + i);
+    P(c, .075 * fine, B.mane > 1 ? out(c, crest, .15) : out(out(out(c, r, .15 + wave), up, -.24 + .14 * run), f, -.3 * run), .032 * fine, B.dark);
+  }
 }
 // lays out all there is to draw this frame, and says how many pieces that is
 function lifeNow() {
   const L = living;
   L.n = 0;
   if (mode === 'loading') return 0;
-  if (me.hang) layClimber();
+  if (me.hang && len(sub(me.hang.body, cam.pos)) > 1.3) layClimber();
   if (!L.breed) return L.n;
   L.herds.forEach((H, i) => {
     if (dot(H.mid, cam.pos) < 0 || len(sub(mul(H.mid, planet.R), cam.pos)) > 330) return;
@@ -6907,7 +7191,7 @@ function drawLife(n, up, L) {
 }
 
 // ---- how they sound
-const HERD_CALL = .034, HOOVES = .6, WINGS = .22, BIRDSONG = .012;
+const HERD_CALL = .16, HOOVES = 1.1, WINGS = .26, BIRDSONG = .032;
 const soundsNow = () => ac && ac.state === 'running' && document.hasFocus() && planet.atmo;
 function placed(at, side = .8) { const p = ac.createStereoPanner(); p.pan.value = Math.sin(bearing(at)) * side; p.connect(outside); return p; }
 // a herd: hooves while it runs, and now and then one of them calling, a low soft note that rises a little and falls
@@ -6916,18 +7200,13 @@ function herdSounds(H, running) {
   const at = mul(H.mid, planet.R + groundAt(H.mid) + 2), far = len(sub(at, cam.pos)), t = time;
   if (running && t > H.beat && far < 120) {
     H.beat = t + (.05 + .07 * Math.random()) * 5 / Math.min(running, 5);
-    puff(95 + 70 * Math.random(), 1.2, HOOVES * (.6 + .5 * Math.random()) / (1 + far / 14), .004, .09, placed(at));
+    puff(150 + 190 * Math.random(), 1, HOOVES * (.6 + .5 * Math.random()) / (1 + far / 14), .004, .09, placed(at));
   }
   if (H.call > t + 60) H.call = t + 9;
   if (t < H.call || far > 110) return;
   H.call = t + (running ? 1.4 : 11) + (running ? 2 : 22) * Math.random();
-  const hz = living.breed.low * (.92 + .2 * Math.random()), secs = running ? .35 : .9 + .5 * Math.random(), now = ac.currentTime + far / 343, vol = HERD_CALL / (1 + far / 25), out = placed(at);
-  for (const [k, part] of [[1, 1], [2, .32], [3, .12]]) {
-    const o = ac.createOscillator();
-    o.type = 'sine';
-    o.frequency.setValueAtTime(hz * k * .86, now); o.frequency.linearRampToValueAtTime(hz * k * 1.08, now + secs * .35); o.frequency.linearRampToValueAtTime(hz * k * .8, now + secs);
-    o.connect(swell(vol * part, secs * .25, secs * .8, now)).connect(out); o.start(now); o.stop(now + secs * 1.1);
-  }
+  const hz = living.breed.low * (.92 + .2 * Math.random()), secs = running ? .45 : .85 + .4 * Math.random(), now = ac.currentTime + far / 343, vol = HERD_CALL / (1 + far / 25), out = placed(at);
+  lowing(hz, living.breed.voice, secs * living.breed.voice[4], vol, now, out);
 }
 // a flock going up: wings beating, all at once and then further off
 function flutter(at, n) {
@@ -6949,15 +7228,7 @@ function daySongs() {
   const near = planet.trees.filter(q => len(sub(q.pos, cam.pos)) < 48);
   if (!near.length) return;
   const tree = near[Math.floor(Math.random() * near.length)], at = mul(norm(tree.pos), len(tree.pos) + tree.h), far = len(sub(at, cam.pos)), out = placed(at, .9);
-  const vol = BIRDSONG * smooth(48, 26, far) / (1 + far / 22), base = 2300 + 1500 * Math.random(), n = 2 + Math.floor(5 * Math.random()), gap = .09 + .12 * Math.random(), slide = Math.random() < .5 ? 1.22 : .8;
-  let hz = base;
-  for (let k = 0; k < n; k++) {
-    const s = ac.currentTime + .05 + k * gap, o = ac.createOscillator(), long = gap * (.55 + .3 * Math.random());
-    o.type = 'sine';
-    o.frequency.setValueAtTime(hz, s); o.frequency.exponentialRampToValueAtTime(hz * slide, s + long);
-    o.connect(swell(vol, .012, long, s)).connect(out); o.start(s); o.stop(s + long + .02);
-    hz = Math.random() < .55 ? hz : base * [1, 1.125, 1.25, .89, 1.5][Math.floor(Math.random() * 5)];
-  }
+  birdSays(Math.floor(tree.seed) % 5, BIRDSONG * smooth(48, 26, far) / (1 + far / 22), ac.currentTime + .05, out);
 }
 
 // ---- riding
@@ -6993,8 +7264,9 @@ function dismount(h = 0) {
   me.dir = to;
   me.h = Math.max(me.h + h, floorAt(me.dir)); me.vr = h ? 3 : 0;
 }
-// where it can go: not up a wall, into a tree or into lava. In water over its depth it swims
-const fordable = d => { const m = matAt(d), h = heightAt(d); return m !== TREE && m !== CRYSTAL && m !== SPIRE && m !== LAVA && (planet.sea < 2 || h > .2) && (planet.sea === 1 && h < -1 || slopeAt(d) < 1.5); };
+// where it can go: not up a wall, into a tree or into lava; but down one, if that is no more than 8 m under where it stands (from).
+// In water over its depth it swims
+const fordable = (d, from = -1e9) => { const m = matAt(d), h = heightAt(d); return m !== TREE && m !== CRYSTAL && m !== SPIRE && m !== LAVA && (planet.sea < 2 || h > .2) && (planet.sea === 1 && h < -1 || slopeAt(d) < 1.5 || h < from + .3 && h > from - 8); };
 function ride(dt) {
   const m = me, b = m.mount, B = living.breed, s = b.size;
   let right = cross(m.fwd, m.dir);
@@ -7003,7 +7275,7 @@ function ride(dt) {
   const f = held('w') - held('s') - stick.y, r = held('d') - held('a') + stick.x, amount = Math.min(1, Math.hypot(f, r));
   const floor = Math.max(heightAt(m.dir), planet.sea ? -1.3 : -1e9), grounded = m.vr === 0 && m.h <= floor + .02, wade = planet.sea && heightAt(m.dir) < -.5;
   // the way it is asked to go, and how fast: it is slow in the water, and cannot turn sharply at a gallop
-  const go = f > .15, want = go ? veer(m.fwd, m.dir, r * .75) : Math.abs(r) > .15 ? veer(b.f, b.d, r * 1.2) : null;
+  const go = f > .15, want = go ? veer(m.fwd, m.dir, r * .75) : Math.abs(r) > .15 ? veer(b.f, b.d, r * 1.2) : time - m.since < 1.4 && b.v < 1 ? m.fwd : null;
   let pace = go ? (touched ? RIDE.sprint * amount ** 1.5 : held('shift') ? RIDE.sprint : RIDE.run) : f < -.15 ? (b.v < .5 ? -1.4 : 0) : b.v > 2 ? b.v : 0;
   if (wade) pace = Math.min(pace, RIDE.swim);
   if (want && grounded) {
@@ -7014,17 +7286,23 @@ function ride(dt) {
   } else b.leans = (b.leans || 0) * Math.exp(-dt * 5);
   if (grounded) b.v += clamp(pace - b.v, -(f < -.15 ? 16 : 7) * dt, (b.v < 6 ? 9 : 5) * dt);
   let gone = 0;
+  if (!m.woods || time > m.looked || m.looked > time + 1) { m.looked = time + .3; m.woods = planet.trees.filter(t => len(sub(t.pos, cam.pos)) < 34); }
   if (Math.abs(b.v) > .02) {
-    const step = b.v * dt, ahead = (way, x) => outFrom(b.d, way, x), clear = way => fordable(ahead(way, step + Math.sign(b.v) * (B.long * s + .5))) || !grounded && !deep(ahead(way, step)) && heightAt(ahead(way, step + 1)) < m.h + .3;
+    const step = b.v * dt, ahead = (way, x) => outFrom(b.d, way, x), woods = near => m.woods.some(t => { const q = norm(t.pos), far = gapTo(q, near); return far < t.r * 1.2 + .8 && far < gapTo(q, b.d); }), clear = way => fordable(ahead(way, step + Math.sign(b.v) * (B.long * s + .5)), m.h) || !grounded && !deep(ahead(way, step)) && heightAt(ahead(way, step + 1)) < m.h + .3;
     // round what is in the way, if it can; or it stops
-    const way = [0, .3, -.3, .65, -.65, 1.05, -1.05].map(a => veer(b.f, b.d, a)).find(clear);
+    // (clear of the firs too, unless they leave it no other way)
+    const ways = [0, .3, -.3, .65, -.65, 1.05, -1.05, 1.5, -1.5].map(a => veer(b.f, b.d, a)).filter(clear), way = ways.find(w => !woods(ahead(w, step + Math.sign(b.v) * B.long * s))) || ways[0];
     if (way) {
       if (way !== b.f) b.f = veer(b.f, b.d, clamp(Math.atan2(dot(way, cross(b.f, b.d)), dot(way, b.f)), -5 * dt, 5 * dt));
       const d = ahead(way, step);
       b.d = d; b.f = toward(d, add(d, b.f)); gone = Math.abs(step);
       const was = b.ph;
       b.ph += b.v * dt / (B.leg * s) * lerp(1.9, 1.05, smooth(3, 7, b.v)) * (grounded ? 1 : .25);
-      if (grounded && Math.floor(b.ph / (Math.PI / 2)) !== Math.floor(was / (Math.PI / 2))) hoof(b, smooth(2, 14, b.v));
+      // (each foot is heard as it is seen to come down: one after another at a walk, two and two at a run. layBeast())
+      if (grounded) for (let k = 0; k < 4; k++) {
+        const w = lerp([0, 1, 1.5, .5][k] * Math.PI, [0, .5, Math.PI, Math.PI + .5][k], smooth(3, 7, b.v)) - Math.PI / 2, beat = ph => Math.floor((ph + w) / (2 * Math.PI));
+        if (beat(b.ph) !== beat(was)) hoof(b, smooth(2, 14, b.v) * [1, .5, .8, .4][k]);
+      }
     } else b.v *= Math.exp(-dt * 12);
   }
   // up and down: as on foot, and it leaps further than you do
@@ -7045,6 +7323,7 @@ function ride(dt) {
   // the eye: over its back, eased up and down with it, rocking as it runs
   m.fwd = toward(m.dir, add(m.dir, m.fwd));
   m.high += (m.h - m.high) * (m.high && Math.abs(m.h - m.high) < 3 ? 1 - Math.exp(-dt * 14) : 1);
+  m.high = clamp(m.high, m.h - .6, m.h + 1.2);
   m.jolt = (m.jolt || 0) * Math.exp(-dt * 7);
   const run = smooth(3, 9, b.v) * (grounded ? 1 : 0), seat = (B.leg + B.girth * 1.5) * s + .95 + run * .13 * Math.sin(b.ph * 2 + .8) - m.jolt;
   cam.pos = add(mul(m.dir, planet.R + m.high + seat), mul(b.f, -.25 * s));
@@ -7061,7 +7340,7 @@ function ride(dt) {
 function hoof(b, hard) {
   if (!ac || ac.state !== 'running' || !document.hasFocus()) return;
   const any = () => 1 + (Math.random() - .5) * .3, [hz, q, vol, rise, secs] = STEPS[planet.sea && heightAt(b.d) < 0 ? WATER : matAt(b.d)] || STEPS[ROCK];
-  if (planet.atmo) puff(hz * .6 * any(), q, vol * (.7 + hard) * any(), rise, secs * 1.3);
+  if (planet.atmo) { puff(hz * .6 * any(), q, vol * (.7 + hard) * any(), rise, secs * 1.3); grit(planet.sea && heightAt(b.d) < 0 ? WATER : matAt(b.d), 1 + hard); }
   puff(105 * any(), .8, .16 * (.35 + hard) * any(), .004, .13, master);
 }
 // The one you rode, while you are off it: it stands about, and comes along when you go
@@ -7070,7 +7349,7 @@ function comesAlong(b, H, t) {
   H.home = H.goal = b.d;
   if (mode !== 'walk') return null;
   b.look = far < 40 ? me.dir : null;
-  if (far > (b.v > .3 ? 5 : 9)) return [toward(b.d, me.dir), far > 45 ? 11 : far > 18 ? 6.5 : 1.6, .55];
+  if (far > (b.v > .3 ? 5 : 9)) return [toward(b.d, me.dir), far > 45 ? 11 : far > 15 ? 6.5 : far > 8 ? 4.4 : 1.6, .55];
   return [null, 0, Math.sin(t * .31 + b.ph) > .3 ? .05 : .8];
 }
 
@@ -7298,7 +7577,7 @@ function drawStreams(up, L) {
   gl.uniform1fv(u.uLit, streamShapes.lit);
   gl.uniform3fv(u.uShallow, linear(hex(planet.K.shallow)));
   // (how far each of its layers of noise has run, round again after the 32 it repeats in)
-  gl.uniform4f(u.uRun, t * 1.25 * .8 % 32, t * 7 * .42 % 32, t * 8.4 * .85 % 32, t * .7 % 32);
+  gl.uniform4f(u.uRun, t * 1.25 * .45 % 64, t * 7 * .42 % 32, t * 8.4 * .85 % 32, t * .7 % 32);
   gl.bindFramebuffer(gl.FRAMEBUFFER, lifeFbo[0]);
   gl.depthFunc(gl.LESS); gl.enable(gl.BLEND);
   gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
@@ -7333,7 +7612,7 @@ function rushing() {
   if (!ac || !planet.streams) return;
   if (!voiced || voiced.ac !== ac) {
     const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain(), p = ac.createStereoPanner(), low = ac.createBiquadFilter();
-    s.buffer = hiss; s.loop = true; s.playbackRate.value = .62;
+    s.buffer = bed; s.loop = true; s.playbackRate.value = .74;
     f.type = 'bandpass'; f.Q.value = .45; low.type = 'lowpass'; low.frequency.value = 2600; g.gain.value = 0;
     s.connect(f).connect(low).connect(g).connect(p).connect(outside); s.start();
     voiced = { ac, f, g, p, at: 0 };
@@ -7352,6 +7631,7 @@ function rushing() {
   voiced.g.gain.setTargetAtTime(RUSH * loud * on, t, .25);
   if (!from) return;
   voiced.f.frequency.setTargetAtTime(lerp(1500, 520, roar), t, .4);
+  if (on && ac.state === 'running') for (let k = 0; k < 3; k++) if (Math.random() < loud * 4 - .04) drip(330 + 950 * Math.random() ** 2, .011 * Math.min(loud * 3, 1) * (.4 + Math.random()), t + .12 * Math.random(), voiced.p);
   voiced.p.pan.setTargetAtTime(Math.sin(bearing(from)) * .7 * smooth(1, 6, len(sub(from, cam.pos))), t, .2);
 }
 
@@ -7635,17 +7915,25 @@ function stomp(at, weight) {
   pan.pan.value = Math.sin(bearing(at)) * .7;
   pan.connect(planet.atmo ? outside : master);
   const o = ac.createOscillator();
-  o.frequency.setValueAtTime(64, t); o.frequency.exponentialRampToValueAtTime(26, t + .55);
+  o.type = 'triangle';
+  o.frequency.setValueAtTime(96, t); o.frequency.exponentialRampToValueAtTime(29, t + .6);
   o.connect(swell(.42 * near, .012, 1.3, t)).connect(pan);
   o.start(t); o.stop(t + 1.4);
-  for (const [hz, vol, secs] of [[120, .85, 1.6], [520, .1, 1.1]]) {
+  for (const [hz, vol, secs] of [[120, .85, 1.6], [420, .55, 1.2], [1300, .16, .5]]) {
     const s = ac.createBufferSource(), f = ac.createBiquadFilter();
     s.buffer = hiss; s.playbackRate.value = hz < 200 ? .12 : .3;
     f.type = 'lowpass'; f.frequency.value = hz;
     s.connect(f).connect(swell(vol * near, .02, secs, t)).connect(pan);
     s.start(t, Math.random() * 1.2); s.stop(t + secs);
   }
-  if (planet.atmo) puff(60, .8, .3 * near, .01, .5, master);
+  if (planet.atmo) {
+    puff(60, .8, .3 * near, .01, .5, master);
+    for (let k = 0; k < 9; k++) {
+      const s = ac.createBufferSource(), f = ac.createBiquadFilter(), at = t + .12 + 1.5 * Math.random() ** 1.5, long = .02 + .05 * Math.random();
+      s.buffer = hiss; s.playbackRate.value = .3; f.type = 'bandpass'; f.Q.value = 2; f.frequency.value = 500 + 1300 * Math.random();
+      s.connect(f).connect(swell(.3 * near * Math.random(), .003, long, at)).connect(pan); s.start(at, Math.random() * 1.7); s.stop(at + long);
+    }
+  }
 }
 // Its voice: a horn as big as a hill, on the low note of the planet's own key, that comes up to its pitch and sinks from
 // it: two reeds a little out of tune and one an octave under them, through a throat that opens and closes
@@ -7700,6 +7988,7 @@ function sleeperStep(dt) {
     const sounded = soundHill(S, Math.ceil(dt * 330));
     if (!S.still && sounded && e > LIES + RISE / 1.3 + .5) {
       S.still = true;
+      plants.of = null;
       planet.hill = E.bed.d; keep();
       S.says = time + 5;
       for (const [f, k, , h] of E.cells) planet.height[f][k] = Math.max(planet.height[f][k], h);
@@ -7941,7 +8230,10 @@ function hangOn(dt) {
   const see = add(mul(m.fwd, Math.cos(m.pitch)), mul(up, Math.sin(m.pitch)));
   // w goes the way you look, along the stone, and up it where you look straight at it
   const f = held('w') - held('s') - stick.y, r = held('d') - held('a') + stick.x, amount = Math.min(1, Math.hypot(f, r));
-  const flatTo = v => sub(v, mul(n, dot(v, n))), a = flatTo(see), l = len(a), rise = flatTo(up);
+  const flatTo = v => sub(v, mul(n, dot(v, n))), a = flatTo(see), l = len(a), over = smooth(-.1, -.6, flat);
+  let rise = flatTo(up);
+  // (under the hill there is no up: it goes out, to the nearest edge, and round that)
+  if (over) { const c = sub(p, S.pose.pieces[23][0]), out = sub(c, mul(up, dot(c, up))); rise = add(rise, mul(flatTo(len(out) > 1 ? norm(out) : S.pose.f), 1.2 * over)); }
   const fore = norm(add(mul(a, l), mul(rise, stands ? .001 : 1.15 - l))), side = cross(fore, n);
   const asked = amount > .15 ? norm(add(mul(fore, f), mul(side, r))) : null;
   if (held(' ') && !h.sprung && h.lunge <= 0 && !stands && asked && m.grip > .05) { h.lunge = .34; h.way = asked; m.grip -= GRIP.lunge; if (soundsNow()) puff(300, .8, .1, .01, .16); }
@@ -7957,16 +8249,19 @@ function hangOn(dt) {
   // the grip
   const moves = h.moving = amount > .15 || h.lunge > 0;
   if (stands && wring < .3) m.grip += dt / GRIP.back;
-  else m.grip -= dt * (moves ? 1 / GRIP.climb : 1 / GRIP.still) * (1 + wring * (moves ? 5 : 1));
+  else m.grip -= dt * (moves ? 1 / GRIP.climb : 1 / GRIP.still) * (1 + wring * (moves ? 2 : 1));
   m.grip = Math.min(m.grip, 1);
   if (moves && (h.slid += pace * dt) > 1.5) { h.slid = 0; if (soundsNow()) puff(stands ? 420 : 1500, .7, .05, .006, .09); }
   h.body = p;
   // the eye: behind you the way you look, and clear of the stone
   let eye = add(add(p, mul(see, -ARM)), add(mul(up, .7), mul(n, stands ? 0 : 1.1)));
-  for (let k = 0; k < 2; k++) { const d = bodyAt(eye)[0]; if (d < 1.3) eye = add(eye, mul(faceAt(eye), 1.3 - d)); }
+  for (let k = 0; k < 3; k++) { const d = bodyAt(eye)[0]; if (d < 1.3) eye = add(eye, mul(faceAt(eye), 1.3 - d)); }
+  const from = add(p, mul(n, .5)), clear = to => { let k = 1; while (k <= 9 && bodyAt(add(mul(from, 1 - k / 9), mul(to, k / 9)))[0] > .4) k++; return add(mul(from, 1 - (k - 1) / 9), mul(to, (k - 1) / 9)); };
+  eye = clear(eye);
   const ground = planet.R + groundAt(norm(eye)) + .6;
   if (len(eye) < ground) eye = mul(norm(eye), ground);
   h.arm = h.arm ? add(h.arm, mul(sub(sub(eye, p), h.arm), 1 - Math.exp(-dt * 9))) : sub(eye, p);
+  if (bodyAt(add(p, h.arm))[0] < .4) h.arm = sub(eye, p);
   m.h = len(p) - planet.R - EYE;
   m.vr = 0;
   cam.pos = p;
@@ -7997,12 +8292,17 @@ function keepOut(dt) {
 function feels(S, dt, t) {
   if (!me.hang) S.itch = Math.max((S.itch || 0) - dt * .5, 0);
   else if (me.hang.hold.i < 13 || me.hang.hold.i > 18) S.itch = (S.itch || 0) + dt;   // (over its hips)
-  if (S.itch > 13 && !(S.shakes > 0) && !S.ending) { S.shakes = 3.4; S.itch = 0; groan(S.pose.head, .5, 2.2); }
+  if (S.itch > (S.felt ? 13 : 6) && !(S.shakes > 0) && !S.ending) { S.shakes = 3.4; S.itch = 0; S.felt = true; groan(S.pose.head, .5, 2.2); }
   if (S.shakes > 0) S.shakes -= dt;
   const want = S.shakes > 0 && S.shakes < 2.9 ? 1 : 0;
   S.wring = (S.wring || 0) + (want - (S.wring || 0)) * (1 - Math.exp(-dt * (want ? 7 : 4)));
   // (its stride waits for it)
   if (S.wring > .02) S.woke += dt * S.wring * .8;
+  // Someone on foot by its feet makes it stop, once both of them are down, and look; and so does whoever saw it get up
+  if (S.halt > 0) { S.halt -= dt; if (me.hang) S.halt = Math.min(S.halt, 1.5); S.woke += dt; }
+  else if (t > RISE + GAIT.beat && !S.ending && mode === 'walk' && !me.mount && !me.hang && time > (S.heeds || 0) && (t - RISE) / GAIT.beat % 1 < dt / GAIT.beat * 1.5 && gapTo(me.dir, S.pose.d) < (S.heeds ? 50 : 125)) {
+    S.halt = 14; S.heeds = time + 48; groan(S.pose.head, .3, 2.6);
+  }
 }
 
 // Its last signal read, it has done what it got up for. It brings its feet together, goes down onto its hands the way it
@@ -8013,6 +8313,7 @@ function liesDown(S) {
   Object.assign(bed, { coat: S.coat, gaze: S.gaze });
   S.ending = { at: time, from: S.pose, bed, did: 0 };
   Object.assign(S, { d: bed.d, f: bed.f, side: bed.side });
+  planet.hill = bed.d; keep();
 }
 function restingPose(S) {
   const E = S.ending, e = time - E.at, t = RISE - Math.max(e - LIES, 0) * 1.3;
@@ -8032,11 +8333,7 @@ function soundHill(S, much) {
   const E = S.ending, bed = E.bed, R = planet.R;
   if (!E.cells) {
     E.cells = []; E.next = 0; E.low = poseOf(bed, 0);
-    for (let f = 0; f < 6; f++) {
-      const [g, u, v] = cubeUV(bed.d), span = Math.ceil(30 / (Math.PI / 2 * R / SIDE) * 1.6);
-      if (g !== f) continue;
-      for (let j = Math.max(Math.floor(v) - span, 0); j <= Math.min(v + span, SIDE - 1); j++) for (let i = Math.max(Math.floor(u) - span, 0); i <= Math.min(u + span, SIDE - 1); i++) if (gapTo(faceDir(f, i, j), bed.d) < 29) E.cells.push([f, j * SIDE + i, faceDir(f, i, j).slice(), 0]);
-    }
+    texelsNear(bed.d, 29, (f, k, q) => E.cells.push([f, k, q.slice(), 0]));
   }
   const was = S.pose;
   S.pose = E.low;
@@ -8071,21 +8368,24 @@ function build() {
   }
   // (asking whether it is done makes the page wait for it, but for browsers that can say so without)
   if (dream.ext ? !gl.getProgramParameter(dream.made.p, dream.ext.COMPLETION_STATUS_KHR) : performance.now() - dream.since < 6000) return;
-  linked(dream.made);
+  try { linked(dream.made); } catch (e) { console.warn(e); dream.made = null; dream.never = true; return; }
   const was = scene;
   scene = dream.made; dream.made = null; dream.on = true;
   gl.deleteProgram(was.p);
 }
-// where it can lie near a signal, within 70 m: the most even ground, and dry
+// where it can lie: the most even ground within 70 m of a signal, and dry; or, among small islands, wherever there is such ground
 function bedBy(b) {
   const p = planet, others = [...p.beacons.filter(o => o !== b).map(o => o.dir), ...p.finds.map(f => norm(f.pos))];
   let best = null;
-  for (const far of [0, 18, 36, 54, 70]) for (let k = 0; k < (far ? 12 : 1); k++) {
-    const d = far ? outFrom(b.dir, veer(levelAt(b.dir)[0], b.dir, k * Math.PI / 6 + far), far) : b.dir, e = levelAt(d)[0], h = [];
+  const look = places => { for (const [far, d] of places) {
+    const e = levelAt(d)[0], h = [];
     for (const m of [0, 10, 20, 30]) for (let a = 0; a < (m ? 10 : 1); a++) { const q = outFrom(d, veer(e, d, a * Math.PI / 5), m || .01); if (matAt(q) !== TREE) h.push(heightAt(q)); }
     const low = Math.min(...h), cost = Math.max(...h) - low + far * .04 + (p.sea && low < .6 ? 30 : 0) + (others.some(o => gapTo(o, d) < 42) ? 30 : 0) + ((p.streams || []).some(S => S.at.some(q => gapTo(q.d, d) < 34)) ? 14 : 0);
     if (!best || cost < best.cost) best = { cost, d };
-  }
+  } };
+  look([0, 18, 36, 54, 70].flatMap(far => Array.from({ length: far ? 12 : 1 }, (_, k) => [far, far ? outFrom(b.dir, veer(levelAt(b.dir)[0], b.dir, k * Math.PI / 6 + far), far) : b.dir])));
+  // (all over the world, a place to every 28 m or so, the nearer the better)
+  if (!best || best.cost >= 24) look(Array.from({ length: 4000 }, (_, i) => { const y = 1 - (i + .5) / 2000, q = Math.sqrt(1 - y * y); return [q * Math.cos(i * 2.4), y, q * Math.sin(i * 2.4)]; }).filter(d => heightAt(d) > 2).map(d => [gapTo(d, b.dir) * .2, d]));
   return best && best.cost < 24 ? best.d : null;
 }
 function dreams() {
@@ -8099,9 +8399,11 @@ function dreams() {
     last.dir = bed; last.base = mul(bed, p.R + heightAt(bed));
     sleeper = Object.assign(itsRound(last), { world: p.seed, wakes: time + 1e7 });
     // (a tree or two stands where it lies)
-    p.trees = p.trees.filter(t => gapTo(norm(t.pos), bed) > 21);
+    const cut = new Map();
+    p.trees = p.trees.filter(t => { if (gapTo(norm(t.pos), bed) > 21) return true; fell(t, cut); return false; });
+    if (cut.size) { relief(cut); patchPlanet(cut); plants.of = null; }
   }
-  if (!dream.on) return build();
+  if (!dream.on) return dream.never ? undefined : build();
   const S = sleeper;
   if (S.woke !== null || S.wakes < time + 1e6) return;
   const far = gapTo(S.d, norm(cam.pos));
@@ -8151,7 +8453,7 @@ function answers() {
   const age = quake ? time - quake.t : 9;
   if (mode === 'walk' && age < 3.2 && age >= 0 && !STILL.matches) cam.pos = add(cam.pos, mul(norm(cam.pos), quake.by * Math.sin(Math.PI * age / 3.2) * Math.sin(age * 34)));
   const S = sleeper;
-  if (S && S.says && time > S.says) { S.says = 0; say(`survey of ${planet.name} complete. lift off from the ship, or ${touched ? 'the menu' : 'n'} for another world`, 9); }
+  if (S && S.says && time > S.says) { S.says = 0; tune.next = time + 3; say(`survey of ${planet.name} complete. lift off from the ship, or ${touched ? 'the menu' : 'n'} for another world`, 9); }
 }
 
 // Where it lay down for good, on a world you come back to: the hill it is, raised out of the finished land with its firs and
@@ -8170,7 +8472,7 @@ function layHill(d) {
   if (tree) for (let k = 0; k < 4; k++) {
     const at = outFrom(d, veer(e, d, 1.7 * k + r()), 3 + 4.5 * r()), base1 = heightAt(at), h = 6.5 + 3 * r(), wide = 1.7, c = hex(tree.col).map(v => v * 255);
     texelsNear(at, wide, (f, i, q) => put(f, i, base1 + h * (1 - gapTo(q, at) / (.9 * wide)), TREE, c, 1 + (tree.glow || 0) * 254));
-    p.trees.push({ pos: mul(at, R + base1), h, r: wide, seed: 11 + 9 * k, reach: wide * 1.2 + .9 });
+    p.trees.push({ pos: mul(at, R + base1), h, r: wide, seed: 11 + 9 * k, reach: wide * 1.5 + .9 });
   }
   relief(cut);
   p.hill = d;
@@ -8218,25 +8520,235 @@ const surf = { level: null, swell: null, band: null, src: null, pan: null, looke
 // near and where, the second the ice was last asked whether it sings, and the insects in earshot.
 const place = { note: null, pitch: null, firs: null, firsBand: null, veins: null, veinsPan: null, wind: null, looked: -1, at: [0, 0, 0], lift: 0, lava: 0, lavaSide: [0, 0, 0], second: -1, insects: new Map() };
 
+// ---- the room it is all heard in
+// The bells and the piano go through one way of their own, and that, the chord and whatever is outside send some of
+// themselves on to the hills, which give it back, duller and duller, for a couple of seconds.
+let bells = null, echo = null, bed = null, reed = null;
+function way(to, sent) {
+  const g = ac.createGain(), s = ac.createGain();
+  s.gain.value = sent;
+  g.connect(to); g.connect(s).connect(echo);
+  return g;
+}
+// what comes back off the hills: noise that dies away, its top going first, with a few plain echoes early in it
+function hills() {
+  const rate = ac.sampleRate, n = Math.round(rate * 2.7), b = ac.createBuffer(2, n, rate);
+  for (let c = 0; c < 2; c++) {
+    const d = b.getChannelData(c), from = Math.round(rate * .026);
+    let low = 0;
+    for (let i = from; i < n; i++) {
+      const t = (i - from) / rate;
+      low += (Math.random() * 2 - 1 - low) * (.06 + .5 * Math.exp(-t * 3.2));
+      d[i] = low * Math.min(t / .03, 1) * Math.exp(-t * 2.5);
+    }
+    for (const [at, k] of [[.071, .5], [.118, .34], [.187, .26], [.263, .17]]) d[Math.round(rate * (at + .009 * c))] += k;
+    for (let i = n - 2000; i < n; i++) d[i] *= (n - i) / 2000;
+  }
+  return b;
+}
+// A long stretch of soft noise, one for each ear, for all that goes on and on: the wind, the firs, the surf, the streams.
+// It has less of the highs than the hiss the short sounds are cut from, and its end runs into its beginning
+function longNoise() {
+  const rate = ac.sampleRate, n = rate * 7, x = rate / 2 | 0, b = ac.createBuffer(2, n, rate);
+  for (let c = 0; c < 2; c++) {
+    const d = b.getChannelData(c), over = new Float32Array(x);
+    let p = 0, q = 0, r = 0;
+    for (let i = 0; i < n + x; i++) {
+      const w = Math.random() * 2 - 1;
+      p = .99765 * p + w * .099046; q = .963 * q + w * .2965164; r = .57 * r + w * 1.0526913;
+      const v = (p + q + r + w * .1848) * .142;   // (as loud as the hiss is at 500 Hz)
+      if (i < n) d[i] = v; else over[i - n] = v;
+    }
+    for (let i = 0; i < x; i++) d[i] = d[i] * Math.sqrt(i / x) + over[i] * Math.sqrt(1 - i / x);
+  }
+  return b;
+}
+// a drop: a blip that slides up, of the water in a stream and round your feet
+function drip(hz, vol, t, to) {
+  const o = ac.createOscillator(), long = .03 + .05 * Math.random();
+  o.frequency.setValueAtTime(hz, t); o.frequency.exponentialRampToValueAtTime(hz * (1.25 + .5 * Math.random()), t + long);
+  o.connect(swell(vol, .004, long * 1.8, t)).connect(to);
+  o.start(t); o.stop(t + long * 1.8);
+}
+// What a step has in it besides its puff: the foot's own weight coming down, and grains, blades brushing, grit turning over,
+// crust giving way. For each ground: the pitch of the first, Hz, and how loud; how many grains, the middle of their band,
+// how loud each is, and the seconds they come in
+const GRIT = {
+  [SAND]: [120, .05, 6, 3000, .028, .14],
+  [GRASS]: [112, .075, 7, 2700, .034, .12],
+  [DRY]: [105, .1, 8, 1900, .045, .08],
+  [ROCK]: [150, .08, 3, 2400, .045, .04],
+  [SNOW]: [118, .07, 16, 1350, .042, .2],
+  [ICE]: [175, .06, 4, 3900, .03, .05],
+  [LAVA]: [84, .1, 5, 850, .05, .15],
+  [WATER]: [140, .05, 6, 0, .02, .3],
+};
+function grit(under, weight) {
+  const [low, body, n, hz, vol, over] = GRIT[under] || GRIT[ROCK], t = ac.currentTime, any = () => .75 + .5 * Math.random(), o = ac.createOscillator();
+  o.frequency.setValueAtTime(low * 1.5 * any(), t); o.frequency.exponentialRampToValueAtTime(low * .55, t + .08);
+  o.connect(swell(body * weight * any(), .005, .16, t)).connect(outside); o.start(t); o.stop(t + .16);
+  for (let k = 0; k < n; k++) {
+    const at = t + over * Math.random() ** 1.3;
+    if (!hz) { drip(480 + 900 * Math.random(), vol * weight * any(), at + .03, outside); continue; }
+    const s = ac.createBufferSource(), f = ac.createBiquadFilter(), long = .012 + .022 * Math.random();
+    s.buffer = hiss; s.playbackRate.value = .5; f.type = 'bandpass'; f.Q.value = 2.2; f.frequency.value = hz * (.55 + .9 * Math.random());
+    s.connect(f).connect(swell(vol * weight * any(), .003, long, at)).connect(outside); s.start(at, Math.random() * 1.8); s.stop(at + long);
+  }
+}
+// An animal's voice: a reed at the pitch of its kind, through a throat with two hollows in it, and trembling if that kind's
+// does. voice: how fast it trembles, Hz, and how deep; the two hollows, Hz; how long it lasts, s; and how its pitch goes,
+// from its beginning to its height to its end; and how much louder than the rest it is
+function lowing(hz, voice, secs, vol, t, to) {
+  const [shake, deep, one, two, , goes, loud = 1] = voice, o = ac.createOscillator(), breath = ac.createBufferSource(), airy = ac.createGain(), g = swell(vol * loud, secs * .18, secs, t), m = ac.createGain();
+  o.type = 'sawtooth';
+  o.frequency.setValueAtTime(hz * goes[0], t); o.frequency.linearRampToValueAtTime(hz * goes[1], t + secs * .3); o.frequency.linearRampToValueAtTime(hz * goes[2], t + secs);
+  breath.buffer = hiss; breath.playbackRate.value = .4; breath.loop = true; airy.gain.value = .22;
+  if (shake) {
+    const l = ac.createOscillator(), k = ac.createGain();
+    m.gain.value = 1 - deep / 2; k.gain.value = deep / 2;
+    l.frequency.setValueAtTime(shake * 1.15, t); l.frequency.linearRampToValueAtTime(shake * .8, t + secs);
+    l.connect(k).connect(m.gain); l.start(t); l.stop(t + secs);
+  }
+  for (const [f, part, q] of [[one, 1, 3.2], [two, .42, 4.5]]) {
+    const b = ac.createBiquadFilter(), p = ac.createGain();
+    b.type = 'bandpass'; b.frequency.value = f; b.Q.value = q; p.gain.value = part;
+    o.connect(b); breath.connect(airy).connect(b); b.connect(p).connect(m);
+  }
+  m.connect(g).connect(to);
+  o.start(t); o.stop(t + secs); breath.start(t, Math.random()); breath.stop(t + secs);
+}
+// The songbirds of a world are of five kinds, and each kind has a phrase of its own, that it says once or a few times over
+function phraseOf(kind) {
+  const r = mulberry(hashStr(`${planet.seed} bird ${kind}`)), base = 2000 + 1700 * r(), n = 2 + Math.floor(4 * r()), out = [];
+  for (let k = 0; k < n; k++) out.push([base * [1, 1.125, 1.25, .89, 1.5, .75][Math.floor(r() * 6)], .05 + .13 * r(), [.74, .88, 1, 1.16, 1.32][Math.floor(r() * 5)], r() < .24 ? 20 + 14 * r() : 0, .02 + .06 * r()]);
+  return out;
+}
+function birdSays(kind, vol, t, to) {
+  const notes = phraseOf(kind), times = 1 + Math.floor(3 * Math.random());
+  for (let g = 0; g < times; g++) {
+    for (const [hz, long, slide, trill, gap] of notes) {
+      const v = vol * (.8 + .4 * Math.random());
+      for (const [k, part] of [[1, 1], [2, .09]]) {
+        const o = ac.createOscillator();
+        o.frequency.setValueAtTime(hz * k, t); o.frequency.exponentialRampToValueAtTime(hz * k * slide, t + long);
+        if (trill) { const l = ac.createOscillator(), d = ac.createGain(); l.frequency.value = trill; d.gain.value = hz * k * .055; l.connect(d).connect(o.frequency); l.start(t); l.stop(t + long); }
+        o.connect(swell(v * part, .014, long, t)).connect(to); o.start(t); o.stop(t + long);
+      }
+      t += long + gap;
+    }
+    t += .3 + .5 * Math.random();
+  }
+}
+
+// ---- the tune
+//
+// Every world has a tune of its own, and it is made of nothing but the notes its five signals call with. At first there is
+// hardly any of it: the notes of the signals you have not read are left out, and the time they would take goes by in
+// silence. Each signal read puts its note in its place, and with the last the tune is whole. It is played now and then,
+// softly, as on an old piano in another room, slower and an octave down at night, and never the same way twice; and not
+// while the sleeper walks, till you stand on its back or it lies down again.
+const TUNE_LOUD = .026;
+const tune = { of: null, bars: [], out: null, next: 5, ends: 0 };
+// The tune of this world: two phrases of four notes in one rhythm. The first ends open; the second begins as it did and comes
+// home, to the key's own note (the second of the five). It goes by step, and a leap is taken back by a step the other way;
+// and all five notes are in it. There are not many such tunes, and each world has one of them
+function compose() {
+  const r = mulberry(hashStr(planet.seed + ' tune')), five = [0, 1, 2, 3, 4], out = [];
+  const sings = a => a.every((v, i) => { const s = v - a[i - 1], back = a[i + 1] - v; return !i || Math.abs(s) < 2 || Math.abs(s) === 2 && (i === a.length - 1 || back === -Math.sign(s)); }) && a.every((v, i) => i < 2 || v !== a[i - 1] || v !== a[i - 2]);
+  for (const a of [1, 2, 3, 4]) for (const b of five) for (const c of five) for (const d of [0, 2, 3, 4]) for (const f of five) for (const g of [0, 2]) {
+    const one = [a, b, c, d], two = [a, f, g, 1];
+    if (Math.abs(f - b) < 2 && new Set([...one, ...two]).size === 5 && sings(one) && sings(two)) out.push([...one, ...two]);
+  }
+  const walk = out[Math.floor(r() * out.length)], beats = [[1, 1, 1, 3], [1.5, .5, 1, 3], [2, 1, 1, 2], [1, 1, 2, 2], [1, 2, 1, 2], [1, .5, .5, 2]][Math.floor(r() * 6)];
+  tune.of = planet.seed;
+  tune.bars = walk.map((k, i) => [k, beats[i % 4] + (i === 7 ? 1 : 0)]);
+}
+// one note of it: a soft hammer on a string, its overtones gone long before it is
+function felt(f, t, vol, pan) {
+  const p = ac.createStereoPanner(), soft = ac.createBiquadFilter();
+  p.pan.value = pan;
+  soft.type = 'lowpass'; soft.Q.value = -3;
+  soft.frequency.setValueAtTime(Math.min(f * 7, 5200), t); soft.frequency.setTargetAtTime(f * 2.2, t, .35);
+  soft.connect(p).connect(tune.out || (tune.out = way(master, .5)));
+  for (const [k, part, secs] of [[1, 1, 4.2], [1.0016, .5, 3.4], [2.001, .3, 2.2], [3.004, .1, 1.3], [4.012, .045, .8]]) {
+    const o = ac.createOscillator();
+    o.frequency.value = f * k;
+    o.connect(swell(vol * part, .009, secs, t)).connect(soft);
+    o.start(t); o.stop(t + secs);
+  }
+}
+// lets go of what is still to come of it
+function hush() {
+  const old = tune.out;
+  if (!old) return;
+  tune.out = null; tune.ends = 0;
+  old.gain.setTargetAtTime(0, ac.currentTime, .3);
+  setTimeout(() => old.disconnect(), 3000);
+}
+function playTune() {
+  if (!ac || ac.state !== 'running' || !document.hasFocus() || !opts.music || mode === 'loading' || menu.open) return;
+  if (tune.of !== planet.seed) { compose(); tune.next = time + 9; }
+  if (tune.next > time + 90) tune.next = time + 9;
+  if (time < tune.next) return;
+  const walking = sleeper && sleeper.woke !== null && !sleeper.still, up = me.hang && me.hang.stands && me.hang.hold.i > 18;
+  if (walking && !up) { tune.next = time + 6; return; }
+  const have = planet.beacons.map(b => b.got), many = have.filter(Boolean).length;
+  if (!many) { tune.next = time + 12; return; }
+  const sun = dot(norm(cam.pos), sunDir()), night = smooth(.05, -.15, sun), low = night > .5 ? .5 : 1, whole = many === 5;
+  let beat = lerp(.56, .78, night) * (me.mount && me.mount.v > 6 ? .86 : 1), t = ac.currentTime + .15;
+  const goes = whole ? 2 : 1, root = 110 * 2 ** (planet.key / 12);
+  for (let g = 0; g < goes; g++) {
+    tune.bars.forEach(([k, beats], i) => {
+      const late = .018 * Math.random(), last = g === goes - 1 && i === 7;
+      if (have[k]) {
+        felt(note(k) * low, t + late, TUNE_LOUD * (i % 3 === 0 ? 1 : .78) * (.88 + .24 * Math.random()) * (low < 1 ? 1.25 : 1), .28 * Math.sin(k * 2.3));
+        // (the second time round, some of it doubled an octave up)
+        if (whole && g && Math.random() < .4) felt(note(k) * low * 2, t + late + .02, TUNE_LOUD * .3, -.3);
+      }
+      // a low note under it where it begins, half way, and at the end
+      if (i === 0 || i === 4 || last) felt(root * 2 ** ((i === 4 ? 3 : 0) / 12), t + late, TUNE_LOUD * .62, 0);
+      if (whole && (i === 2 || i === 6)) felt(root * 2 ** ((i === 2 ? 7 : 10) / 12), t + late, TUNE_LOUD * .42, .1);
+      t += beats * beat * (last ? 1.2 : 1);
+    });
+    t += beat;
+  }
+  tune.ends = time + (t - ac.currentTime);
+  tune.next = tune.ends + 9 + 24 * Math.random() * (whole ? 1.3 : 1);
+}
+
 function startAudio() {
   if (ac) return;
   ac = new AudioContext();
   master = ac.createGain();
   master.gain.value = 0;
   master.gain.setTargetAtTime(loudness(), ac.currentTime, 1.5);
-  master.connect(ac.destination);
-  drones = ac.createGain();   // the drone's held notes go through here, so that a world's chord can be let go
-  drones.connect(master);
+  // the last stage of all: a little taken off the top, and a soft ceiling, so that a foot of the sleeper, the surf and a
+  // chord together never crackle (such a ceiling lifts all of it by about what it holds down: `even` takes that off again)
+  const mellow = ac.createBiquadFilter(), ceiling = ac.createDynamicsCompressor(), even = ac.createGain();
+  mellow.type = 'highshelf'; mellow.frequency.value = 6500; mellow.gain.value = -4;
+  ceiling.threshold.value = -14; ceiling.knee.value = 14; ceiling.ratio.value = 5; ceiling.attack.value = .004; ceiling.release.value = .28;
+  even.gain.value = 2;
+  // (what is too quick for it, the edge of a hoof beat close by, is rounded over instead of cut off flat)
+  const cap = ac.createWaveShaper();
+  cap.curve = Float32Array.from({ length: 1025 }, (_, i) => { const x = i / 512 - 1, a = Math.abs(x); return Math.sign(x) * (a < .5 ? a : .5 + .45 * Math.tanh((a - .5) / .45)); });
+  master.connect(mellow).connect(ceiling).connect(even).connect(cap).connect(ac.destination);
+  echo = ac.createConvolver();
+  echo.buffer = hills();
+  echo.connect(master);
+  bed = longNoise();
+  bells = way(master, .5);
+  drones = way(master, .45);   // the drone's held notes go through here, so that a world's chord can be let go
+  drones.gain.value = opts.music;
   outside = ac.createBiquadFilter();
   outside.type = 'lowpass'; outside.frequency.value = 18000; outside.Q.value = -3;   // (as level below its pitch as such a filter gets)
-  hull = ac.createGain();
-  outside.connect(hull).connect(master);
+  hull = way(master, .2);
+  outside.connect(hull);
 
   hiss = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate);
   const data = hiss.getChannelData(0);
   for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
   const src = ac.createBufferSource();
-  src.buffer = hiss; src.loop = true;
+  src.buffer = bed; src.loop = true;
   windBand = ac.createBiquadFilter();
   windBand.type = 'bandpass'; windBand.Q.value = .7;
   wind = ac.createGain();
@@ -8277,7 +8789,7 @@ function startAudio() {
   // the surf: the wind's noise again, slower and duller, its loudness by the shore's distance times the swell and
   // fall of each wave, placed on the shore's side (soundTick)
   surf.src = ac.createBufferSource();
-  surf.src.buffer = hiss; surf.src.loop = true;
+  surf.src.buffer = bed; surf.src.loop = true;
   surf.band = ac.createBiquadFilter();
   surf.band.type = 'lowpass';
   surf.level = ac.createGain(); surf.level.gain.value = 0;
@@ -8311,7 +8823,7 @@ for (const type of ['touchend', 'pointerup', 'click', 'keydown']) addEventListen
 // on and the fifth signal completes it.
 function drone() {
   setTimeout(drone, 9000);
-  if (document.hidden) return;
+  if (document.hidden || !opts.music) return;
   // (while the sound is held, waiting for a gesture, its clock stands still: one chord waits there, not one more
   // every nine seconds, all to sound at once when it is let go)
   const t = ac.currentTime, root = 55 * 2 ** (planet.key / 12);
@@ -8324,23 +8836,33 @@ function drone() {
 }
 // one held note of the drone from t: in over 5 s, out by 16 s, the next one in before it has gone
 function hold(f, t, vol) {
-  const o = ac.createOscillator(), g = ac.createGain();
-  o.frequency.value = f * (1 + (Math.random() - .5) * .004);
+  if (!reed || reed.of !== ac) reed = { of: ac, wave: ac.createPeriodicWave(new Float32Array(9), Float32Array.from([0, 1, .46, .24, .13, .08, .05, .03, .02])) };
+  const g = ac.createGain(), soft = ac.createBiquadFilter();
+  soft.type = 'lowpass'; soft.Q.value = -3;
+  soft.frequency.setValueAtTime(f * 1.5 + 90, t); soft.frequency.linearRampToValueAtTime(f * 4 + 260, t + 6.5); soft.frequency.linearRampToValueAtTime(f * 1.5 + 90, t + 16);
   g.gain.setValueAtTime(0, t);
-  g.gain.linearRampToValueAtTime(vol, t + 5);
+  g.gain.linearRampToValueAtTime(vol * .28, t + 5);
   g.gain.linearRampToValueAtTime(0, t + 16);
-  o.connect(g).connect(drones);
-  o.start(t); o.stop(t + 16.5);
+  for (const j of [-1, 1]) {
+    const o = ac.createOscillator(), p = ac.createStereoPanner();
+    o.setPeriodicWave(reed.wave);
+    o.frequency.value = f; o.detune.value = j * (3.5 + 2.5 * Math.random());
+    p.pan.value = .5 * j;
+    o.connect(p).connect(soft);
+    o.start(t); o.stop(t + 16.5);
+  }
+  soft.connect(g).connect(drones);
 }
 // The next world is in another key, and the notes held for this one would ring on into it for up to sixteen
 // seconds, two chords at once. They are let go over a couple of seconds, and the next world's are held afresh.
 function letGo() {
   if (!ac) return;
+  hush();
   const old = drones;
   old.gain.setTargetAtTime(0, ac.currentTime, .6);
   setTimeout(() => old.disconnect(), 5000);
-  drones = ac.createGain();
-  drones.connect(master);
+  drones = way(master, .45);
+  drones.gain.value = opts.music;
 }
 // the note of signal i, the one it calls with
 const note = i => 220 * 2 ** ((planet.key + [10, 12, 15, 17, 19][i]) / 12);
@@ -8350,10 +8872,10 @@ const note = i => 220 * 2 ** ((planet.key + [10, 12, 15, 17, 19][i]) / 12);
 function sing(i) {
   if (!ac) return;
   const f = note(i);
-  for (const [k, part, secs] of [[1, 1, 4], [2, .25, 1.2], [.5, .45, 6]]) {
+  for (const [k, part, secs] of [[1, 1, 4], [2, .25, 1.2], [.5, .45, 6], [2.76, .1, .8], [5.4, .035, .25]]) {
     const o = ac.createOscillator();
     o.frequency.value = f * k;
-    o.connect(swell(.1 * part * Math.sqrt(440 / f), .01, secs)).connect(master);
+    o.connect(swell(.1 * part * Math.sqrt(440 / f), .008, secs)).connect(bells);
     o.start(); o.stop(ac.currentTime + secs);
   }
   hold(f / 2, ac.currentTime + 1, .02);
@@ -8365,7 +8887,7 @@ function found() {
   for (const [k, part, secs] of [[1, 1, 3], [2, .3, 1]]) {
     const o = ac.createOscillator();
     o.frequency.value = f * k;
-    o.connect(swell(.09 * part, .01, secs)).connect(master);
+    o.connect(swell(.09 * part, .01, secs)).connect(bells);
     o.start(); o.stop(ac.currentTime + secs);
   }
 }
@@ -8389,7 +8911,7 @@ function swell(vol, rise, secs, t = ac.currentTime) {
 // what tells a signal ahead from one behind; with no air it can only be radio, and the hull is nothing to it.
 function ping(i, vol, pan, lit, t = ac.currentTime) {
   const f = note(i);
-  for (const [k, part, secs, to] of [[1, 1, 1.6, outside], [2, lit * .3, .5, hull]]) {
+  for (const [k, part, secs, to] of [[1, 1, 1.6, outside], [2, lit * .3, .5, hull], [2.76, lit * .08, .3, hull]]) {
     const o = ac.createOscillator(), p = ac.createStereoPanner();
     o.frequency.value = f * k;
     p.pan.value = pan;
@@ -8443,7 +8965,8 @@ function tread(walked, dt, fell) {
     // (in the sea, or on the beach while the surf's wash is over your feet)
     const under = planet.sea && (heightAt(me.dir) < 0 || planet.sea === 1 && washAt(me.dir) > heightAt(me.dir)) ? (planet.sea > 1 ? LAVA : WATER) : (planet.streams || []).some(S => S.at.some(q => gapTo(q.d, me.dir) < q.half)) ? WATER : matAt(me.dir);
     const [hz, q, vol, rise, secs] = STEPS[under] || STEPS[ROCK];
-    puff(hz * (1 + foot * .04) * any(), q, vol * (weight + hard * .7) * any(), rise, secs * any());
+    puff(hz * (1 + foot * .04) * any(), q, vol * 1.1 * (weight + hard * .7) * any(), rise, secs * any());
+    grit(under, (weight + hard) * 1.6);
   }
   // the thud comes up through your boots: under a landing, and with no air it is all there is of a step
   const thud = (planet.atmo ? hard : hard + weight * .35) * .3;
@@ -8564,7 +9087,7 @@ function ease(p, v, t, k) {
 function lull(all) {
   if (!ac) return;
   for (const g of [place.note, place.firs, place.veins, drive.out, ...(all ? [hum] : [])]) ease(g.gain, 0, ac.currentTime, .3);
-  for (const g of [surf.level, ...(all ? [wind] : [])]) g.gain.setTargetAtTime(0, ac.currentTime, .3);
+  for (const g of [surf.level, ...(all ? [wind] : []), ...(voiced ? [voiced.g] : [])]) g.gain.setTargetAtTime(0, ac.currentTime, .3);
 }
 
 // How thick the air is h metres over the datum, as the sky is drawn with it: 1 at the datum, less by a factor e
@@ -9265,18 +9788,21 @@ function coneDist(x, y, z, h, r1, r2) {
   const t = clamp(((r2 - qx) * k2x + (h - y) * k2y) / (k2x * k2x + k2y * k2y), 0, 1), bx = qx - r2 + k2x * t, by = y - h + k2y * t;
   return (bx < 0 && ay < 0 ? -1 : 1) * Math.sqrt(Math.min(ax * ax + ay * ay, bx * bx + by * by));
 }
+// (how wide a tier of it happens to be, and how long an arm of that)
+const tierWide = (i, seed) => { const v = i * .618 + seed * .37; return i ? .86 + .14 * (v - Math.floor(v)) : 1; };
+const armLong = (arm, arms, i, seed) => { const v = (arm - arms * Math.floor(arm / arms)) * .618 + i * .377 + seed * .73; return .4 + .6 * (v - Math.floor(v)); };
 function firAt(q, r, h, fade, seed) {
-  const outline = r * 1.2 + .45, rho = Math.hypot(q[0], q[2]);
+  const outline = r * 1.5 + .45, rho = Math.hypot(q[0], q[2]);
   if (rho - outline > .6) return rho - outline;
-  const n = clamp(Math.floor(h / 1.25), 4, 7), low = .3 + h * .06, gap = (h * .86 - low) / n, a = rho > 1e-4 ? Math.atan2(q[0], q[2]) : 0;
+  const n = clamp(Math.floor(h / 1.25), 4, 11), low = .06 + h * .02, gap = (h * .86 - low) / n, a = rho > 1e-4 ? Math.atan2(q[0], q[2]) : 0;
   const i0 = clamp(Math.floor((q[1] - low) / gap), 0, n - 1), arms = 7 + Math.floor(seed - 3 * Math.floor(seed / 3));
   let d = 1e3;
   for (let i = i0 - 1; i <= i0 + 1; i++) {
     if (i < 0 || i > n - 1) continue;
-    const yb = low + gap * i, E = outline * (1 - yb / h), tall = Math.max(E * .9, gap * 1.7);
-    let tip = .5 + .5 * Math.cos(a * arms + i * 2.4 + seed);
+    const yb = low + gap * i, E = outline * (1 - yb / h) * tierWide(i, seed), tall = Math.max(E * .9, gap * 1.7), turn = a * arms + i * 2.4 + seed;
+    let tip = .5 + .5 * Math.cos(turn);
     tip *= tip * tip;
-    const R = E * (.8 + .2 * tip), y = q[1] - yb + .18 * tip * smooth(.5, 1, rho / E);
+    const R = E * (.72 + .28 * tip * armLong(Math.floor(turn / (2 * Math.PI) + .5), arms, i, seed)), y = q[1] - yb + (.14 + .05 * (n - i)) * tip * smooth(.5, 1, rho / E);
     d = Math.min(d, coneDist(q[0], y - tall * .5, q[2], tall * .5, R, R * .05));
   }
   const core = r * .95 + .25;
@@ -9291,7 +9817,7 @@ function firAt(q, r, h, fade, seed) {
 // half a pixel of them (3 mm a metre) and a centimetre more.
 function firMet(f, P, s) {
   const { t, fade, ax, up, az } = f, o = sub(P, t.pos), lo = [dot(o, ax), dot(o, up), dot(o, az)], ld = [dot(s, ax), dot(s, up), dot(s, az)];
-  const c = [lo[0], lo[1] - t.h * .5, lo[2]], rad = Math.hypot(t.h * .56, t.r * 1.3 + .6), b = dot(c, ld), q = b * b - dot(c, c) + rad * rad;
+  const c = [lo[0], lo[1] - t.h * .5, lo[2]], rad = Math.hypot(t.h * .56, t.r * 1.6 + .6), b = dot(c, ld), q = b * b - dot(c, c) + rad * rad;
   if (q < 0 || -b + Math.sqrt(q) <= 0) return false;
   for (let k = 0, ts = Math.max(-b - Math.sqrt(q), 0), end = -b + Math.sqrt(q); k < 36; k++) {
     const dd = firAt(add(lo, mul(ld, ts)), t.r, t.h, fade, t.seed);
@@ -9337,7 +9863,7 @@ function shapesNear(up, eye) {
     // (with the eye in among its boughs it melts back into its cone)
     const fade = (1 - smooth(reach * .66, reach, Math.sqrt(d2))) * smooth(.1, .8, firAt([dot(o, ax), dot(o, tu), dot(o, az)], t.r, t.h, 1, t.seed));
     if (fade <= 0) continue;
-    const outline = t.r * 1.2 + .45, n = clamp(Math.floor(t.h / 1.25), 4, 7), low = .3 + t.h * .06, gap = (t.h * .86 - low) / n;
+    const outline = t.r * 1.5 + .45, n = clamp(Math.floor(t.h / 1.25), 4, 11), low = .06 + t.h * .02, gap = (t.h * .86 - low) / n;
     const core = y => (t.r * .95 + .25) * (1 - y / t.h) + .05 * y / t.h, rough = .04 * t.r + .05;
     // Melted part way back into its cone, it reaches no further out than the mean of the cone's outline and the whole
     // fir's (with the most its grain can add), weighted as the scene mixes the two shapes; and the cone is solid
@@ -9413,20 +9939,20 @@ function shapeSeen(s, th, eye, solid, widen = 0) {
 // two steps of Newton on the fir's shape itself. 0 where it does not reach that high. (Within `half` either way round,
 // an arm's tip is taken where it reaches furthest, so a ring a few ways round never passes between two tips.)
 function firReach(f, y, phi, half = 0) {
-  const t = f.t, r = t.r, h = t.h, fade = f.fade, outline = r * 1.2 + .45, n = clamp(Math.floor(h / 1.25), 4, 7), low = .3 + h * .06, gap = (h * .86 - low) / n;
+  const t = f.t, r = t.r, h = t.h, fade = f.fade, outline = r * 1.5 + .45, n = clamp(Math.floor(h / 1.25), 4, 11), low = .06 + h * .02, gap = (h * .86 - low) / n;
   const arms = 7 + Math.floor(t.seed - 3 * Math.floor(t.seed / 3)), i0 = clamp(Math.floor((y - low) / gap), 0, n - 1);
   // (and how steep the side that reaches furthest is there: how much the distance to it grows a metre further out)
   let rho = 0, k = 1;
   for (let i = Math.max(i0 - 1, 0); i <= Math.min(i0 + 1, n - 1); i++) {
-    const yb = low + gap * i, E = outline * (1 - yb / h), tall = Math.max(E * .9, gap * 1.7);
+    const yb = low + gap * i, E = outline * (1 - yb / h) * tierWide(i, t.seed), tall = Math.max(E * .9, gap * 1.7), hang = .14 + .05 * (n - i);
     // (the arm's angle round its tier, from its tip: within half either way of phi, as near the tip as it comes)
     const w = phi * arms + i * 2.4 + t.seed, c = w - 2 * Math.PI * Math.round(w / (2 * Math.PI));
     let tip = .5 + .5 * Math.cos(Math.max(Math.abs(c) - half * arms, 0));
     tip *= tip * tip;
-    const R = E * (.8 + .2 * tip);
+    const R = E * (.72 + .28 * tip * armLong(Math.round(w / (2 * Math.PI)), arms, i, t.seed));
     let x = R * (1 - .95 * (y - yb) / tall);
-    for (let m = 0; m < 4; m++) x = R * (1 - .95 * (y - yb + .18 * tip * smooth(.5, 1, x / E)) / tall);
-    const yc = y - yb + .18 * tip * smooth(.5, 1, x / E);
+    for (let m = 0; m < 4; m++) x = R * (1 - .95 * (y - yb + hang * tip * smooth(.5, 1, x / E)) / tall);
+    const yc = y - yb + hang * tip * smooth(.5, 1, x / E);
     if (yc < 0 || yc > tall || x <= rho) continue;
     rho = x; k = tall / Math.hypot(tall, .95 * R);
   }
@@ -9447,7 +9973,7 @@ function firReach(f, y, phi, half = 0) {
 // levelAt()'s first way). Worked out a ring at a time (firRing()), as many a frame as soundAhead() allows; until it is
 // whole the fir's slabs stand for it.
 function firRings(f, D) {
-  const t = f.t, h = t.h, n = clamp(Math.floor(h / 1.25), 4, 7), low = .3 + h * .06, gap = (h * .86 - low) / n, ys = [], far = D > FIR_FAR / 4;
+  const t = f.t, h = t.h, n = clamp(Math.floor(h / 1.25), 4, 11), low = .06 + h * .02, gap = (h * .86 - low) / n, ys = [], far = D > FIR_FAR / 4;
   for (let y = 0; y < h; y += far ? 2 * SLAB : SLAB) ys.push(y);
   for (let i = 0; i < n; i++) for (const dy of far ? [-.18, -.06, .06] : [-.18, -.12, -.06, 0, .06]) ys.push(low + gap * i + dy);
   ys.push(h);
@@ -9557,7 +10083,7 @@ function firsNear(H) {
   const P = mul(H.at, H.eye), s0 = sunDir(), reach = SKY_HOLD + SKY_TURN + .05;
   H.firs = H.shapes.filter(s => {
     if (!s.fir || s.D > FIR_FAR) return false;
-    const t = s.fir.t, c = sub(add(t.pos, mul(s.fir.up, t.h / 2)), P), d = len(c), r = Math.hypot(t.h * .56, t.r * 1.3 + .6);
+    const t = s.fir.t, c = sub(add(t.pos, mul(s.fir.up, t.h / 2)), P), d = len(c), r = Math.hypot(t.h * .56, t.r * 1.6 + .6);
     s.cone = d > r ? Math.asin(r / d) : Math.PI;
     s.mid = mul(c, 1 / d);
     return Math.abs(Math.asin(clamp(s.mid[1], -1, 1)) - planet.tilt) - s.cone < reach;
@@ -9822,7 +10348,8 @@ function sleeperDrawn(u) {
   gl.uniform1f(u.uBuried, P.buried);
   {
     const h = me.hang, up = h && norm(h.body), over = h ? Math.asin(clamp(dot(up, sunDir()), -1, 1)) + Math.acos(clamp(planet.R / len(h.body), 0, 1)) : 1;
-    gl.uniform4f(u.uYou, ...(h ? add(h.body, add(mul(h.n, 1.5), mul(up, .5))) : [0, 0, 0]), h ? lerp(1.5, .4, smooth(-.12, .1, over)) : 0);
+    const dark = 1 - smooth(-.12, .1, h ? over : dot(norm(cam.pos), sunDir()));
+    gl.uniform4f(u.uYou, ...(h ? add(h.body, add(mul(h.n, 1.5), mul(up, .5))) : cam.pos), h ? lerp(.4, 1.5, dark) : mode === 'walk' ? 1.3 * dark : 0);
   }
   { const F = new Float32Array(12); if (planet.atmo) P.falls.forEach(([at, w], i) => F.set([...at, w], i * 4)); gl.uniform4fv(u.uFall, F); gl.uniform3fv(u.uFallC, planet.sea === 1 || planet.K.label === 'frozen' ? [.9, .95, 1] : S.coat.slice(0, 3).map(v => .2 + 1.1 * v)); }
   const puffs = new Float32Array(20).fill(-1), tints = new Float32Array(20);
@@ -9966,7 +10493,7 @@ function drawScene() {
   for (let i = 0; i < nt; i++) {
     const t = close[i][1];
     trees.set([...t.pos, t.h], i * 4);
-    treeB.set([t.r, t.seed, sleeper ? inItsShade(add(t.pos, mul(norm(t.pos), t.h * .5))) : 0, 0], i * 4);
+    treeB.set([t.r, t.seed, sleeper ? inItsShade(add(t.pos, mul(norm(t.pos), t.h * .5))) : 0, t.alt || 0], i * 4);
   }
   gl.uniform4fv(u.uTree, trees);
   gl.uniform4fv(u.uTreeB, treeB);
@@ -9974,6 +10501,7 @@ function drawScene() {
   gl.uniform2f(u.uTreeFade, reach * .66, reach);
   gl.uniform1i(u.uTreeN, nt);
   gl.uniform3fv(u.uTreeCol, p.treeCol);
+  gl.uniform3fv(u.uTreeAlt, p.treeAlt || p.treeCol);
   gl.uniform1f(u.uTreeGlow, p.treeGlow);
   gl.uniform3fv(u.uTreeGlowCol, p.treeGlowCol);
   gl.uniform1f(u.uTreeNight, p.treeNight);
@@ -10038,6 +10566,8 @@ function drawScene() {
   gl.uniform2fv(u.uGrain, view.grain.flat());
   gl.uniform2fv(u.uWait, view.wait.flat());
   gl.uniform1i(u.uFlakes, 14);
+  gl.uniform1iv(u.uLeafy, [...LEAFY].map(c => GLYPHS.indexOf(c)));
+  gl.uniform3fv(u.uHues, [...(HUES[planet && planet.K.label] || HUES.temperate), planet ? planet.K.signal : '#ffffff'].flatMap(hex));
   gl.uniform3i(u.uBirdChars, GLYPHS.indexOf('^'), GLYPHS.indexOf('-'), GLYPHS.indexOf('v'));
   gl.uniform3i(u.uFlakeChars, GLYPHS.indexOf("'"), GLYPHS.indexOf('*'), GLYPHS.indexOf(','));
   gl.uniform2f(u.uTreeFade, reach * .66, reach);
@@ -10096,7 +10626,13 @@ function put(x, y, str, style = 1) {
   }
 }
 
-const HELP = [
+const TOUCHES = [
+  ['in the ship', ['left', 'thrust and strafe'], ['right', 'steer'], ['up down', 'climb and sink'], ['land', 'and step out']],
+  ['on foot', ['left', 'walk'], ['right', 'look'], ['sit', 'keep still and one may come'], ['jump', 'or leap, or lunge']],
+  ['anywhere', ['chart', 'of the planet'], ['menu', 'and the journal']],
+  ['', ['ride', 'one that has come'], ['climb', 'take hold']],
+];
+const KEYS = [
   ['in the ship', ['mouse', 'steer'], ['w a s d', 'thrust and strafe'], ['space c', 'up and down'], ['q e', 'roll'], ['shift', 'boost'], ['f', 'land']],
   ['on foot', ['mouse', 'look'], ['w a s d', 'walk'], ['shift', 'run'], ['space', 'jump'], ['c', 'sit, and the day goes by'], ['f', 'ride, climb, board, call the ship']],
   ['anywhere', ['esc', 'menu'], ['tab', 'chart of the planet'], ['j', 'journal of worlds'], ['n', 'next planet'], ['t', "today's world"], ['m', 'sound']],
@@ -10107,7 +10643,7 @@ function fDoes() {
   if (mode === 'fly') return ship.setting > 0 || ship.leaving || ship.guide || landing() ? '' : 'land';
   if (me.hang) return 'let go';
   if (graspable()) return 'climb';
-  if (me.mount) return 'get off';
+  if (me.mount) return deep(me.dir) ? '' : 'get off';
   if (ridable()) return 'ride';
   return mode !== 'walk' || ship.coming ? '' : beside() ? (surveyed() ? 'lift off' : 'board') : 'call ship';
 }
@@ -10216,11 +10752,10 @@ function journalPage(x, y, w, room, said, side, rest, wide) {
   const h = Math.min(page, 1 + (beside ? Math.max(tall, text + rest) : !P ? 2 + lines.length : side ? Math.max(tall, 2 + lines.length) : tall + 3 + lines.length));
   const tx = x + (side ? inset(ry) : 1), ty = P && !side ? y + tall + 1 : y;
   if (h < 2) return [y, x + 1, y];
-  for (let k = 0; k < h; k++) put(x, y + k, ' '.repeat(w), 2);
   if (P) drawPortrait(P, x + 1 + P.X, y + ry);
-  put(tx, ty, p.name, 1);
-  put(tx + p.name.length + 3, ty, p.K.label, 2);
-  lines.forEach((l, k) => { if (ty + 2 + k < y + h - (beside ? 0 : 1)) put(tx, ty + 2 + k, l, 2); });
+  put(tx, ty, p.name, 9);
+  put(tx + p.name.length + 3, ty, p.K.label, 10);
+  lines.forEach((l, k) => { if (ty + 2 + k < y + h - (beside ? 0 : 1)) put(tx, ty + 2 + k, l, 10); });
   return beside ? [ty + text, tx, y + h] : [y + h, x + 1, y + h];
 }
 let journalRows = [];   // the journal's rows of worlds as last drawn: the row, its key, and the columns it starts and ends at
@@ -10253,7 +10788,7 @@ function drawPortrait(P, x0, y0) {
     const g = on && dry && P.lit[n] > DAYLINE + .1 ? P.ground[n] : 0;
     put(x0 + i, y0 + j, GROUND[g], DISC + (g === 3 && P.lit[n] >= .43 ? 1 : 2));
   });
-  P.D.lay(x0, y0, [...PORTRAIT_SUN, NIGHT], 1);
+  P.D.lay(x0, y0, [...PORTRAIT_SUN, NIGHT], 0);
 }
 
 function drawText() {
@@ -10326,15 +10861,14 @@ function drawOver(cols, bar) {
     const said = journalLines(), side = cols >= 80, inset = 2 * halfWide(8) + 5, most = 3 + Math.max(...rows.map(r => r[1].length));
     const w = side ? Math.min(cols - 4, inset + 1 + Math.max(most, about.length, p.name.length + 3 + p.K.label.length, ...said.map(l => l.length))) : Math.max(cols - 4, most + 2);
     const foot = wrap(about, w - 3 - (side ? inset : 0));
-    put(2, top, ` ${'journal'.padEnd(w - 1)}`, 1);
+    put(3, top, 'journal', 11);
     const [y, x, end] = journalPage(2, top + 1, w, Math.min(bar, ui.padRow) - top - 1, said, side, rows.length + foot.length, most);
-    if (y === end) for (let i = 0; i < rows.length + foot.length; i++) put(2, y + i, ' '.repeat(w), 2);
     journalRows = rows.map(([k], i) => [y + i, k, x - 1, 2 + w]);
     rows.forEach(([k, what], i) => {
-      put(x, y + i, k, 1);
-      put(x + 3, y + i, what, 2);
+      put(x, y + i, k, 9);
+      put(x + 3, y + i, what, 10);
     });
-    foot.forEach((l, i) => put(x, y + rows.length + i, l, 2));
+    foot.forEach((l, i) => put(x, y + rows.length + i, l, 10));
   }
   // The touch buttons: a pane of smoked glass with the label in it, drawn over the place each one is,
   // in the accent while it is held
@@ -10355,11 +10889,11 @@ function drawOver(cols, bar) {
   // a message goes over the chart and the lists, on a line cleared of them; one that a key's answer covered comes back
   if (ui.held && time >= ui.until) say(ui.held.msg, ui.held.left);
   if (time < ui.until) {
-    const lines = wrap(ui.msg, cols - 4), low = opts.line ? Math.min(bar - 2, ui.padRow - 1) : Math.min(low0 - 3, ui.padRow - 4), over = ui.chart || ui.journal;
+    const lines = wrap(ui.msg, cols - 4), low = opts.line ? Math.min(bar - 2, ui.padRow - 1) : Math.min(low0 - 3, ui.padRow - 4);
     lines.forEach((l, i) => {
       const y = low - lines.length + 1 + i;
       for (let x = 0; x < tgrid.cols; x++) if (y >= 0 && text[(y * tgrid.cols + x) * 2 + 1]) text[(y * tgrid.cols + x) * 2] = 0;
-      put((cols - l.length) / 2 - 1, y, ` ${l} `, ui.until - time < .6 ? (over ? 2 : 10) : over ? 1 : 9);
+      put((cols - l.length) / 2 - 1, y, ` ${l} `, (ui.until - time < .6 ? 10 : 9) + (ui.chart ? DISC - 8 : 0));   // (over the chart, in the disc's own inks)
     });
   }
 }
@@ -10768,12 +11302,12 @@ function drawChart(cols, bar) {
     const n = lines.length - 1;
     if (n >= 0 && lines[n].length + 3 + k.length <= cols - 4) lines[n] += `   ${k}`; else lines.push(k);
   }
-  lines.forEach((l, i) => put(c0 - l.length / 2 - 1, r0 + ry + 2 + i, ` ${l} `, 2));
+  lines.forEach((l, i) => put(c0 - l.length / 2, r0 + ry + 2 + i, l, 9));
   // and under the key the sky's line, on more than one if it is too long, kept over the status line and the
   // touch buttons
   const parts = skyLine(), said = parts.join('. ').length <= cols - 4 ? [parts.join('. ')] : parts.flatMap(s => wrap(s, cols - 4));
   const top = r0 + ry + 2 + lines.length;
-  if (top + said.length <= Math.min(bar, ui.padRow)) said.forEach((l, i) => put(c0 - l.length / 2 - 1, top + i, ` ${l} `, 2));
+  if (top + said.length <= Math.min(bar, ui.padRow)) said.forEach((l, i) => put(c0 - l.length / 2, top + i, l, 10));
 }
 
 function saveText() {
@@ -10924,7 +11458,7 @@ function frame(now) {
   last = now;
   if (lost) { look.x = look.y = 0; return; }   // input from a frozen screen would land all at once later
   if (pendingResize) { pendingResize = false; resize(); menu.dirty = true; }
-  menu.veil += ((menu.open ? 1 : 0) - menu.veil) * (1 - Math.exp(-real * 12));
+  menu.veil += ((menu.open || ui.journal ? 1 : ui.chart ? .7 : 0) - menu.veil) * (1 - Math.exp(-real * 12));
   if (menu.open && mode !== 'loading') {
     if (menu.dirty) { menu.dirty = false; drawScene(); }
   } else if (mode !== 'loading') {
@@ -10938,6 +11472,7 @@ function frame(now) {
     sleeperStep(dt);
     lifeStep(dt);
     rushing();
+    playTune();
     drawScene();
     soundTick();
   }
@@ -10956,7 +11491,7 @@ function govern(real) {
   if (stats.t < .5) return;
   stats.fps = Math.round(stats.frames / stats.t);
   stats.frames = 0; stats.t = 0;
-  if (mode === 'loading') return;
+  if (mode === 'loading' || menu.open) return;
   // Two seconds after a step, check that it helped. If it did not, the limit is not the GPU but a cap
   // (a battery saver, a 30 Hz display): take the step back and learn the new ceiling instead.
   if (stats.check && --stats.check === 0 && stats.fps < stats.before * 1.1) {

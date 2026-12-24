@@ -1,6 +1,7 @@
 # planet.txt
 
-A small planet you can fly down to and walk around on. Everything on screen is text.
+A small planet you can fly down to, walk on and ride across. Everything on screen is text, and something is
+asleep under one of its hills.
 
 ![diving from orbit through the gap in the ring of a small ocean planet and down to its sea, everything drawn in text characters](shots/dive.gif)
 
@@ -14,8 +15,8 @@ colour none of its ground has (a world that is almost all ocean may have fewer).
 a signal only counts on foot. Hold `W` and the ship dives, levels out and skims the land. At a ringed world
 it takes itself down through the wide gap in the ring and in under it, until you first turn the nose.
 Low over the land by day the ship's shadow runs along with it, and comes up to meet it as it sets down.
-The status line at the bottom says how far the next signal is and which way to turn, and names
-the key that does something where you are, such as `f land` once you are low enough. The ship sets
+Nothing sits on the screen but the world. The key that does something where you are, such as `f land` once
+you are low enough, comes up for a moment and goes again; `esc` opens the menu. The ship sets
 down a few steps from where it lets you out, behind you or to one side with its hatch toward you,
 and as you step out the eye comes up to the skyline, so the first thing you see on foot is the land
 and where it ends. Walk off, press `F`, and the ship comes to you: it lifts off where it stands,
@@ -30,12 +31,30 @@ read rings its note and then holds it in the planet's drone, so the chord fills 
 fifth completes it; inside a beam you have read, its note swells with each pulse. As a signal is read its
 colour leaves the beam while the note rings out: from where you stand it climbs at an even pace, up the column
 from its foot, past your eye and on to the point overhead, until the beam is grey and faint as a read one is.
+From there the light goes on across the sky to the nearest signal you have not read, and down behind the edge of the
+world there, and leaves a line of embers that shows for a while which way it went.
 
 Each signal tells you something of its world, the rarest things first, by how rare each is over all the
 worlds: a molten world's red aurora; no air; a moon that goes dark in the planet's shadow; the halo
 of a frozen world; the firs of an overgrown one, that glow at night; a meteor shower; a giant planet, and how high
 it stands over that signal; a moon that hides the sun; a ring; an aurora; a moon, each with what was measured
 of it. After those come the world's size, its day, its sea and its highest ground.
+
+You can ride. Sit down (`C`) near a herd and keep still until one of them comes over, and `F` climbs onto it. It
+goes the way you look while you hold `W` and keeps its pace and its line when you let go, so you can look about
+you; `shift` is a gallop, `space` a leap, `S` slows it down, and it swims. Wild ones you gallop past run along with
+you, and once you are off its back the one you rode comes along behind.
+
+The last signal is not like the others. **If you would rather find out why, skip to the next paragraph.** With the
+other four read, the hill it stands on is what sleeps there, and as you come near it gets up: a giant of stone,
+sixty metres tall, with the hill still on its shoulders and the signal on the hill. It walks, and stops to look down at whoever comes to its feet. The day has run on
+to dusk by the time you reach it. Take hold of a leg (`F`) and climb: `W` `A` `S` `D` move your hands,
+`space` lunges, and there are ledges to rest on. No bar says how much strength you have left; your arms shake, and
+you can hear your heart. High up the sun is still over the edge of the world, so you climb into the morning.
+Read the signal by the old gate on its back, and it lies down for good, somewhere new. The hill is there
+under your feet whenever you come back.
+
+![a giant of stone taller than the firs, a hill on its shoulders with water pouring off the edges, a stone gate on the hill and a beam of light behind it, at dusk](shots/sleeper.jpg)
 
 A world with every signal read lets you go. Board the ship from beside it (`f lift off`; call it
 first if it is far off) and it climbs by itself, in ten seconds or so, back to the orbit you started
@@ -77,10 +96,10 @@ under the globe, and a world in it is tapped to go back to it.
 | mouse | steer, look |
 | `W` `A` `S` `D` | thrust and strafe, walk |
 | `space` `C` | up and down, jump |
-| `C` | on foot, sit, and the day goes by |
+| `C` | on foot, sit: the day goes by, and animals come to look at you |
 | `Q` `E` | roll |
-| `shift` | boost, run |
-| `F` | land and step out; on foot, board the ship or call it to you; on a surveyed world, lift off |
+| `shift` | boost, run, gallop |
+| `F` | land and step out; on foot, climb on an animal that has come to you, take hold, or board the ship or call it; on a surveyed world, lift off |
 | `tab` | chart of the planet: you in the middle, the way you face at the top |
 | `N` | next planet (press twice if you are partway through a survey) |
 | `T` | today's world: one planet a day, the same for everyone |
@@ -91,10 +110,11 @@ under the globe, and a world in it is tapped to go back to it.
 | `-` `=` | bigger or smaller characters |
 | `M` | sound |
 | `?` | keys |
+| `esc` | menu: controls, sound, music, volume, mouse speed, character size, links |
 
 `W` `A` `S` `D` and the other movement keys go by position, so they work on any keyboard layout.
-On a phone, the left half of the screen moves and the right half looks; there are buttons for up,
-down, `F`, the chart, the journal, today's world, a link to share, sound and a new planet.
+On a phone, the left half of the screen moves and the right half looks. A button says what `F` would do, others
+sit you down and jump, and two more open the chart and the menu, which has the rest.
 
 The planet comes from the seed in the address bar, so `?seed=dust` is the same place for everyone.
 The signals you have read are kept in your browser, so a planet you come back to is as you left it.
@@ -109,12 +129,17 @@ with the planet's name and the same link. In orbit, before the dive, `L` copies 
 |---|---|
 | ![the sun low over a headland and the sea, the planet's ring standing in the sky beside it](shots/sunset.jpg) | ![the parked lander on a meadow among fir trees](shots/lander.jpg) |
 | `?seed=amber`: sunset over the sea under a ring | `?seed=coral`: the lander parked among firs |
-| ![a desert at dawn, rock spires against the rising sun](shots/desert.jpg) | ![glowing crystals on a frozen plain, the planet's ring across the sky](shots/crystals.jpg) |
-| `?seed=dust`: a desert at dawn | `?seed=glacier`: a crystal field on a frozen world |
+| ![tall humped animals with long necks among rock spires in a desert](shots/desert.jpg) | ![glowing crystals on a frozen plain, the planet's ring across the sky](shots/crystals.jpg) |
+| `?seed=dust`: a desert, and what lives there | `?seed=glacier`: a crystal field on a frozen world |
 | ![a lava sea glowing at sunset, the ring standing up from the horizon](shots/lava.jpg) | ![a ringed ocean planet seen from orbit, drawn in characters, with signal beams rising from it](shots/orbit.jpg) |
 | `?seed=kelp`: a lava sea at sunset | `?seed=amber` from orbit |
 | ![green curtains of aurora over a frozen plain at night, crystals glowing under them](shots/aurora.jpg) | ![a banded giant planet rising behind volcanic spires, a lava river in front](shots/giant.jpg) |
 | `?seed=glacier` at night: an aurora | `?seed=nova`: a giant planet over a molten world |
+
+| | |
+|---|---|
+| ![white animals with long swept horns on a violet moor, the moon over the hills](shots/herd.jpg) | ![a waterfall between two hillsides, running into a blue stream](shots/fall.jpg) |
+| `?seed=tarn-7`: a herd on the moor | `?seed=coral`: a waterfall |
 
 Also worth a visit: `home` (a cratered moon with a ring) and `reef` (heather moors whose firs glow at night).
 A seed that is a lowercase word of up to ten letters, alone or followed by a hyphen and a number of up
@@ -207,12 +232,25 @@ where you are, behind the land or whatever stands nearer, or rises, in the minut
 or standing; on a world whose moon crosses the sun it says too when the next eclipse comes, and how far off and
 which way it is total.
 
-Things live there. Every world with air and ground to graze on has a few herds, most of them near its signals:
-long-necked ones on the grass, woolly ones with horns on the ice, leggy ones in the dust. Their coats are drawn
-in letters, the only ones in the view. They look up as you come and bolt if you run at them, or if the ship
-comes in low. Sit down near them and keep still, and they come over to look at you. Small flocks feed on open
-ground and go up all together when you get close, songbirds call from the firs by day, and on the worlds with
-grass there are crickets and fireflies once it is dark.
+Things live there. Every world with air and ground to graze on has a few herds, most of them near its signals, and
+each kind of world its own animal: horses with antlers on the temperate ones, small quick deer by the oceans, pale
+grazers with swept horns on the moors, tall humped ones in the dust, shaggy bulls on the ice. No two coats in a herd
+are the same, and they are drawn in letters, the only ones in the view. They look up as you come and bolt if you run
+at them, or if the ship comes in low; at night their eyes give your lamp back. Small flocks feed on open
+ground and go up all together when you get close, songbirds call from the firs by day, each kind with a phrase of its
+own, and on the worlds with grass there are crickets and fireflies once it is dark.
+
+Things grow there too. Grass stands in tufts, each a few strokes (`\|/`) that lean over as the wind goes by, flowers
+come in drifts of a kind, reeds line the streams, and there are shells on the beaches and dry stalks in the snow. Each
+stands in a place of its own and is there again when you come back. The firs are small at the edge of a wood and tall
+inside it, and here and there is a grove of another colour. On a world with a sea one or two streams run down from
+the hills, over falls as high as thirteen metres, to the shore.
+
+Every world has a tune, made of nothing but the notes its five signals call with. The notes of the signals you have
+not read are left out, so at first there are only a few with silence between them; each signal read puts its own in its
+place, and with the last the tune is whole: a phrase, and another that begins like it and comes home. It is played now and then, softly, slower and lower at night, on a piano
+that is a few sine waves and a filter. All the sound is made as you play; there are no recordings. Music has its own
+switch in the menu.
 
 `P` writes the frame out as plain text. This is `?seed=home` at 80 columns:
 
@@ -266,10 +304,10 @@ Drawing is three passes on the GPU.
    (4x6 while the machine keeps up). Sunlight, shadows, sea, clouds, rings and the atmosphere are
    all in this one shader.
 2. One pixel per cell: choose the character. A flat cell takes one from its material's own set
-   by brightness, so water is `-~=`, rock is `^+#`, trees are `+*%&#`. Where a cell has an edge
+   by brightness, so water is `-~=`, rock is `^*`, trees are `+*%&#`. Where a cell has an edge
    in it, a line character (`_ / \ ( ) ' "`) can stand in, but only if its shape fits: every
    glyph is measured once for how much ink falls in each of six regions of its cell, and that is
-   compared with the cell's six samples. There are no letters or digits in the picture.
+   compared with the cell's six samples. The only letters in the picture are the animals' coats.
    Close by, a cell also draws the shapes of things. The first pass notes, for anything within
    70 m, which part of it a pixel shows: which tier of a fir, which band of a rock spire, which
    of a crystal's six faces, which piece of the lander, which stone of a ring. Where the
@@ -278,8 +316,8 @@ Drawing is three passes on the GPU.
    Behind a line drawn lighter than a dark or glowing thing the colour darkens; on a pale lit
    one the line is the darker. Within 40 m things are drawn in lines; past 60 m they are painted
    as before.
-3. Stamp the glyphs from an atlas at full resolution over a background colour that is blended
-   between cells, add bloom, and write the status line on top.
+3. Stamp the glyphs from an atlas at full resolution over the first pass's own picture, a little darkened, so the edge
+   of a thing is as sharp as it was drawn, add bloom, and write the words on top.
 
 Three things keep the picture steady.
 
@@ -290,8 +328,8 @@ Three things keep the picture steady.
 - Surface detail (the mottling of the ground, the tiers of a fir, the strata of a rock, the swell
   and the surf) is drawn only where the picture can resolve it. Anything finer than about four
   characters fades out, because the picture would show it only as static.
-- Land is drawn with dots, commas and crosses. The characters that run together into long lines
-  across the screen (`-`, `~`, `=`) are kept off the land; water and lava get them, and the white
+- Land is drawn with dots, commas and ticks. The characters that run together into long lines
+  across the screen (`-`, `~`, `=`, `+`) are kept off the land; water and lava get them, and the white
   water of the surf has marks of its own (`'` `:`), drawn over the colour of the sea it lies on, so
   it is white only where its marks are. Far ground gets lighter characters than near ground, and
   one character gives way to the next through a stipple of the two.
@@ -310,6 +348,12 @@ ladder, a tank either side, a mast with a dish behind. Its legs are thinner than
 steps off, so they get no outline: a line down either side would leave nothing of the leg. The shadows
 of these shapes are cast as the clouds' are, by asking what stands between a point of the ground and the
 sun: the ship's shadow, the bars of the standing stones, the patch under the wreck.
+
+The animals are not marched. Each is thirty or forty rounded pieces, drawn as triangles over the marched picture before
+the characters are chosen, with the depth the march left deciding what hides them; a herd costs next to nothing. The
+plants cost less still: which characters stand where is worked out on the CPU and laid over the cells. The giant is
+marched, two dozen stones on a skeleton whose pose is worked out from the clock alone, and a copy of the same shape in
+the script is what you hold on to. Its part of the shader is built only when it is needed, while you play.
 
 Matching glyphs by shape rather than brightness comes from Alex Harri's article
 [ASCII characters are not pixels](https://alexharri.com/blog/ascii-rendering).
