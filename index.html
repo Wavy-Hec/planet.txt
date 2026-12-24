@@ -291,11 +291,14 @@ function faceDir(f, i, j, out = [0, 0, 0]) {
 }
 // the directions of one whole face at a time, for the passes that visit every texel and its neighbours
 const D = new Float32Array(S * S * 3);
-function faceDirs(f) {
+function* faceDirs(f) {
   const d = [0, 0, 0];
-  for (let j = 0, k = 0; j < S; j++) for (let i = 0; i < S; i++, k += 3) {
-    faceDir(f, i, j, d);
-    D[k] = d[0]; D[k + 1] = d[1]; D[k + 2] = d[2];
+  for (let j = 0, k = 0; j < S; j++) {
+    for (let i = 0; i < S; i++, k += 3) {
+      faceDir(f, i, j, d);
+      D[k] = d[0]; D[k + 1] = d[1]; D[k + 2] = d[2];
+    }
+    if (j % 64 === 63) yield;
   }
 }
 
@@ -630,7 +633,7 @@ async function buildFaces(tick) {
 // random stream of their own, so nothing else about the planet depends on them; one that finds no place
 // is left out. Each is found by walking up to it.
 const HENGE = 4.4;   // radius of the ring of standing stones, metres
-function placeFinds() {
+function* placeFinds() {
   const r = mulberry(hashStr(planet.seed + ' finds')), R = planet.R, list = [];
   const any = () => { const z = r() * 2 - 1, a = r() * Math.PI * 2, q = Math.sqrt(1 - z * z); return [q * Math.cos(a), z, q * Math.sin(a)]; };
   const over = (a, b) => Math.acos(clamp(dot(a, b), -1, 1)) * R;   // metres over the ground between two directions
@@ -666,7 +669,7 @@ function placeFinds() {
   // rocks on it left out. The day is looked at in 720 steps; sunrise is the first of them with the sun in
   // sight after the longest run without. Near a pole the sun never sets, or never rises: then it is where the
   // sun stands lowest, or highest.
-  const sunrise = d => {
+  const sunrise = function* (d) {
     const eye = R + heightAt(d) + EYE, N = 720, day = [];
     for (let k = 0; k < N; k++) {
       const s = sunDir(k / N * planet.dayLen), el = Math.asin(clamp(dot(d, s), -1, 1)), way = norm(sub(s, mul(d, dot(d, s))));
@@ -678,6 +681,7 @@ function placeFinds() {
         rise = Math.max(rise, Math.atan2((R + h) * Math.cos(a) - eye, (R + h) * Math.sin(a)));
       }
       day.push({ el, way, up: el > rise });
+      if (k % 20 === 19) yield;
     }
     let best = 0, at = -1;
     for (let k = 0, run = 0; k < 2 * N; k++) {
@@ -692,6 +696,7 @@ function placeFinds() {
   // stones: of the open, level places tried, the one that stands highest over the ground 45 m round it
   let best = null;
   for (let i = 0, found = 0; i < 4000 && found < 30; i++) {
+    if (i % 20 === 19) yield;
     const d = any();
     if (heightAt(d) < 2 || slopeAt(d) > .2 || !clear(d, HENGE + 3, .8)) continue;
     let round = 0;
@@ -707,7 +712,7 @@ function placeFinds() {
     add1('stones', best.d, HENGE + 3, '', { n, skip });
     // The ring is turned so that its gap faces the place where the sun comes up there (the way it faces was
     // drawn at random all the same, so nothing that comes after has changed).
-    const f = list[list.length - 1], d = best.d, to = sunrise(d), a = skip / n * Math.PI * 2;
+    const f = list[list.length - 1], d = best.d, to = yield* sunrise(d), a = skip / n * Math.PI * 2;
     f.face = sub(mul(to.way, Math.cos(a)), mul(cross(d, to.way), Math.sin(a)));
     f.says = `standing stones: ${n - 2} in a ring ${Math.round(HENGE * 2)} m across, one fallen. the gap faces ${to.what}`;
     // The stones are measured from the ground at the ring's middle, and a slab laid level with that would hang
@@ -719,6 +724,7 @@ function placeFinds() {
   }
   // wreck: the first flat, open place well away from the stones
   for (let i = 0; i < 4000; i++) {
+    if (i % 20 === 19) yield;
     const d = any();
     if (heightAt(d) < 1.5 || slopeAt(d) > .25 || !clear(d, 4, .6) || !apart(d, 150)) continue;
     add1('wreck', d, 6, 'the wreck of a lander');
@@ -733,6 +739,7 @@ function placeFinds() {
   for (let f = 0; f < 6; f++) {
     const H = planet.height[f], M = planet.mat[f];
     for (let k = 0; k < H.length; k++) if (H[k] > top && !taken(M[k])) { top = H[k]; tf = f; tk = k; }
+    yield;
   }
   const peak = [...faceDir(tf, tk % S, tk / S | 0)];
   planet.highest = peak;   // (the chart marks it: one high point is lost in the mean of the ground round it)
@@ -746,18 +753,18 @@ function placeFinds() {
 // The highest ground, and how much of the surface is sea. The planet is measured before its landmark is
 // made: colours, snow and the props all go by the peak, and a volcano taller than that would drag every
 // one of them down the mountains.
-function measure() {
-  let top = 0, low = 0;
-  const land = [];
+function* measure() {
+  let top = 0, low = 0, land = [];
   for (const H of planet.height) for (let i = 0; i < H.length; i++) {
     if (H[i] > top) top = H[i];
     if (H[i] <= 0) low++;
     else if (i % 61 === 0) land.push(H[i]);
+    if (i % 262144 === 262143) yield;
   }
   planet.peak = top;
   planet.flat = low / (6 * S * S);
   // the heights that half and nine tenths of the land lie below: lowland, hills and mountains on the chart
-  land.sort((a, b) => a - b);
+  land = Float32Array.from(land).sort();
   planet.shelf = [land[land.length >> 1] || 0, land[Math.floor(land.length * .9)] || 0];
 }
 
@@ -1153,7 +1160,7 @@ const LANDFORMS = {
   },
 };
 
-function landmark() {
+function* landmark() {
   const { R } = planet, [ox, oy, oz] = planet.off, rm = mulberry(hashStr(planet.seed + ' mark'));
   const span = (a, b) => a + rm() * (b - a);
   const wob = (p, m, k = 0) => noise(p[0] * R / m + ox + k, p[1] * R / m + oy, p[2] * R / m + oz);
@@ -1168,6 +1175,7 @@ function landmark() {
   // that suits the landform best is taken.
   let best = -Infinity, M;
   for (let n = 0; n < 300; n++) {
+    if (n % 8 === 7) yield;
     const y = span(-.6, .6), a = span(0, 6.2832), s = Math.sqrt(1 - y * y), d = [s * Math.cos(a), y, s * Math.sin(a)];
     const east = norm(cross([0, 1, 0], d)), t = span(0, 6.2832), e = add(mul(east, Math.cos(t)), mul(cross(d, east), Math.sin(t))), g = cross(d, e);
     const score = F.fit((u, v) => heightAt(spot(d, e, g, u, v)), (u, v) => wetAt(spot(d, e, g, u, v)));
@@ -1185,6 +1193,7 @@ function landmark() {
     for (let bj = 0; bj < S; bj += B) for (let bi = 0; bi < S; bi += B) {
       faceDir(f, bi + B / 2 - .5, bj + B / 2 - .5, c);
       if (Math.acos(clamp(dot(c, d), -1, 1)) > reach + .05 || Math.abs(Math.asin(clamp(dot(c, g), -1, 1))) > wide + .05) continue;
+      yield;
       for (let j = bj; j < bj + B; j++) for (let i = bi, k = j * S + bi; i < bi + B; i++, k++) {
         faceDir(f, i, j, p);
         const ahead = p[0] * d[0] + p[1] * d[1] + p[2] * d[2], aside = p[0] * g[0] + p[1] * g[1] + p[2] * g[2];
@@ -1214,7 +1223,7 @@ function landmark() {
 }
 
 // trees, spires and crystals are bumps stamped into the height map
-function scatter() {
+function* scatter() {
   const top = planet.peak, M = planet.mark;
   let tip = 0;
   planet.trees = [];   // the nearest of these are drawn as real shapes
@@ -1226,6 +1235,7 @@ function scatter() {
     // the giants of a grove come first, each where the grove has it, and the rest keep clear of them
     const giants = P.mat === TREE && M.giants || [];
     for (let n = -giants.length; n < count; n++) {
+      if (n % 64 === 63) yield;
       // centres are uniform over the sphere: cube texels shrink toward the edges, so picking
       // texels uniformly would crowd the props there
       let [d, r, hh] = n < 0 ? giants[-n - 1] : [onSphere(), rf(P.r[0], P.r[1]), rf(P.h[0], P.h[1])];
@@ -1280,7 +1290,8 @@ function scatter() {
   // 1.1 m beyond its boughs. Where two reaches would meet, both are drawn in, as far as 0.45 m from the
   // boughs, so there is a way between two trees unless their boughs all but touch.
   const byX = planet.trees.slice().sort((a, b) => a.pos[0] - b.pos[0]);
-  byX.forEach((t, i) => {
+  for (const [i, t] of byX.entries()) {
+    if (i % 100 === 99) yield;
     t.reach = t.r * 1.5 + 1.1;
     for (const step of [-1, 1]) for (let j = i + step; byX[j] && Math.abs(byX[j].pos[0] - t.pos[0]) < 12; j += step) {
       const o = byX[j];
@@ -1288,7 +1299,7 @@ function scatter() {
       const gap = aside(norm(o.pos), t.pos) - (t.r + o.r) * 1.2 - 2.2;
       if (gap < .5) t.reach = Math.min(t.reach, t.r * 1.5 + 1.1 - Math.min(.65, (.5 - gap) / 2));
     }
-  });
+  }
   planet.top = Math.max(Math.max(top, M.top) + 22, tip + 2);   // tallest prop on the highest ground, or the tip of the tallest giant
 }
 
@@ -1300,15 +1311,18 @@ function scatter() {
 // close it is.
 const TB = 4, SB = S / TB, LEVELS = 7;
 const steep = Array.from({ length: 6 }, () => new Float32Array(SB * SB));
-function highGround() {
+function* highGround() {
   // highest and steepest of each block alone (and the lowest ground of all, for how far under level a horizon can lie)
   let tops = [], slopes = steep, n = SB, low = Infinity;
   for (let f = 0; f < 6; f++) {
     const H = planet.height[f], C = new Float32Array(n * n).fill(-1e9);
-    for (let j = 0; j < S; j++) for (let i = 0, row = (j / TB | 0) * n; i < S; i++) {
-      const b = row + (i / TB | 0);
-      if (H[j * S + i] > C[b]) C[b] = H[j * S + i];
-      if (H[j * S + i] < low) low = H[j * S + i];
+    for (let j = 0; j < S; j++) {
+      for (let i = 0, row = (j / TB | 0) * n; i < S; i++) {
+        const b = row + (i / TB | 0);
+        if (H[j * S + i] > C[b]) C[b] = H[j * S + i];
+        if (H[j * S + i] < low) low = H[j * S + i];
+      }
+      if (j % 256 === 255) yield;
     }
     tops.push(C);
   }
@@ -1317,9 +1331,11 @@ function highGround() {
   for (let level = 0; level < LEVELS; level++, n /= 2) {
     const size = S / n, own = tops, sl = slopes;
     // each block also takes in its eight neighbours
-    planet.tops.push(own.map((C, f) => {
+    const all = [];
+    for (let f = 0; f < 6; f++) {
       const T = new Float32Array(n * n * 2);
       for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+        if (i === 0 && j % 8 === 7) yield;
         let top = -1e9, slope = 0;
         const take = (g, b) => { if (own[g][b] > top) top = own[g][b]; if (sl[g][b] > slope) slope = sl[g][b]; };
         for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
@@ -1335,8 +1351,9 @@ function highGround() {
         T[(j * n + i) * 2] = planet.sea ? Math.max(top, 0) : top;
         T[(j * n + i) * 2 + 1] = slope;
       }
-      return T;
-    }));
+      all.push(T);
+    }
+    planet.tops.push(all);
     // the next level's blocks are four of this level's
     const half = n / 2, halve = A => A.map(C => {
       const P = new Float32Array(half * half);
@@ -1349,10 +1366,10 @@ function highGround() {
 }
 
 // normals, colours and materials for one face
-function paintFace(f) {
+function* paintFace(f) {
   const H = planet.height[f], A = planet.albedo[f], Nm = planet.normal[f], M = planet.mat[f], W = wet.subarray(f * S * S);
   const { R, sea, lush, dry, K, peak } = planet, steepest = steep[f].fill(0);
-  faceDirs(f);
+  yield* faceDirs(f);
   const rock = hex(K.rock), ice = hex(K.ice), bed = hex(K.bed), vein = K.veins && hex(K.veins);
   const rad = h => R + (sea ? Math.max(h, 0) : h);
   // position of texel (i, j); past the edge of the face it is the neighbouring face's texel there,
@@ -1371,6 +1388,7 @@ function paintFace(f) {
     return P;
   };
   for (let j = 0, k = 0; j < S; j++) for (let i = 0; i < S; i++, k++) {
+    if (i === 0 && j % 32 === 31) yield;
     let ax, ay, az, bx, by, bz;
     if (i > 0 && j > 0 && i < S - 1 && j < S - 1) {
       const l = k - 1, r = k + 1, u = k - S, d = k + S, rl = rad(H[l]), rr = rad(H[r]), ru = rad(H[u]), rd = rad(H[d]);
@@ -1519,6 +1537,8 @@ uniform vec2 uWave[18];   // cos and sin of the phase of each of the three waves
 uniform vec4 uMet[2], uMetB[2], uMetC[2];   // up to two meteors: where each started and how far through it is; which way it goes and how far; its colour and the length of its tail
 uniform vec4 uFlash;   // a fireball's light on the ground: where it is in the sky and how bright
 uniform vec2 uMist;   // how thick the mist is at the bottom (0: none) and the height it thins over, metres
+uniform vec4 uShower;   // the showers: how much of them there is, 0 while none is in sight (showerStep() in the script), and how far their rain is blown for each metre it falls
+uniform float uSoaked;   // how wet the firs round the eye are, 0 to 1
 uniform float uHalo;   // 1 where the air holds ice: a ring round the sun, and a bright spot either side of it
 uniform float uChorus;   // 1 once every signal is read: the beams burn again, all together
 uniform vec4 uGiant, uGiantB;   // a giant planet in the sky: which way and how big, radians (0: none); its axis and a seed
@@ -1961,6 +1981,8 @@ float shadow(vec3 p, vec3 dir) {
 }
 
 float cloudAt(vec3 d);
+float rainAt(vec3 d, float ago);
+float pours;   // how hard it rains out of the cloud last looked at (cloudAt())
 vec3 moonlight(vec3 d, vec3 md);
 float ringBand(float r);
 vec3 atmosphere(vec3 ro, vec3 rd, float tMax, out vec3 trans);
@@ -2149,6 +2171,7 @@ float skyShade(vec3 p) {
   if (uCloud.w > 0. && length(p) < uR + uCloud.y) {
     vec2 s = sphere(p, uSun, uR + uCloud.y);
     v *= 1. - .75 * uCloud.w * cloudAt(normalize(p + uSun * s.y));
+    v *= 1. - .6 * pours;
   }
   v *= ringShade(p);
   return standing(v, p, uSun);
@@ -2202,10 +2225,23 @@ float cloudAt(vec3 d) {
   // than leaves the finer ones a say, so a great mass has lanes and bays through it where the sea shows, not one flat
   // white middle.
   p = q + w * 1.4;
-  float shape = .5 * min(n3(p), 1.875 * x - .25);
+  float bank = n3(p), shape = .5 * min(bank, 1.875 * x - .25);
+  // (where it rains the bank has closed: rainAt())
+  pours = uShower.x > 0. ? uShower.x * smoothstep(.45, .65, lies) * smoothstep(.5, .7, bank) : 0.;
+  if (pours >= .4) return 1.;
   a = .25;
   for (int i = 0; i < 3; i++) { p = p * 2.03 + 7.1; shape += a * n3(p); a *= .5; }
-  return smoothstep(x, x + .2, shape / .9375);
+  float thick = smoothstep(x, x + .2, shape / .9375);
+  return thick + (1. - thick) * smoothstep(0., .4, pours);
+}
+// Showers. It rains out of the middle of a great bank of cloud, where the slow pattern that says where a system lies and
+// the slowest layer of the clouds' own shapes are both high: how hard at d, 0 to 1, now or some seconds of the sky's
+// clock ago (the whole pattern drifts as one, so the past is a step upwind). The bend of the shapes is taken from its
+// slowest layer alone. rainOver() in the script works out the same.
+float rainAt(vec3 d, float ago) {
+  vec3 q = d * uCloud.z + uCloudAt + vec3((uDay - ago) * .006, 0., (uDay - ago) * .004);
+  float lies = n3(q * .6 + 11.);
+  return lies <= .45 ? 0. : uShower.x * smoothstep(.45, .65, lies) * smoothstep(.5, .7, n3(q + lies * .747 + .327));
 }
 vec3 sunTint(float mu, float k) { return exp(-uBeta * uAtmo * .25 * k / max(mu + .15, .05)); }
 vec3 skyCol() { return uBeta / max(max(uBeta.r, uBeta.g), max(uBeta.b, 1e-6)) * uSkyLit; }
@@ -2319,6 +2355,7 @@ vec3 cloudLit(vec3 d) {
   vec3 p = d * (uR + uCloud.y);
   vec3 c = uCloudCol * (uSunCol * sunTint(mu, .7) * smoothstep(-.2, .02, mu) * mix(1., .4, thick) * sunShows(p) * ringShade(p)
                       + skyCol() * smoothstep(-.3, .2, mu) * .15 + .01);
+  c *= 1. - .3 * pours;
   if (uTwilight.x > 0.) c += uCloudCol * duskAt(p) * .3;
   if (uMoon.w > 0.) c += uCloudCol * moonlight(d, normalize(uMoon.xyz - p)) * mix(.14, .05, thick);
   return c;
@@ -2579,6 +2616,50 @@ vec4 mist(vec3 ro, vec3 rd, float tEnd) {
   return vec4(L * vec3(.92, .94, .97) * (1. - T), T);
 }
 
+// The rain itself, seen through: grey veils hanging from the cloud to the ground, which close in as you come under one. How
+// much of it the ray goes through is looked for at up to four places as far as the cloud, the ground or 420 m; the veil is
+// drawn as it stands at the middle of what was found, in long folds that lean with the wind. What it adds to the ray,
+// and in alpha what it lets through; far is how far off it is, and bow the light of a rainbow on it.
+// The bow stands where the sun, low behind the eye, still reaches the rain: 41 degrees from the point opposite it, red
+// outside, as wide as so large a sun smears it, and a fainter one at 52 the other way round. It is on
+// the sky's part of the rain only, so its feet are behind the hills.
+vec4 rain(vec3 ro, vec3 rd, float tEnd, out float far, out vec3 bow) {
+  bow = vec3(0.);
+  far = 0.;
+  float high = length(ro) - uR;
+  if (uShower.x <= 0. || high >= uCloud.y) return vec4(0., 0., 0., 1.);
+  float end = min(min(tEnd, sphere(ro, rd, uR + uCloud.y).y), 420.), n = clamp(ceil(end / 40.), 1., 4.), ds = end / n, sum = 0.;
+  for (int i = 0; i < 4; i++) {
+    if (float(i) >= n) break;
+    float t = (float(i) + .5) * ds, r = rainAt(normalize(ro + rd * t), 0.);
+    sum += r;
+    far += r * t;
+  }
+  if (sum <= .001) return vec4(0., 0., 0., 1.);
+  far /= sum;
+  // (the folds are looked up a hundred metres off, level with the eye, so that they hang straight from the cloud to the ground)
+  vec3 p = ro + rd * far, d = normalize(p), u0 = normalize(ro), fold = ro + normalize(rd - u0 * dot(rd, u0) + 1e-4) * 100. + uShower.yzw * (far * dot(rd, u0));
+  float folds = n3(fold * .16 + uTime * .02) * .55 + n3(fold * .62) * .45, off = smoothstep(15., 90., far);
+  float T = exp(-sum * ds / 120. * mix(1., .25 + 1.5 * smoothstep(.25, .75, folds), off));
+  float mu = dot(d, uSun), up = smoothstep(-.12, .1, mu), shine = 0.;
+  // (whether the sun reaches it, by the rain toward the sun alone; for the bow, by all the cloud there)
+  vec3 lid = up > 0. && T < .94 ? normalize(p + uSun * sphere(p, uSun, uR + uCloud.y).y) : d;
+  if (up > 0. && T < .94) shine = up * (1. - smoothstep(0., .4, rainAt(lid, 0.)));
+  vec3 sky = mix(skyCol(), vec3(dot(skyCol(), LUMA)), .85), sun = uSunCol * sunTint(mu, 1.2);
+  vec3 L = sun * (.13 * up + .3 * shine * (.55 + .45 * folds)) + sky * smoothstep(-.3, .2, mu) * .22 + .008;
+  if (uTwilight.x > 0.) L += duskAt(p) * .3;
+  if (uMoon.w > 0. && mu < .1) L += moonlight(d, normalize(uMoon.xyz - p)) * .03;
+  if (shine > 0. && tEnd > 120.) {
+    float a = acos(clamp(-dot(rd, uSun), -1., 1.));
+    if (a > .6 && a < 1.02) {
+      float x = (a - .685) / .075, y = (.975 - a) / .1;   // (0 the violet, 1 the red)
+      vec3 at = vec3(.9, .5, .12), u = (x - at) / vec3(.3, .28, .27), v = (y - at) / vec3(.34, .32, .31);
+      bow = (exp(-u * u) + .3 * exp(-v * v)) * sun * up * (1. - cloudAt(lid)) * smoothstep(.12, .6, 1. - T) * smoothstep(120., 240., tEnd) * smoothstep(25., 70., far);
+    }
+  }
+  return vec4(L * (1. - T), T);
+}
+
 // Meteors: a bright head and a tail behind it that fades out, at least a sample wide however far off,
 // so the cells along it see a line and draw one.
 vec3 meteors(vec3 rd) {
@@ -2612,6 +2693,23 @@ bool byCrystal(vec3 d) {
     if (floor(textureLod(uMat, q, 0.).r * 255. + .5) == ${CRYSTAL}.) return true;
   }
   return false;
+}
+
+// The maps hold a point a metre, so a crystal's side, or a spire's, comes down to the ground over a whole metre, and the
+// lower half of that has the ground's number and much of its colour: a pale wedge cut into its foot. Where the ground at d,
+// h metres high, stands up out of the lowest of the four texels round it and one of them is a crystal's or a spire's, this
+// is its side: which it is, or 0, and in q the way to that texel, for its colour.
+float footOf(vec3 d, float h, out vec3 q) {
+  vec3 a = abs(d);
+  float m = max(a.x, max(a.y, a.z)), k = m / ${S}., low = 1e9, top = -1e9, is = 0.;
+  vec3 u = a.x == m ? vec3(0., k, 0.) : vec3(k, 0., 0.), v = a.z == m ? vec3(0., k, 0.) : vec3(0., 0., k);
+  for (int i = 0; i < 4; i++) {
+    vec3 c = d + u * (float(i & 1) * 2. - 1.) + v * (float(i >> 1) * 2. - 1.);
+    float what = floor(textureLod(uMat, c, 0.).r * 255. + .5), high = textureLod(uHeight, c, 0.).r;
+    low = min(low, high);
+    if ((what == ${CRYSTAL}. || what == ${SPIRE}.) && high > top) { top = high; is = what; q = c; }
+  }
+  return h - low > .12 && top - low > .8 ? is : 0.;
 }
 
 // The surf. A wave comes in from SURF_Z metres deep at the speed shallow water carries it, the square root of g
@@ -2756,6 +2854,11 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
   // characters of ground it would stand out of the crystal as a wedge. The edge moves out as the crystal comes
   // near, from where it is all crystal 11 m off to where it is a quarter 3 m off, so it does not jump.
   if (!sea && t < 11. && mat != ${CRYSTAL}. && al.a > mix(.2, 1., smoothstep(3., 11., t)) && byCrystal(d)) mat = ${CRYSTAL}.;
+  if (!sea && t < 90. && (!solid(mat) || mat == ${CRYSTAL}. && t < 20.) && dot(n, d) < .93) {   // (near by all of a crystal's side, or the join would show)
+    vec3 q;
+    float is = footOf(d, h, q);
+    if (is > 0.) { mat = is; al = textureLod(uAlbedo, q, 0.); alb = pow(al.rgb, vec3(2.2)); n = normalize(d * min(dot(n, d), .3) + normalize(n - d * dot(n, d))); if (is == ${CRYSTAL}.) { al.a *= .6; alb *= .6; } }   // (as steep as the side it is the foot of, and a crystal's no brighter for being all its own colour)
+  }
 
   // Props get the structure the height map is too coarse to hold (it has about a metre per point).
   // Only their sides get it: the top of a spire and the ground round a foot are flat and stay plain.
@@ -2803,6 +2906,14 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
     }
   }
 
+  // Ground it has rained on for half a minute is wet, and dries over a minute or two; leaves and grass are the fresher for it
+  float soak = 0.;
+  if (uShower.x > 0. && !sea) {
+    soak = rainAt(d, 25.);
+    if (soak < .6) soak = max(soak, .6 * rainAt(d, 80.));
+    if (mat == ${TREE}.) alb *= mix(vec3(1.), vec3(1.1, 1.3, 1.05), soak);
+    else if (!solid(mat)) { if (mat == ${GRASS}.) alb *= mix(vec3(1.), vec3(1.06, 1.2, .98), soak); wet = max(wet, .75 * soak); }
+  }
   float mu = dot(d, uSun), day = smoothstep(-.25, .25, mu);
   // the light of the sky, by the sun's height as that sky is drawn (dusk() above), as long as that world's sunlit air
   // is drawn; and after sunset the sky's own light, as that sky has it here
@@ -2832,7 +2943,8 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
 #endif
   vec3 sun = uSunCol * sunTint(mu, 1.5) * vis;
   // (what is in shade has the light of the whole sky over it, and what the sunlit land about it throws up: by day no hillside is black)
-  if (!sea) amb += mix(skyLit, vec3(dot(skyLit, LUMA)), .4) * (.24 + .12 * dot(n, d)) * (1. - smoothstep(.05, .5, dot(sun, LUMA) * ndl));
+  if (!sea) amb += mix(skyLit, vec3(dot(skyLit, LUMA)), .4) * ((.24 + .12 * dot(n, d)) * (1. - smoothstep(.05, .5, dot(sun, LUMA) * ndl)) + .65 * (1. - smoothstep(.6, .95, dot(n, d))) * (1. - smoothstep(.1, 1., dot(sun, LUMA) * ndl)));   // (a steep one, that faces the bright low sky, the more)
+  if (soak > 0.) amb += vec3(dot(skyLit, LUMA)) * (.25 + .3 * max(dot(n, d), 0.)) * soak;   // (the light under a rain cloud comes from everywhere)
   vec3 light = sun * ndl + amb;
   // The ship's engine, burning while it is in the air by itself, lights the ground under it once it gets dark,
   // as the headlamp does: by day the sun drowns it. It is a throttled engine and no searchlight, so what it
@@ -3384,9 +3496,18 @@ bool trees(vec3 ro, vec3 rd, inout float tEnd, out vec3 col) {
     // (the needles lie along the boughs, in sprays that run out from the trunk and down, each tier's its own)
     vec3 lie = vec3(q.xz / max(length(q.xz), .01) * 13., q.y * 1.3 + seed + part * 4.7).xzy;
     float spray = mix(n3(lie), n3(lie * vec3(3.1, 3.7, 3.1) + 5.), .2 + .45 * fine(F, .12));
+    // Within a few metres that is a hanging curtain: there the bough is in loose clumps, a hand or two across and a little
+    // longer than wide, and its needles are left to the characters (CELLS).
+    float close = smoothstep(8., 3.5, ts);
+    if (close > 0.) {
+      vec3 tuft = q * vec3(2.9, 1.9, 2.9) + seed + part * 4.7;
+      spray = mix(spray, .5 + (n3(tuft) - .5) * .35 + (n3(tuft * 2.3) - .5) * .5 + (n3(tuft * 5.9) - .5) * .4 * fine(F, .12), close);
+      lie = mix(lie, tuft * 1.7, close);
+      tips = mix(tips, max(tips, .55), close);
+    }
     n = normalize(n + (up * .4 + ax * (n3(lie + 9.) - .5) * 2. + az * (n3(lie + 17.) - .5) * 2.) * fine(F, .35));
     vec3 alb = mix(uTreeCol, uTreeAlt, uTreeB[i].w) * mix(vec3(.85, .95, 1.1), vec3(1.15, 1.08, .8), fract(seed * .618)) * (.85 + .3 * fract(seed * .37))
-             * mix(.24, 1.75, tips) * mix(vec3(1.), vec3(1.15, 1.1, .75), tips) * mix(1., .5 + smoothstep(.3, .7, spray), fine(F, .35));
+             * mix(.24, 1.75, tips) * mix(vec3(1.), vec3(1.15, 1.1, .75), tips) * mix(1., .5 + smoothstep(.3, .7, spray), fine(F, .35)) * mix(vec3(1.), vec3(1.1, 1.3, 1.05), uSoaked);
     // A glowing tree glows most at the ends of its branches; some glow only at night, in a colour of their
     // own. Within a few metres the glow draws back to the very ends and the tree leaves the bloom: the glow
     // of a whole tree at arm's length is a wall of light, and its tiers and dark middle do not read.
@@ -3796,6 +3917,17 @@ void main() {
   col += icy * clear * fog;
   if (!high) { col = col * ms.a + ms.rgb; st *= ms.a; mt *= ms.a; glow *= ms.a; }
   if (ms.a < .4) mat = ${CLOUD}.;
+  // the showers, in front of the clouds and of the land behind them, with the air on this side of them over them
+  vec3 bow;
+  float wall;
+  vec4 rn = rain(ro, rd, tEnd, wall, bow);
+  if (rn.a < 1.) {
+    col = col * rn.a + rn.rgb;
+    st *= rn.a; mt *= rn.a; glow *= rn.a; clear *= rn.a;
+    float open = min(tAir, sphere(ro, rd, uR + uAtmo).y);
+    tAir = mix(min(wall, open), open, rn.a);
+    if (rn.a < .7 && tEnd > 9e4) mat = ${CLOUD}.;
+  }
 
   // The aurora is above the clouds: what of it lies beyond where the ray last crosses the cloud deck is
   // behind the clouds, which from under them is all of it; and from under them the mist is in front of it
@@ -3829,6 +3961,7 @@ void main() {
   // the sky is blue-black rather than black under blue air and brown-black under dust, a little lighter low
   // down, and far land fades into it rather than to black
   if (uDusk > 0.) col += (1. - tr) * skyCol() * (.022 * uDusk);
+  col += bow * .3;
   // open sky, moon included; and the glow round the sun in space, which is light and not a field of marks
   if (t < 0. && tEnd > 9e4 && mat != ${CLOUD}. && mat != ${RING}. && (dot(sc, vec3(1.)) > .03 || (mat == ${VOID}. && halo > .05))) mat = ${SKY}.;
   // the aurora and a meteor get characters of their own where they are most of what is seen
@@ -3912,13 +4045,15 @@ uniform int uCount;
 uniform float uInk;
 uniform float uBack[${RAMPS.length}], uGain[${RAMPS.length}], uLift[${RAMPS.length}];
 uniform sampler2D uFlakes;   // a snowflake in the cell: how bright, how far (as the info buffer has it), how far up the cell, whether near
-uniform int uLeafy[15];      // what grows underfoot: its characters
+uniform int uLeafy[19];      // what grows underfoot, and the rain: their characters
 uniform vec3 uHues[6];       // and its colours; and the signals'
 uniform ivec3 uBirdChars;   // a bird: its wings down, level and up
 uniform ivec3 uFlakeChars;   // the characters it is drawn with: a mark at the top of the cell, a star, a mark at the bottom
 uniform vec2 uTreeFade;      // where the firs drawn in full go over into the plain cones the land holds for them, metres
 uniform float uPix;          // the angle between two samples, as SCENE has it
 uniform int uLine[6];        // the characters outlines are drawn with, in this order: [ | ] _ / \\ (see outlined)
+uniform int uStroke[2];      // and besides those a dash, for the clouds, and a tick, for the firs' needles
+uniform float uCalm;         // how still the view is, 1 at rest: the clouds' strokes thin out as it moves (showerStep() in the script)
 uniform float uSee;          // how far the eye, set for the dusk, makes out dim ground: 1 by day and at night (twilight() in the script)
 uniform vec2 uWait[${RAMPS.length}];   // for rock, snow and ice, where the character that shows the light would take over by its ink, and where it does (WAIT)
 uniform vec2 uGrain[${RAMPS.length}];   // for each material, the most the eye set for the dusk brings dim ground up to, and where its characters first go past a blank and a dot (buildAtlas())
@@ -4145,6 +4280,15 @@ void main() {
     if (e < best) { best = e; glyph = i; }
   }
 
+  // A fir within arm's length is drawn in its needles: little strokes, leaning one way in one tuft and the other in the next
+  if (m == ${TREE} && glyph == tone && level > 0 && metres(centre.b) < 7.) {
+    vec2 tuft = floor((cell + vec2(mod(floor(cell.y / 2.), 2.) * 2., 0.)) / vec2(4., 2.));
+    uint hn = (uint(tuft.x) * 1973U + uint(tuft.y) * 9277U + 77U) * 0x7feb352dU;
+    hn ^= hn >> 15; hn *= 0x846ca68bU; hn ^= hn >> 16;
+    float pick = dither + .5;
+    if (pick < .3 + 2. * tone01) glyph = pick < .06 ? uStroke[1] : uLine[(hn & 1U) == 0U ? 4 : 5]; else glyph = 0;
+  }
+
   vec3 fg = vec3(0.);
   float w = 0.;
   for (int k = 0; k < 6; k++) { fg += c[k] * (d[k] + .001); w += d[k] + .001; }
@@ -4154,6 +4298,39 @@ void main() {
   float airy = m == ${SKY} ? smoothstep(PALE.x, PALE.y, tone01) : 0.;   // how pale the open sky is here
   fg = max(mix(vec3(dot(fg, vec3(.299, .587, .114))), fg, 1.2), 0.) * mix(m == ${SKY} ? mix(DOTS.x, DOTS.y, airy) : uGain[m], 2., edge);
   fg /= max(1., max(fg.r, max(fg.g, fg.b)));
+
+  // The sky and the clouds keep the scene's own colours, and most of their cells have no character at all: one to every cell
+  // was a grid laid over the picture. A cloud is drawn as an engraver would, in short strokes that lie along its edge and
+  // round its swellings, the more of them the harder the edge: by which way the light changes over three cells or so round
+  // about, and how fast. Which cells of a soft edge have one goes by a number of the cell's own, so they are no pattern;
+  // and while the view moves there are few, as every one of them would be another character at each step of it.
+  if (m == ${SKY} || m == ${CLOUD}) {
+    glyph = 0;
+    vec2 at = (cell + .5) / uGrid, by = vec2(3.5, 2.2) / uGrid;
+    const vec3 LUM = vec3(.299, .587, .114);
+    vec4 about;
+    float cloudy = m == ${CLOUD} ? 1. : 0.;
+    // (left, right, below, above, each the mean of nine points, as the picture's own steps from one shade to the next would
+    // show in a single one; beside a hill or a fir there is none, as the edge there is theirs)
+    ivec2 size = textureSize(uInfo, 0);
+    for (int i = 0; i < 4; i++) {
+      vec2 q = i < 2 ? vec2(float(i * 2 - 1) * by.x, 0.) : vec2(0., float(i * 2 - 5) * by.y);
+      float sum = 0.;
+      for (int j = 0; j < 9; j++) {
+        ivec2 to = clamp(ivec2((at + q + (vec2(float(j % 3), float(j / 3)) - 1.) * vec2(.9, .6) / uGrid) * vec2(size)), ivec2(0), size - 1);
+        int what = int(texelFetch(uInfo, to, 0).r * 255. + .5);
+        if (what == ${CLOUD}) cloudy = max(cloudy, .6); else if (what != ${SKY}) cloudy = -9.;
+        sum += dot(texelFetch(uScene, to, 0).rgb, LUM);
+      }
+      about[i] = sum / 9.;
+    }
+    vec2 g = vec2(about.y - about.x, about.w - about.z);   // (seven cells across are as far as four and a half up)
+    float hard = length(g), lies = abs(g.x) / max(abs(g.y), 1e-4), pick = dither + .5;
+    if (cloudy > 0. && pick < smoothstep(.014, .1, hard) * .75 * uCalm * cloudy) {
+      glyph = lies > 2.2 ? uLine[1] : lies > .55 ? uLine[g.x * g.y > 0. ? 5 : 4] : uStroke[0];
+      fg = min(avg * 1.07 + .025, 1.);
+    }
+  }
 
   // Outlines. Within 40 m or so a cell draws the line where what it holds changes: the edge of a thing against what
   // is behind it, or the line between two parts of it. Each such line between two samples is drawn by one cell only,
@@ -4270,7 +4447,12 @@ void main() {
   // through it
   vec4 fl = texelFetch(uFlakes, ivec2(cell), 0);
   float spark = 0.;
-  if (fl.a > .1 && fl.a < .2 && fl.g < nearest) {
+  if (fl.a > .04 && fl.a < .1 && fl.g < nearest) {
+    // rain: a little lighter than what is behind it, and before a pale sky a little darker
+    glyph = uLeafy[int(fl.b * 255. + .5)];
+    float l = dot(avg, vec3(.299, .587, .114)), dark = smoothstep(.5, .68, l);
+    fg = min(mix(avg + vec3(.8, .88, .95) * fl.r, avg * (1. - .8 * fl.r), dark), 1.);
+  } else if (fl.a > .1 && fl.a < .2 && fl.g < nearest) {
     glyph = uLeafy[int(fl.b * 255. + .5)];
     // (against the sky it is lit no more than the sky lights it from behind)
     fg = min(uHues[int(fl.r * 255. - .5)] * (.03 + (m == ${SKY} || m == ${CLOUD} ? .42 : 1.75) * dot(avg, vec3(.299, .587, .114))) * mix(.45, 1.25, (fl.a * 255. - 28.) / 20.), 1.);
@@ -4383,11 +4565,11 @@ void main() {
   ivec2 tx = ivec2(texelFetch(uText, ivec2(tf), 0).rg * 255. + .5);
   vec4 over = vec4(0.);   // what is drawn over the picture, and how much of it that covers
   if (tx.y > 8 && tx.y < 16) {
-    // 9 plain, 10 dim and 11 accent lie on the picture itself, with a shadow down and to the right, and 12 on smoked glass
+    // 9 plain, 10 dim, 13 faint and 11 accent lie on the picture itself, with a shadow down and to the right, and 12 on smoked glass
     vec2 c = fract(tf), px1 = vec2(uTextCell.x / 8.) / uTextCell;
     float k = ink(uFont, tx.x, c), sh = 0.;
     for (int i = 1; i < 4; i++) { vec2 q = c - px1 * vec2(float(i & 1), float(i >> 1)); if (q.x > 0. && q.y > 0.) sh = max(sh, ink(uFont, tx.x, q)); }
-    over = vec4((tx.y == 10 ? vec3(.68) : tx.y == 11 ? uAccent : vec3(1.)) * k, max(max(k, sh * .85), tx.y == 12 ? .5 : 0.));
+    over = vec4((tx.y == 10 ? vec3(.68) : tx.y == 11 ? uAccent : tx.y == 13 ? vec3(.42) : vec3(1.)) * k, max(max(k, tx.y == 13 ? 0. : sh * .85), tx.y == 12 ? .5 : 0.));
   } else if (tx.y > 0) {
     int s = tx.y % 16;
     vec3 fg = s == 8 ? vec3(.2) : s == 2 || s == 6 ? uDim : s == 4 ? vec3(0.) : s == 5 || s == 7 ? uAccent : vec3(.9);
@@ -4495,6 +4677,14 @@ void main() {
   vFace = x * aBall.x + y * aBall.y + cross(x, y) * aBall.z;
   vOn = aBall.xyz * mix(aFrom.w, aTo.w, aBall.w) + vec3(0., l * aBall.w, 0.);   // where on the piece this is, m
   vAt = aBall.w > .5 ? aTo.xyz + vFace * aTo.w : aFrom.xyz + vFace * aFrom.w;
+  vCoat = aCoat; vLit = aLit;
+  if (aLit.w > 1.) {
+    // (a hill, on the card alone: aFrom its middle and how wide it is, aTo.w how high, and aTo.x how much of that it goes down)
+    vec3 q = aBall.xyz, r = vec3(aFrom.w, aTo.w * (q.y < 0. ? aTo.x : 1.), aFrom.w * .8);
+    r.xz *= .93 + .14 * fract(sin(dot(floor(q * 40. + .5), vec3(12.9, 78.2, 37.7))) * 437.5);
+    if (q.y > 0.) r.y *= pow(q.y + 1e-4, .75);   // (steep under the top, and running out at the foot)
+    vFace = normalize(q / vec3(1., max(r.y / aFrom.w, .05), .8)); vOn = q * aFrom.w; vAt = aFrom.xyz + q * r; vLit.w = 0.;
+  }
   if (uPass == 0) {
     // its shadow: every point of it moved along the sunlight to the ground it stands on. A sun lower than 14 degrees over
     // that is taken as so high, or the shadow would go on over the horizon
@@ -4503,7 +4693,6 @@ void main() {
     if (high < .24) { s = normalize(s + g * (.24 - high)); high = dot(g, s); }
     vAt -= s * (dot(g, vAt) - aGround.w) / high;
   }
-  vCoat = aCoat; vLit = aLit;
   float z = dot(vAt, uFwd);
   gl_Position = vec4(dot(vAt, uRight) / uFov.x, dot(vAt, uUp) / uFov.y, z - .2, z);
 }`;
@@ -4636,10 +4825,24 @@ void main() {
 }`;
 
 let scene, cells, final, level, life, stream, sceneFbo, cellFbo, glowFbo, levelFbo, lifeFbo, lifeShapes, streamShapes;
+// What the yard needs comes first and is waited for, alone, as some drivers build one after another; the rest, the scene
+// most of all, may take seconds, is begun once the yard can be seen, and is owed until it is done (owing())
+let owed = [], madeAt = 0, sideways = null;
+function programs() {
+  sideways = gl.getExtension('KHR_parallel_shader_compile');
+  yard.p = program(QUAD, YARD); final = program(QUAD, FINAL); cells = program(QUAD, CELLS);
+}
+function bigOnes() {
+  dream.on = dream.want = dream.want || dream.on; dream.made = null;
+  scene = program(QUAD, sceneWith(dream.on)); level = program(QUAD, LEVEL); life = program(LIFE_SHAPE, LIFE_LOOK); stream = program(STREAM_SHAPE, STREAM_LOOK);
+  owed = [scene, level, life, stream];
+}
+// (asking whether one is done makes the page wait for it, but for browsers that can say so without)
+const isMade = q => !sideways || gl.getProgramParameter(q.p, sideways.COMPLETION_STATUS_KHR);
 function initGL() {
-dream.on = dream.want = dream.want || dream.on; dream.made = null;
-scene = program(QUAD, sceneWith(dream.on)); cells = program(QUAD, CELLS); final = program(QUAD, FINAL); level = program(QUAD, LEVEL); life = program(LIFE_SHAPE, LIFE_LOOK); stream = program(STREAM_SHAPE, STREAM_LOOK);
-[scene, cells, final, level, life, stream].forEach(linked);
+if (!yard.p) programs();
+[yard.p, cells, final].forEach(linked);
+madeAt++;
 gl.disable(gl.DITHER);   // material and glyph ids are stored in colour channels
 texture(0, gl.TEXTURE_CUBE_MAP, gl.LINEAR);                  // height
 texture(1, gl.TEXTURE_CUBE_MAP, gl.LINEAR_MIPMAP_LINEAR);    // normal
@@ -4727,16 +4930,22 @@ function patchPlanet(cut) {
     if (n === 4) gl.generateMipmap(gl.TEXTURE_CUBE_MAP);
   }
 }
-function uploadPlanet() {
-  const cube = (unit, faces, internal, format, type, mips, size = S) => {
+function uploadPlanet() { atOnce(uploading()); }
+function* uploading() {
+  const cube = function* (unit, faces, internal, format, type, mips, size = S) {
+    for (let f = 0; f < 6; f++) {
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      gl.texImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X + f, 0, internal, size, size, 0, format, type, faces[f]);
+      yield;
+    }
     gl.activeTexture(gl.TEXTURE0 + unit);
-    for (let f = 0; f < 6; f++) gl.texImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X + f, 0, internal, size, size, 0, format, type, faces[f]);
     if (mips) gl.generateMipmap(gl.TEXTURE_CUBE_MAP);
+    yield;
   };
-  cube(0, planet.height, gl.R16F, gl.RED, gl.FLOAT, false);
-  cube(1, planet.normal, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, true);
-  cube(2, planet.albedo, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, true);
-  cube(11, planet.mat, gl.R8, gl.RED, gl.UNSIGNED_BYTE, false);
+  yield* cube(0, planet.height, gl.R16F, gl.RED, gl.FLOAT, false);
+  yield* cube(1, planet.normal, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, true);
+  yield* cube(2, planet.albedo, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, true);
+  yield* cube(11, planet.mat, gl.R8, gl.RED, gl.UNSIGNED_BYTE, false);
   gl.activeTexture(gl.TEXTURE17);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, planet.ring ? 512 : 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, planet.ring ? planet.ring.tex : new Uint8Array(4));
   gl.activeTexture(gl.TEXTURE12);
@@ -4875,7 +5084,7 @@ function buildAtlas() {
 // Phones with fractional pixel ratios (2.625, 2.75) need the observer's exact device-pixel size for that.
 const screenPx = { w: 0, h: 0 };
 function resize() {
-  if (!scene) return;   // the shaders are not built yet
+  if (!cells) return;   // the shaders are not built yet
   // the observer's size is used only to settle the rounding; anything further off is not trusted
   const dpr = devicePixelRatio || 1, dw = innerWidth * dpr, dh = innerHeight * dpr;
   canvas.width = Math.abs(screenPx.w - dw) <= dpr + 1 ? screenPx.w : Math.round(dw);
@@ -5025,6 +5234,138 @@ function moonPos(t = skyTime()) {
   return [Math.cos(a) * c * m.dist, Math.sin(m.incl) * m.dist, Math.sin(a) * c * m.dist];
 }
 
+// Showers, on the worlds with seas of water: rain out of the great banks of cloud, as the scene has it (rainAt() there), so
+// where it falls goes by the sky's own clock and is the same for whoever is sent there by a link. hold is how many seconds
+// of dry weather are still to come: a first landing has a minute of it, and a quarter of a minute more in which they come in. let is how much of all that is let in.
+const shower = { hold: 75, let: 0, now: 0, soak: 0, seen: false, looked: -9, at: null, day: 0, lean: [0, 0, 0], roofs: [], under: false, calm: 1, way: null, eye: null };
+const rains = () => planet.K.label === 'temperate' || planet.K.label === 'ocean' || planet.K.label === 'overgrown';
+// how hard it rains at d, 0 to 1, now or some seconds of the sky's clock ago
+function rainOver(d, ago = 0) {
+  const p = planet, t = skyTime() - ago, x = d[0] * p.cloudF + p.cloudAt[0] + t * .006, y = d[1] * p.cloudF + p.cloudAt[1], z = d[2] * p.cloudF + p.cloudAt[2] + t * .004;
+  const lies = grain([x * .6 + 11, y * .6 + 11, z * .6 + 11]), a = smooth(.45, .65, lies), by = lies * .747 + .327;
+  return a && a * smooth(.5, .7, grain([x + by, y + by, z + by]));
+}
+// whether any of it could be seen from d, looked for out to 430 m
+function nearRain(d) {
+  const [e, g] = levelAt(d);
+  if (rainOver(d) > 0) return true;
+  for (let k = 0; k < 90; k++) { const m = 45 + 4.4 * k, a = k * 2.4; if (rainOver(outFrom(d, add(mul(e, Math.cos(a)), mul(g, Math.sin(a))), m)) > 0) return true; }
+  return false;
+}
+function showerStep(dt) {
+  const w = shower, up = norm(cam.pos), high = len(cam.pos) - planet.R, ash = planet.K.label === 'molten';
+  if (mode === 'walk') w.hold = Math.max(w.hold - dt, 0);
+  // how still the view is, for the strokes of the clouds (CELLS): down in half a second as it starts to move, and
+  // back a second or two after it stops
+  if (dt > 0) {
+    const turns = w.way ? Math.acos(clamp(dot(w.way, cam.fwd), -1, 1)) / dt : 0, goes = w.eye ? len(sub(w.eye, cam.pos)) / dt : 0, calm = turns > 15 ? 1 : clamp(1.05 - 1.6 * turns - .2 * goes, .12, 1);
+    w.calm += (calm - w.calm) * (1 - Math.exp(-dt * (calm < w.calm ? 6 : 2)));
+    w.way = cam.fwd.slice(); w.eye = cam.pos.slice();
+  }
+  w.let = (rains() || ash) && mode !== 'title' ? (1 - smooth(0, 15, w.hold)) * smooth(planet.atmo * 1.3, planet.cloudAlt * 1.3, high) : 0;
+  // whether any is in sight: looked for out to 430 m, and none of it is worked out in the scene while there is none
+  if (!w.let) w.seen = false;
+  else if (!w.at || Math.abs(time - w.looked) > .4 || Math.abs(skyTime() - w.day) > 4 || len(sub(cam.pos, w.at)) > 12) {
+    w.looked = time; w.day = skyTime(); w.at = cam.pos.slice(); w.seen = nearRain(up);
+  }
+  const below = high < planet.cloudAlt ? 1 : 0;
+  w.now = w.seen ? rainOver(up) * w.let * below * (1 - snow.cold) : 0;   // (over snow it is snow: snowfall())
+  w.soak = w.seen ? Math.max(rainOver(up, 25), .6 * rainOver(up, 80)) * w.let : 0;
+  // the wind it leans with goes the way the clouds do
+  const way = norm([-.6, 0, -.4]), flat = sub(way, mul(up, dot(way, up)));
+  w.lean = mul(flat, .2 + .05 * Math.sin(time * .3));
+  roofs(up);
+  rainStep(dt, up);
+}
+// what keeps the rain off near the eye: the firs, the ship on its legs, and the sleeper, in pieces
+function roofs(up) {
+  const w = shower;
+  w.roofs = [];
+  if (!w.now) { w.under = false; return; }
+  for (const f of firs) if (len(sub(f.pos, cam.pos)) < 26) w.roofs.push([f.pos, norm(f.pos), 1.5 * f.r + .45, f.h, true]);
+  if (ship.parked) w.roofs.push([ship.pos, norm(ship.pos), 2, 1.6, false]);
+  if (sleeper && sleeper.pose) for (const [a, ra, b, rb] of sleeper.pose.pieces) {
+    const m = mul(add(a, b), .5), v = sub(m, cam.pos), high = dot(v, up), wide = Math.max(ra, rb) + len(sub(a, b)) * .3;
+    if (high > -5 && len(sub(v, mul(up, high))) < wide + 26) w.roofs.push([sub(m, mul(up, 80)), up, wide, 80, false]);
+  }
+  w.under = roofed(cam.pos[0], cam.pos[1], cam.pos[2]);
+}
+function roofed(x, y, z) {
+  for (const [p, u, wide, tall, pointed] of shower.roofs) {
+    const a = x - p[0], b = y - p[1], c = z - p[2], h = a * u[0] + b * u[1] + c * u[2];
+    if (h > tall || h < -2) continue;
+    const r = Math.sqrt(Math.max(a * a + b * b + c * c - h * h, 0));
+    if (r < wide * (pointed ? 1 - Math.max(h, 0) / tall : 1)) return true;
+  }
+  return false;
+}
+// The drops near the eye, kept where they are in the world, in a box round it, as the snow is: they fall past you as you
+// go. Each is drawn as the line it makes in a twentieth of a second, in upright strokes and slanted ones (rainMarks()).
+const DROPS = 6000, drops = new Float32Array(DROPS * 3), BOX = 17, FALLS = 8.5;
+function rainStep(dt, up) {
+  const w = shower;
+  if (!w.now || planet.K.label === 'molten') { w.from = null; return; }
+  const [e, g] = levelAt(up), c = cam.pos;
+  if (!w.from || len(sub(c, w.from)) > 25) {
+    const r = mulberry(hashStr(planet.seed + ' rain'));
+    for (let i = 0; i < DROPS; i++) for (let k = 0, x = (r() * 2 - 1) * BOX, y = (r() * 2 - 1) * BOX, z = r() * 20 - 5; k < 3; k++) drops[i * 3 + k] = c[k] + e[k] * x + g[k] * y + up[k] * z;
+    w.from = c;
+  }
+  // (how the eye goes, for the way the strokes lean as you ride into it)
+  const went = dt > 0 ? mul(sub(c, w.from), 1 / dt) : [0, 0, 0], fast = len(went);
+  w.went = mul(went, Math.min(1, 9 / Math.max(fast, 1e-6)));
+  w.from = c.slice();
+  w.falls = add(mul(up, -FALLS), mul(w.lean, FALLS));
+  const fx = w.falls[0] * dt, fy = w.falls[1] * dt, fz = w.falls[2] * dt, wrap = (v, h) => ((v + h) % (2 * h) + 2 * h) % (2 * h) - h;
+  for (let i = 0; i < DROPS * 3; i += 3) {
+    const a = drops[i] + fx - c[0], b = drops[i + 1] + fy - c[1], q = drops[i + 2] + fz - c[2];
+    const x = wrap(a * e[0] + b * e[1] + q * e[2], BOX), y = wrap(a * g[0] + b * g[1] + q * g[2], BOX), z = wrap(a * up[0] + b * up[1] + q * up[2] - 5, 10) + 5;
+    for (let k = 0; k < 3; k++) drops[i + k] = c[k] + e[k] * x + g[k] * y + up[k] * z;
+  }
+}
+// the drops, and the rings they make on water, into the texture of the cells, over what is there already and further off
+function rainMarks(cols, rows, tex, up, day) {
+  const w = shower;
+  if (!w.now || !w.falls) return;
+  const c = cam.pos, R = cam.right, F = cam.fwd, still = STILL.matches, n = Math.round(Math.min(2200 + cols * rows / 4, DROPS) * Math.min(w.now * 1.4, 1) * (still ? .35 : 1)), kx = cols / 2 / cam.fx, ky = rows / 2 / cam.fy;
+  const v = sub(w.falls, mul(w.went, .8)), tx = v[0] * .065, ty = v[1] * .065, tz = v[2] * .065, dusk = .16 + .84 * day, lamp = 1 - day;
+  const mark = (x, y, far, ch, light) => {
+    const cx = Math.floor(x), cy = Math.floor(y);
+    if (cx < 0 || cy < 0 || cx >= cols || cy >= rows) return;
+    const k = (cy * cols + cx) * 4, z = 255 * (1 - Math.exp(-far / 120));
+    if (tex[k] && tex[k + 1] <= z) return;
+    tex[k] = 255 * clamp(light, .02, 1); tex[k + 1] = z; tex[k + 2] = LEAFY.indexOf(ch); tex[k + 3] = 14;
+  };
+  const upon = (x, y, z, A) => x * A[0] + y * A[1] + z * A[2];
+  for (let i = 0; i < n * 3; i += 3) {
+    const x = drops[i] - c[0], y = drops[i + 1] - c[1], z = drops[i + 2] - c[2], q = upon(x, y, z, F), q2 = q - upon(tx, ty, tz, F);
+    if (q < .9 || q2 < .6) continue;
+    const x1 = upon(x, y, z, R) / q * kx + cols / 2, y1 = upon(x, y, z, up) / q * ky + rows / 2;
+    if (x1 < -4 || x1 > cols + 4 || y1 < -20 || y1 > rows + 4) continue;
+    if (w.roofs.length && roofed(drops[i], drops[i + 1], drops[i + 2])) continue;
+    const x2 = upon(x - tx, y - ty, z - tz, R) / q2 * kx + cols / 2, y2 = upon(x - tx, y - ty, z - tz, up) / q2 * ky + rows / 2;
+    const far = Math.sqrt(x * x + y * y + z * z), dx = x2 - x1, dy = y2 - y1, light = (.42 - .014 * far) * (dusk + lamp * .9 / (1 + far * far / 30));
+    if (Math.abs(dy) < 1.2 && Math.abs(dx) < 1.2) { mark(x1, y1, far, y1 % 1 > .5 ? "'" : '.', light); continue; }
+    const lean = dx / (dy || 1e-6) * view.cw / view.ch, ch = Math.abs(lean) < .3 ? '|' : lean > 0 ? '/' : '\\', steps = Math.min(Math.ceil(Math.max(Math.abs(dy), Math.abs(dx) * .7)), 22);
+    for (let k = 0; k < steps; k++) { const a = (k + .5) / steps; mark(x1 + dx * a, y1 + dy * a, far, ch, light * (1 - .6 * a)); }
+  }
+  if (planet.sea !== 1 || still) return;
+  // Rings, on what water there is within a dozen metres: each opens out from where a drop fell, thinning as it goes, and
+  // there is another somewhere else once it has gone
+  const eye = norm(c);
+  for (let i = 0; i < 90 * w.now; i++) {
+    const h = k => { const x = Math.sin(i * 71.3 + k * 37.7) * 43758.5453; return x - Math.floor(x); }, turn = time / (.8 + .5 * h(0)) + h(1), age = turn % 1, one = Math.floor(turn);
+    const [e, g] = levelAt(eye), a = 6.2832 * h(2 + one % 977), m = 1.5 + 13 * h(5 + one % 977), d = outFrom(eye, add(mul(e, Math.cos(a)), mul(g, Math.sin(a))), m);
+    if (heightAt(d) > -.12 || w.roofs.length && roofed(...mul(d, planet.R + .1))) continue;
+    const o = sub(mul(d, planet.R), c), q = dot(o, F);
+    if (q < 1) continue;
+    const x = dot(o, R) / q * kx + cols / 2, y = dot(o, up) / q * ky + rows / 2, far = len(o), wide = (.06 + .42 * age) / q * kx, tall = wide / kx * ky * Math.abs(dot(o, eye)) / far, light = .5 * (1 - age) * (dusk + lamp / (1 + far * far / 30));
+    if (wide < .8) { mark(x, y, far - 1, wide < .4 ? '.' : 'o', light); continue; }
+    mark(x - wide, y, far - 1, '(', light); mark(x + wide, y, far - 1, ')', light);
+    if (tall > .7) for (let k = -Math.floor(wide * .6); k <= wide * .6; k++) { mark(x + k, y + tall, far - 1, '-', light * .8); mark(x + k, y - tall, far - 1, '-', light * .8); }
+  }
+}
+
 // Snow. Flakes in a box round the eye, 32 m across and 20 m high, square to the ground under it, carried
 // down and along by the wind; one that leaves the box comes back in on the far side, so there are always
 // as many and the box never shows. They are kept where they are in the world, so walking or flying through
@@ -5035,6 +5376,7 @@ const snow = { now: 0, cold: 0, at: null, tex: new Uint8Array(4), drawn: false }
 // how hard it is snowing where the eye is, 0 to 1; never above the clouds
 function snowfall(dt) {
   const w = planet.snow;
+  if (planet.K.label === 'molten') return shower.now;   // (ash)
   if (!w || mode === 'title' || len(cam.pos) - planet.R > planet.cloudAlt) return 0;
   const spell = smooth(.4, .7, .5 + .5 * Math.sin(time * Math.PI * 2 / w.every + w.ph)) * w.heavy;
   if (w.all) return spell;
@@ -5057,10 +5399,10 @@ function snowStep(dt) {
     }
   }
   snow.at = cam.pos.slice();
-  const w = planet.snow, wd = [Math.cos(w.wind), 0, Math.sin(w.wind)], flat = sub(wd, mul(up, dot(wd, up)));
+  const ash = !planet.snow, w = planet.snow || { wind: 1, gust: .7 }, wd = [Math.cos(w.wind), 0, Math.sin(w.wind)], flat = sub(wd, mul(up, dot(wd, up)));
   const wind = mul(norm(len(flat) > .01 ? flat : e), w.gust * (.6 + .4 * Math.sin(time * .3)));
   for (let i = 0; i < FLAKES; i++) {
-    const k = i * 3, fall = .8 + .8 * (i * .618 % 1), sway = Math.sin(time * (.7 + i % 7 * .1) + i) * .35;
+    const k = i * 3, fall = (ash ? .45 : 1) * (.8 + .8 * (i * .618 % 1)), sway = Math.sin(time * (.7 + i % 7 * .1) + i) * .35;
     for (let c = 0; c < 3; c++) flakes[k + c] += (wind[c] - up[c] * fall + e[c] * sway) * dt;
     const r = [flakes[k] - cam.pos[0], flakes[k + 1] - cam.pos[1], flakes[k + 2] - cam.pos[2]];
     const x = dot(r, e), y = dot(r, g), z = dot(r, up), wx = wrap(x, 16), wy = wrap(y, 16), wz = wrap(z - 4, 10) + 4;
@@ -5073,7 +5415,7 @@ function snowStep(dt) {
 // again when you come back to it. They are drawn as characters laid over the picture (snowCells()), hidden by whatever is in
 // front of them and lit as the ground behind them is (CELLS). Far off a tuft is one mark; near by it is a few blades, each a
 // line of strokes, that lean over as the wind goes by.
-const LEAFY = "\"',|/\\*ovYy.x@:";   // the characters they are made of
+const LEAFY = "\"',|/\\*ovYy.x@:()-_";   // the characters they are made of, and the rain
 const HUES = {   // the grass, the grass gone to straw, and the flowers: three kinds to a world
   temperate: ['#a9d15a', '#dcc67c', '#ffffff', '#ffd95e', '#ffa7ae'],
   ocean: ['#9be36c', '#e6d58a', '#fff3f7', '#ff8fb8', '#ffb347'],
@@ -5183,11 +5525,11 @@ function plantMarks(cols, rows) {
 
 // The flakes into a texture of the cells: how bright, how far, how far up its cell, whether near
 function snowCells() {
-  const { cols, rows } = view, n = cols * rows * 4, count = Math.round(FLAKES * snow.now), birds = birdsNow(), sparks = [...sparksNow(), ...leadsNow()], spray = sprayNow(), growing = plantMarks(cols, rows);
-  if (snow.tex.length === n && !count && !birds.length && !sparks.length && !spray.length && !growing && !snow.drawn) return;   // still empty, and the size of the grid
+  const { cols, rows } = view, n = cols * rows * 4, count = Math.round(FLAKES * snow.now), birds = birdsNow(), sparks = [...sparksNow(), ...leadsNow()], spray = sprayNow(), growing = plantMarks(cols, rows), ash = count && !planet.snow;
+  if (snow.tex.length === n && !count && !birds.length && !sparks.length && !spray.length && !growing && !shower.now && !snow.drawn) return;   // still empty, and the size of the grid
   if (snow.tex.length !== n) snow.tex = new Uint8Array(n);
   snow.tex.fill(0);
-  snow.drawn = count > 0 || birds.length > 0 || sparks.length > 0 || spray.length > 0 || growing > 0;
+  snow.drawn = count > 0 || birds.length > 0 || sparks.length > 0 || spray.length > 0 || growing > 0 || shower.now > 0;
   const up = cross(cam.right, cam.fwd), day = smooth(-.25, .25, dot(norm(cam.pos), sunDir())), shows = sunShows(cam.pos);
   for (let i = 0; i < count; i++) {
     const r = [flakes[i * 3] - cam.pos[0], flakes[i * 3 + 1] - cam.pos[1], flakes[i * 3 + 2] - cam.pos[2]];
@@ -5207,6 +5549,8 @@ function snowCells() {
     snow.tex[k + 1] = far;
     snow.tex[k + 2] = 255 * (cy % 1);
     snow.tex[k + 3] = d < 10 ? 255 : 0;
+    // (ash is dull and has no stars in it, but an ember here and there that glows and goes out)
+    if (ash) { const ember = i % 37 ? 0 : Math.max(Math.sin(time * (.7 + i % 5 * .13) + i), 0); snow.tex[k] = ember > .2 ? 255 * ember : snow.tex[k] * .42; snow.tex[k + 2] = ember > .2 ? 0 : snow.tex[k + 2]; snow.tex[k + 3] = ember > .2 ? 160 : 0; }
   }
   // what grows: its colour and its character in place of how bright and how far up
   for (let i = 0; i < growing; i++) {
@@ -5225,6 +5569,7 @@ function snowCells() {
     if (wings < 0) { snow.tex.set([255 * clamp(spark * (.16 + .84 * day * shows), .04, 1), far, 255 * (((sy * .5 + .5) * rows) % 1), 0], k); continue; }   // (a drop of spray)
     snow.tex.set(spark < 1.5 ? [255 * spark, far, own ? 255 : 0, 160] : [255 * clamp(.32 + .68 * day * shows, .05, 1), far, wings, 80], k);
   }
+  rainMarks(cols, rows, snow.tex, up, day * (.4 + .6 * shows));
   gl.activeTexture(gl.TEXTURE14);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, cols, rows, 0, gl.RGBA, gl.UNSIGNED_BYTE, snow.tex);
 }
@@ -5739,6 +6084,7 @@ function within(stride) {
     signals++;
     planet.order.push(planet.beacons.indexOf(b));
     keep();
+    signed();
     sing(planet.beacons.indexOf(b));
     if (signals < planet.beacons.length) Object.assign(leads, { of: planet, at: time + 3.9, from: b.dir, to: null });
     if (signals === 1) ui.tell = time + 10;   // (and once, that there is a chart)
@@ -5822,7 +6168,8 @@ function cloudOver(d) {
   if (p.cover >= 1) return 0;
   const layers = (v, first) => { let s = .5 * first, a = .25; for (let i = 0; i < 3; i++) { v = finer(v); s += a * grain(v); a *= .5; } return s / .9375; };
   const bend = q.map(v => v * .6 + 11), lies = grain(bend), w = layers(bend, lies), x = lerp(Math.max(p.cover, .5), p.cover, smooth(.3, .7, lies)), at = q.map(v => v + w * 1.4);
-  return smooth(x, x + .2, layers(at, Math.min(grain(at), 1.875 * x - .25)));
+  const bank = grain(at), thick = smooth(x, x + .2, layers(at, Math.min(bank, 1.875 * x - .25)));
+  return shower.seen && rains() ? thick + (1 - thick) * smooth(0, .4, shower.let * smooth(.45, .65, lies) * smooth(.5, .7, bank)) : thick;
 }
 // How much the moon lights the night where the eye is, 0 to 1, by what it gives level ground there (moonlight() in the
 // scene), against a full moon half way up a clear sky: the headlamp draws in by it, and out again as a cloud covers the moon.
@@ -5843,7 +6190,8 @@ const sunlit = q => { const s = sunDir(), behind = -dot(q, s); return behind > 0
 // meteorsNow() draws them. The sun and the moon each keep to a circle of their own, so every pass is like the last,
 // and every day too. The clock is moved to look, and put back.
 let sighted = null;
-function sights() {
+function sights() { return atOnce(sighting()); }
+function* sighting() {
   const p = planet;
   if (sighted && sighted.seed === p.seed) return sighted;
   const now = time, out = { seed: p.seed, sun: null, moon: null, meteors: null };
@@ -5862,6 +6210,7 @@ function sights() {
         return (a + b) / 2;
       };
       const tc = pass(1);
+      time = now; yield;   // (the clock is as it was whenever the page is let go on)
       // How long something lasts that holds once between a and b: from the first tenth of a second it holds to the
       // last, each end then found by halving to a thousandth of a second
       const lasting = (holds, a, b) => {
@@ -5881,8 +6230,8 @@ function sights() {
         return lasting(t => { time = t; return dot(d, sunDir()) > 0 && sunShows(q) === 0; }, tc + dt - 15, tc + dt + 15);
       };
       let total = 0, at = 0;
-      for (let dt = -60; dt <= 60; dt += .5) { const x = hidden(dt); if (x > total) { total = x; at = dt; } }
-      for (let dt = at - .5; dt <= at + .5; dt += .05) total = Math.max(total, hidden(dt));
+      for (let dt = -60; dt <= 60; dt += .5) { const x = hidden(dt); if (x > total) { total = x; at = dt; } time = now; yield; }
+      for (let dt = at - .5; dt <= at + .5; dt += .05) { total = Math.max(total, hidden(dt)); time = now; yield; }
       if (total >= .5) out.sun = { every, total };
       const to = pass(-1), dark = lasting(t => { time = t; return sunlit(moonPos()) < .5; }, to - 900, to + 900);
       if (dark >= .5) out.moon = { every, dark };
@@ -5897,6 +6246,7 @@ function sights() {
       for (const b of p.beacons) {
         let dark = 0, seen = 0;
         for (let t = 0; t < p.dayLen; t++) {
+          if (t % 60 === 59) { time = now; yield; }
           time = t;
           const s = sunDir();
           if (dot(b.dir, s) > low) continue;
@@ -6371,7 +6721,8 @@ function shareLink() {
   }
   const ahead = sky.ahead.toFixed(1);
   if (+ahead) at.push(roll, ahead); else if (roll) at.push(roll);
-  return world + '&at=' + at.join(',');
+  // (rain: whether the showers have come in for whoever takes it, where there are any to see: a first landing is kept dry)
+  return world + '&at=' + at.join(',') + (rains() && shower.hold < 8 && nearRain(d) ? '&rain' : '');
 }
 // l: on a phone the link goes to the system's own sharing, elsewhere it is copied; where a page may do
 // neither it is put in the address bar to be copied from there.
@@ -6419,7 +6770,7 @@ const SET = 'planet.txt/set', opts = { sound: 1, music: 1, volume: 8, look: 5, f
 try { Object.assign(opts, JSON.parse(localStorage.getItem(SET) || '{}')); } catch (e) { /* no storage, or nothing sensible in it */ }
 if (opts.size) { view.size = clamp(opts.size, 3, 16); view.picked = true; }
 const menu = { open: false, page: '', at: 0, veil: 0, dirty: false, since: 0, sure: '', spots: [] };
-const loudness = () => (muted ? 0 : .6 * (opts.volume / 8) ** 1.6) * (menu.open ? .35 : 1);
+const loudness = () => (muted ? 0 : .6 * (opts.volume / 8) ** 1.6) * (menu.open || ui.journal ? .35 : 1);
 const pull = () => 2 ** ((opts.look - 5) / 2);   // how far a move of the mouse or a finger turns the eye: 1 in the middle
 function level_() { if (ac) master.gain.setTargetAtTime(loudness(), ac.currentTime, .15); }
 function setTo(k, v) {
@@ -6455,7 +6806,7 @@ function menuRows() {
   return [
     { name: mode === 'title' ? 'back' : 'resume', go: closeMenu },
     { name: 'controls', go: () => { menu.page = 'controls'; ui.help = true; menu.at = 0; } },
-    { name: 'journal', go: () => { closeMenu(); ui.journal = true; } },
+    { name: 'memory card', go: () => { menu.open = false; level_(); openCard(); } },
     { name: 'sound', says: muted ? 'off' : 'on', go: mute, turn: mute },
     { name: 'music', says: opts.music ? 'on' : 'off', go: () => setTo('music', opts.music ? 0 : 1), turn: () => setTo('music', opts.music ? 0 : 1) },
     { name: 'volume', says: bars(opts.volume), turn: step('volume') },
@@ -6498,7 +6849,7 @@ addEventListener('mousemove', e => { if (menu.open && !touched) { const hit = me
 let hadMouse = false;
 document.addEventListener('pointerlockchange', () => {
   const has = document.pointerLockElement === canvas;
-  if (hadMouse && !has && !touched && (mode === 'fly' || mode === 'walk') && !ship.leaving) openMenu();
+  if (hadMouse && !has && !touched && !ui.journal && (mode === 'fly' || mode === 'walk') && !ship.leaving) openMenu();
   hadMouse = has;
 });
 
@@ -6557,6 +6908,7 @@ function drawPrompt(cols, low) {
     prompt_.word = does; prompt_.since = again || time < prompt_.since ? time : -1e9;
   }
   const on = does && time - prompt_.since < (STAYS[does] || (does === 'dive' ? 6 : 0));
+  if (ui.journal) return;
   if (free) return put((cols - 20) / 2, low, 'click to look around', 10);
   if (ui.chart || time < ui.tell - 60) ui.tell = 1e9;
   if (!on && time > ui.tell && time < ui.tell + 6) { put((cols - 10) / 2, low, 'tab', 11); put((cols - 10) / 2 + 5, low, 'chart', 9); }
@@ -6567,7 +6919,7 @@ function drawPrompt(cols, low) {
 // The title: whose world it is in one corner, what else there is in the other, and the one thing to do in the middle
 function drawTitle(cols, low) {
   const p = planet, go = touched ? 'tap to descend' : 'click to descend', kind = KIND(p.K.label), read = surveyed() ? 'all of it read' : signals ? `${signals} of ${p.beacons.length} signals read` : '';
-  const right = [['n', 'another world'], ['j', 'journal'], ['esc', 'menu']], slim = cols < 74, mid = (y, str, style) => put((cols - str.length) / 2, y, str, style);
+  const right = [['n', 'another world'], ['j', 'memory card'], ['esc', 'menu']], slim = cols < 74, mid = (y, str, style) => put((cols - str.length) / 2, y, str, style);
   put(3, 1, 'planet.txt', 10);
   if (slim) { mid(low - 5, p.name, 9); mid(low - 4, kind, 10); if (read) mid(low - 3, read, 10); }
   else {
@@ -6588,11 +6940,13 @@ function sizeBy(more) {
   menu.dirty = true;
 }
 function press(k) {
+  if (mode === 'loading') yard.skip = true;
   if (menu.open) return menuKey(k);
   if (k === '?' || k === '/') return openMenu('controls');
-  if (k === 'tab' && (mode === 'fly' || mode === 'walk')) { ui.chart = !ui.chart; ui.help = ui.journal = false; almanac.at = -Infinity; almanac.fresh = true; }
-  if (k === 'j' && mode !== 'loading') { ui.journal = !ui.journal; ui.help = ui.chart = false; }
-  if (k === 'escape') { if (!ui.chart && !ui.journal) return openMenu(); ui.chart = ui.journal = false; }
+  if (k === 'tab' && (mode === 'fly' || mode === 'walk')) { if (ui.journal) closeCard(); ui.chart = !ui.chart; ui.help = ui.journal = false; almanac.at = -Infinity; almanac.fresh = true; }
+  if (ui.journal && mode !== 'loading' && cardKey(k)) return;
+  if (k === 'j' && mode !== 'loading') return ui.journal ? closeCard() : openCard();
+  if (k === 'escape') { if (ui.journal) return closeCard(); if (!ui.chart) return openMenu(); ui.chart = false; }
   // with the journal open, a number goes back to that world
   const back = ui.journal && mode !== 'loading' && /^[1-9]$/.test(k) && journal()[k - 1];
   if (back) return newPlanet(back.seed);
@@ -6637,9 +6991,9 @@ addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;   // leave browser shortcuts alone
   // Past the title by a link, a first key starts the sound, as a click does: not Escape, or a key that only shifts
   // the others, from which the browser lets no sound start (it would be held until the next key or click)
-  if (mode !== 'title' && mode !== 'loading' && !/^(Escape|Shift|CapsLock|NumLock|AltGraph|Fn)$/.test(e.key)) startAudio();
-  if (!e.repeat || menu.open) press(typedOf(e));
-  if (menu.open) { if (e.key.startsWith('Arrow') || e.key === 'Tab' || e.key === ' ') e.preventDefault(); return; }
+  if (mode !== 'title' && !/^(Escape|Shift|CapsLock|NumLock|AltGraph|Fn)$/.test(e.key)) startAudio();
+  if (!e.repeat || menu.open || ui.journal && e.key.startsWith('Arrow')) press(typedOf(e));
+  if (menu.open || ui.journal) { if (e.key.startsWith('Arrow') || e.key === 'Tab' || e.key === ' ') e.preventDefault(); return; }
   const k = keyOf(e);
   keys.add(k);
   if (k === ' ' || k === 'tab' || k.startsWith('arrow')) e.preventDefault();
@@ -6672,8 +7026,10 @@ function grabMouse() {
 }
 canvas.addEventListener('click', e => {
   if (menu.open) menuTap(e);
+  else if (ui.journal && mode !== 'loading') cardTap(e);
   else if (mode === 'title') start();
-  else if (mode !== 'loading') { startAudio(); grabMouse(); }   // (a link to a moment opens past the title: the sound starts here)
+  else if (mode === 'loading') { yard.skip = true; startAudio(); }
+  else { startAudio(); grabMouse(); }   // (a link to a moment opens past the title: the sound starts here)
 });
 addEventListener('mousemove', e => {
   if (document.pointerLockElement !== canvas) return;
@@ -6695,24 +7051,22 @@ function padRows() {
   ui.padTop = pad2.style.display === 'flex' ? Math.ceil(row(pad2.getBoundingClientRect().bottom)) : 2;
 }
 if (touched) showPads();
-// the key of the journal's row of worlds under a touch, if the journal is open and there is one
-function journalRow(t) {
-  if (!ui.journal || mode === 'loading') return null;
-  const k = gl.drawingBufferWidth / innerWidth, x = Math.floor(t.clientX * k / tgrid.cw), y = Math.floor(t.clientY * k / tgrid.ch), row = journalRows.find(r => r[0] === y);
-  return row && x >= row[2] && x < row[3] ? row[1] : null;
-}
 canvas.addEventListener('touchstart', e => {
   if (!touched) { touched = true; showPads(); }
-  // a tap on one of the journal's worlds, or on today's, goes there as its key does
   if (menu.open) { e.preventDefault(); startAudio(); menuTap(e.changedTouches[0]); return; }
-  const row = journalRow(e.changedTouches[0]);
-  if (row) { e.preventDefault(); press(row); return; }
+  if (ui.journal && mode !== 'loading') { const t = e.changedTouches[0]; e.preventDefault(); startAudio(); card.drag = { y: t.clientY, x: t.clientX, moved: false }; return; }
   for (const t of e.changedTouches) fingers.set(t.identifier, { x: t.clientX, y: t.clientY, ox: t.clientX, oy: t.clientY, move: t.clientX < innerWidth / 2 });
   if (mode === 'title') start();
-  else if (mode !== 'loading') startAudio();
+  else { if (mode === 'loading') yard.skip = true; startAudio(); }
   e.preventDefault();
 }, { passive: false });
 canvas.addEventListener('touchmove', e => {
+  if (card.drag) {
+    const d = card.drag, by = (d.y - e.changedTouches[0].clientY) / (PLACE.h * 13);
+    if (Math.abs(by) > (d.moved ? .5 : .12)) { cardMove(Math.sign(by)); d.y = e.changedTouches[0].clientY; d.moved = true; }
+    e.preventDefault();
+    return;
+  }
   for (const t of e.changedTouches) {
     const f = fingers.get(t.identifier);
     if (!f) continue;
@@ -6727,6 +7081,7 @@ canvas.addEventListener('touchmove', e => {
   e.preventDefault();
 }, { passive: false });
 const lift = e => {
+  if (card.drag) { const d = card.drag; card.drag = null; if (!d.moved && ui.journal && e.type === 'touchend') cardTap(e.changedTouches[0]); return; }
   for (const t of e.changedTouches) {
     if (fingers.get(t.identifier)?.move) stick.x = stick.y = 0;
     fingers.delete(t.identifier);
@@ -6765,7 +7120,7 @@ const BREEDS = {
   // pale, with horns that sweep right back
   overgrown: { coat: '#c9beb2', pale: '#fff8ec', dark: '#4e4559', hoof: '#221c26', bone: '#3b3340', under: .7, leg: 1.62, long: .88, girth: .5, neck: 1.42, set: .3, carry: .95, hump: .1, humpAt: .55, horn: 1.05, wears: 'sweep', tail: .3, mane: 1, on: [GRASS, DRY], low: 205, voice: [8.5, .6, 640, 1550, .85, [.96, 1.05, .92]] },
   // tall, humped, with a mane that stands up
-  arid: { coat: '#7d4a2c', pale: '#ecd3a8', dark: '#301b12', hoof: '#1a100c', bone: '#000000', under: .9, leg: 2.15, long: .8, girth: .5, neck: 1.95, set: .2, carry: 1.02, hump: .42, humpAt: .12, horn: 0, wears: '', tail: .8, mane: 2, on: [SAND, DRY], low: 118, voice: [0, 0, 330, 820, 1.5, [.86, 1, 1.1]] },
+  arid: { coat: '#7d4a2c', pale: '#ecd3a8', sock: [.085, .036, .016], dark: '#301b12', hoof: '#1a100c', bone: '#000000', under: .9, leg: 2.15, long: .8, girth: .5, neck: 1.95, set: .2, carry: 1.02, hump: .42, humpAt: .12, horn: 0, wears: '', tail: .8, mane: 2, on: [SAND, DRY], low: 118, voice: [0, 0, 330, 820, 1.5, [.86, 1, 1.1]] },
   // low and heavy, its coat down to its knees
   frozen: { coat: '#5b3b28', pale: '#b59f80', dark: '#33221a', hoof: '#15100d', bone: '#d9cba9', under: 0, leg: .98, long: 1.05, girth: .82, neck: .74, set: -.1, carry: .2, hump: .3, humpAt: .55, shag: 1, horn: .95, wears: 'boss', tail: .2, mane: 0, on: [SNOW, ICE], low: 64, voice: [24, .55, 270, 640, .75, [1.1, 1, .76], 2.2] },
 };
@@ -7037,7 +7392,7 @@ function piece(a, ra, b, rb, col, part, lit, glow, mat, g, gw, under = 0) {
 // a head with ears and whatever it wears, and a tail. The further off it is the fewer pieces it takes, and the small ones
 // shrink away before they are left out. No two coats of a herd are quite the same.
 function coatOn(b, B) {
-  if (!b.coat || b.coatOf !== B) { b.coatOf = B; b.coat = B.coat.map((c, i) => b.bold < .4 ? lerp(c, B.dark[i], b.bold * .9) : lerp(c, B.pale[i], (b.bold - .4) * .35)); b.sock = b.bold > .72 ? B.pale : B.dark; }
+  if (!b.coat || b.coatOf !== B) { b.coatOf = B; b.coat = B.coat.map((c, i) => b.bold < .4 ? lerp(c, B.dark[i], b.bold * .9) : lerp(c, B.pale[i], (b.bold - .4) * .35)); b.sock = b.bold > .72 ? B.sock || B.pale : B.dark; }
   return b.coat;
 }
 function layBeast(b, B, part, far) {
@@ -7145,7 +7500,7 @@ function airLight() {
     air: tau.map((v, i) => v / most * .16 * day * (1 - .6 * tw[0]) + [.03, .035, .05][i] + tw[0] * p.sunCol[i] * [.1, .1, .14][i]),
     ground: living.ground.map((c, i) => c * sun[i] * Math.max(mu, 0) * .75),
     moon: [.88, 1, 1.16].map(c => c * MOONLIT * 1.2 * (sky.moon || 0)), moonAt: p.moon ? norm(sub(moonPos(), cam.pos)) : d,
-    haze: (tau[0] + tau[1] + tau[2]) / 3 / hs * Math.exp(-Math.max(len(cam.pos) - p.R, 0) / hs),
+    haze: (tau[0] + tau[1] + tau[2]) / 3 / hs * Math.exp(-Math.max(len(cam.pos) - p.R, 0) / hs) + (rains() ? shower.now / 120 : 0),   // (and in the rain that)
   };
 }
 function lightUp(u, up, L) {
@@ -7238,11 +7593,13 @@ function daySongs() {
 // up. It leaps, and it swims. Wild ones it gallops past run along with it. Off its back you have a friend: it stays about
 // and comes along behind you.
 const RIDE = { run: 8, sprint: 17, swim: 9, leap: 7.6, reach: 3.6, trust: 1.6 };
-// the animal near enough to climb onto, if one that trusts you is
+// the animal near enough to climb onto, if one that trusts you is. It is the one you face: with your back to it f calls the
+// ship, and beside the ship f is for whichever of the two you look at
 function ridable() {
   if (mode !== 'walk' || me.mount || !living.breed) return null;
   let best = null, near = RIDE.reach + living.breed.long + living.breed.neck;   // (it stands off by its neck's length)
   for (const H of living.herds) if (dot(H.mid, me.dir) > 0) for (const b of H.beasts) if (b.friend && !b.kid && gapTo(b.d, me.dir) < near) { near = gapTo(b.d, me.dir); best = b; }
+  if (best && !ship.coming && Math.abs(bearing(mul(best.d, planet.R))) > (beside() ? Math.abs(bearing(ship.pos)) : .9)) return null;
   return best;
 }
 function mount(b) {
@@ -7359,7 +7716,7 @@ function comesAlong(b, H, t) {
 // sea, over a fall where the land is steepest. Its bed is cut into the finished land, so that nothing else of the world
 // moves for it, and the water lies in the bed as a ribbon of its own (drawStreams()).
 const RUN = 3;   // metres between the points of its course
-function springs() {
+function* springs() {
   const p = planet;
   p.streams = [];
   if (p.sea !== 1) return;
@@ -7367,6 +7724,7 @@ function springs() {
   if (p.mark && p.mark.d) keep.push(p.mark.d);
   // where the land by the signals drops most over a dozen metres
   for (const b of p.beacons) for (let k = 0; k < 80; k++) {
+    if (k % 40 === 39) yield;
     const d = outFrom(b.dir, veer(levelAt(b.dir)[0], b.dir, r() * 6.2832), 22 + 100 * r()), h = heightAt(d);
     if (h < 7 || [TREE, SPIRE, CRYSTAL].includes(matAt(d))) continue;
     const e = levelAt(d)[0];
@@ -7379,6 +7737,7 @@ function springs() {
   const found = [];
   for (const [drop, d, way] of tries.slice(0, 40)) {
     if (found.length === 9 || drop < 3.5) break;
+    yield;
     if (found.some(F => gapTo(F.from, d) < 20)) continue;
     // (it rises a little way back from the edge)
     const back = outFrom(d, way, -9), at = runsDown(heightAt(back) > heightAt(d) - 1 && matAt(back) !== TREE ? back : d, keep) || runsDown(d, keep);
@@ -7390,7 +7749,7 @@ function springs() {
   for (const { S } of found) if (p.streams.length < 2 && !p.streams.some(T => T.at.some((q, i) => i % 3 === 0 && S.at.some((o, k) => k % 3 === 0 && gapTo(q.d, o.d) < 90)))) p.streams.push(S);
   if (!p.streams.length) return;
   const cut = new Map();
-  p.streams.forEach(s => cutBed(s, cut));
+  for (const s of p.streams) yield* cutBed(s, cut);
   relief(cut);
 }
 // The way water goes from there to the sea: at every step the lowest ground round the next, not back on itself, round
@@ -7481,10 +7840,11 @@ function fell(t, cut) {
 }
 // its bed: a hollow a little deeper than the water, banks that go up as steeply as the cut is deep, wet sand under slow
 // water and bare rock where it falls
-function cutBed(S, cut) {
+function* cutBed(S, cut) {
   const p = planet, rock = hex(p.K.rock), sand = hex(p.K.bed), lies = new Map();
   p.trees = p.trees.filter(t => { const d = norm(t.pos); if (!S.at.some(q => gapTo(q.d, d) < q.half + t.r + 1.3)) return true; fell(t, cut); return false; });
   for (let i = 0; i < S.at.length - 1; i++) {
+    if (i % 8 === 0) yield;
     const a = S.at[i], b = S.at[i + 1], deep = Math.max(heightAt(a.d) - a.level, heightAt(b.d) - b.level, .3), wall = deep > 2.5 ? 3.4 : 1.15, r = Math.max(a.half, b.half) + deep / wall + 1.1, ab = sub(b.d, a.d), l2 = dot(ab, ab) || 1;
     texelsNear(norm(add(a.d, b.d)), r + .5 * gapTo(a.d, b.d), (f, k, q) => {
       const t = clamp(dot(sub(q, a.d), ab) / l2, 0, 1), x = gapTo(q, add(a.d, mul(ab, t))), half = lerp(a.half, b.half, t), y = x / half, id = f * SIDE * SIDE + k, was = lies.get(id);
@@ -7633,6 +7993,62 @@ function rushing() {
   voiced.f.frequency.setTargetAtTime(lerp(1500, 520, roar), t, .4);
   if (on && ac.state === 'running') for (let k = 0; k < 3; k++) if (Math.random() < loud * 4 - .04) drip(330 + 950 * Math.random() ** 2, .011 * Math.min(loud * 3, 1) * (.4 + Math.random()), t + .12 * Math.random(), voiced.p);
   voiced.p.pan.setTargetAtTime(Math.sin(bearing(from)) * .7 * smooth(1, 6, len(sub(from, cam.pos))), t, .2);
+}
+
+// ---- the rain, as it sounds: the same soft noise as the wind, through a wide band that opens as it falls harder; and over
+// it, one by one, the drops nearest: on leaves, on stone and on the ship's hull, and on water with a note to each. Under a
+// fir it is all duller, and fewer drops come through, and slower. Now and then, a long way off, thunder.
+const RAINS = .13;
+let falling = null;
+function patter() {
+  if (!ac) return;
+  const w = shower, now = rains() ? w.now : 0;
+  if (!falling || falling.ac !== ac) {
+    if (!now) return;
+    const s = ac.createBufferSource(), low = ac.createBiquadFilter(), high = ac.createBiquadFilter(), g = ac.createGain();
+    s.buffer = bed; s.loop = true; s.playbackRate.value = 1.15;
+    high.type = 'highpass'; high.frequency.value = 320; high.Q.value = 0; low.type = 'lowpass'; low.frequency.value = 1500; low.Q.value = 0; g.gain.value = 0;
+    s.connect(high).connect(low).connect(g).connect(outside); s.start();
+    falling = { ac, low, high, g, at: 0, second: 0 };
+  }
+  const f = falling;
+  if (time - f.at < .1 && time >= f.at) return;
+  f.at = time;
+  const t = ac.currentTime, on = document.hasFocus() ? 1 : 0, up = norm(cam.pos), wet = planet.sea === 1 && mode === 'walk' && heightAt(outFrom(up, me.fwd, 4)) < 0;
+  f.g.gain.setTargetAtTime(RAINS * now ** .8 * (.86 + .14 * Math.sin(time * .37) * Math.sin(time * .23 + 1)) * (w.under ? .55 : 1) * on, t, .5);
+  if (!now) return;
+  f.low.frequency.setTargetAtTime((w.under ? 1100 : 1700 + 2300 * now) * (wet ? .75 : 1), t, .5);
+  f.high.frequency.setTargetAtTime(wet ? 420 : 300, t, .5);
+  if (!on || ac.state !== 'running') return;
+  const m = matAt(up), hard = m === ROCK || mode === 'fly' || ship.parked && len(sub(ship.pos, cam.pos)) < 9;
+  for (let k = 0; k < (w.under ? 1 : 3); k++) if (Math.random() < now * (w.under ? .3 : .42)) {
+    const p = ac.createStereoPanner(), at = t + .1 * Math.random(), near = .3 + .7 * Math.random() ** 2;
+    p.pan.value = (Math.random() * 2 - 1) * .85; p.connect(outside);
+    if (wet && Math.random() < .6) { drip(520 + 900 * Math.random() ** 2, .009 * near, at, p); continue; }
+    if (hard && Math.random() < .4) { drip(1500 + 900 * Math.random(), .0045 * near, at, p); continue; }
+    const s = ac.createBufferSource(), b = ac.createBiquadFilter(), long = w.under ? .06 : .02 + .03 * Math.random();
+    s.buffer = hiss; s.playbackRate.value = .5; b.type = 'bandpass'; b.Q.value = 1.6; b.frequency.value = (w.under ? 420 : 750) + 1100 * Math.random() ** 1.5;
+    s.connect(b).connect(swell((w.under ? .07 : .042) * near, .003, long, at)).connect(p); s.start(at, Math.random() * 1.8); s.stop(at + long);
+  }
+  // (by a chance each second that comes of the sky's clock and the seed, once in three or four minutes of heavy rain)
+  const second = Math.floor(skyTime());
+  if (second === f.second) return;
+  f.second = second;
+  const r = mulberry(hashStr(planet.seed + ' thunder ' + second));
+  if (sky.rate < 1.5 && now > .5 && r() < .005) rumble(t + r(), .16 + .12 * r(), r() * 1.4 - .7);
+}
+// thunder a long way off: it rolls four or five times, each lower and longer, and is gone in eight seconds
+function rumble(t, vol, pan) {
+  const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain(), p = ac.createStereoPanner();
+  s.buffer = hiss; s.loop = true; s.playbackRate.value = .08;
+  f.type = 'lowpass'; f.Q.value = 0; f.frequency.setValueAtTime(150, t); f.frequency.linearRampToValueAtTime(60, t + 7);
+  g.gain.setValueAtTime(0, t);
+  let at = t;
+  for (let k = 0; k < 5; k++) { g.gain.setTargetAtTime(vol * (1 - .16 * k) * (.6 + .4 * Math.random()), at, .12 + .1 * k); at += .45 + .5 * Math.random(); g.gain.setTargetAtTime(vol * .25 * (1 - .18 * k), at, .3); at += .3 + .5 * Math.random(); }
+  g.gain.setTargetAtTime(0, at, .6);
+  p.pan.value = pan;
+  s.connect(f).connect(g).connect(p).connect(outside);
+  s.start(t); s.stop(at + 4);
 }
 
 // ---- the sleeper
@@ -7788,6 +8204,21 @@ function poseOf(S, t) {
   // the soil it lay in, falling away as it gets up
   pieces.push([hill, wideH, add(hill, cu), highH]);
   return { pieces, top: gate(.2, 1, -2.2), falls: [[onHill(3, -1, wideH * .9 / 1.12 - .3), 1.5], [onHill(-wideH * .86, -1, 4), 1], [onHill(12, -1, wideH * .8 / 1.12), .8]].map(([p, w]) => [p, w * smooth(4, 7, t)]), feet, hands, head: hd, face: ft, d, f, r, eyes: smooth(11.5, 13.5, t), k: tw ? k : 0, buried: keyed(t, [1.8, 1], [9.5, 0]) };
+}
+
+// The sleeper of a kind of world by itself, t seconds after it woke, on level ground and on the spot: its pieces, [from,
+// radius, to, radius] each, in metres, x to its right, y up, z behind it, the ground under the middle of it at 0. For the
+// journal, where no world is under it.
+function figureOf(label, t) {
+  const { R, K } = planet, W = 1e5;
+  planet.R = W; planet.K = KINDS.find(k => k.label === label) || K;
+  try {
+    const S = { d: [0, 1, 0], f: [0, 0, -1], side: [1, 0, 0], gaze: [0, 0, -1], digs: 0 };
+    S.along = s => { const a = s / W, up = [0, Math.cos(a), -Math.sin(a)], on = [0, -Math.sin(a), -Math.cos(a)]; return [up, on, cross(on, up)]; };
+    S.spot = n => { const s = n < 1 ? 0 : (n - .5) * GAIT.step, j = n & 1 ? 1 : -1, [up, on, out] = S.along(s); return { n, s, j, at: norm(add(mul(up, W), mul(out, j * GAIT.track))), on, h: 0, tips: 0 }; };
+    const P = poseOf(S, t), o = mul(P.d, W), local = p => { const v = sub(p, o); return [dot(v, P.r), dot(v, P.d), -dot(v, P.f)]; };
+    return P.pieces.map(([a, ra, b, rb]) => [local(a), ra, local(b), rb]);
+  } finally { planet.R = R; planet.K = K; }
 }
 
 // Where on this world one lies: under the signal with the gentlest land round it, clear of the sea; and the way it will
@@ -8015,7 +8446,7 @@ function sleeperStep(dt) {
   }
   // the ground shakes under you
   const q = S.shake, age = q ? time - q.t : 9;
-  if (mode === 'walk' && age < .8 && !STILL.matches) cam.pos = add(cam.pos, mul(me.dir, q.by * Math.exp(-age * 7) * Math.sin(age * 40)));
+  if (mode === 'walk' && age >= 0 && age < .8 && !STILL.matches) cam.pos = add(cam.pos, mul(me.dir, q.by * Math.exp(-age * 7) * Math.sin(age * 40)));
 }
 const STILL = matchMedia('(prefers-reduced-motion: reduce)');
 // how much of the sun it keeps off a thing at p, for the firs drawn in full
@@ -8686,7 +9117,7 @@ function hush() {
   setTimeout(() => old.disconnect(), 3000);
 }
 function playTune() {
-  if (!ac || ac.state !== 'running' || !document.hasFocus() || !opts.music || mode === 'loading' || menu.open) return;
+  if (!ac || ac.state !== 'running' || !document.hasFocus() || !opts.music || mode === 'loading' || menu.open || ui.journal) return;
   if (tune.of !== planet.seed) { compose(); tune.next = time + 9; }
   if (tune.next > time + 90) tune.next = time + 9;
   if (time < tune.next) return;
@@ -9087,7 +9518,7 @@ function ease(p, v, t, k) {
 function lull(all) {
   if (!ac) return;
   for (const g of [place.note, place.firs, place.veins, drive.out, ...(all ? [hum] : [])]) ease(g.gain, 0, ac.currentTime, .3);
-  for (const g of [surf.level, ...(all ? [wind] : []), ...(voiced ? [voiced.g] : [])]) g.gain.setTargetAtTime(0, ac.currentTime, .3);
+  for (const g of [surf.level, ...(all ? [wind] : []), ...(voiced ? [voiced.g] : []), ...(falling ? [falling.g] : [])]) g.gain.setTargetAtTime(0, ac.currentTime, .3);
 }
 
 // How thick the air is h metres over the datum, as the sky is drawn with it: 1 at the datum, less by a factor e
@@ -10358,6 +10789,7 @@ function sleeperDrawn(u) {
 }
 
 function drawScene() {
+  if (ui.journal && mode !== 'loading') return drawCardScene();
   const { cols, rows, cw, ch, ss } = view, p = planet;
   cam.right = norm(cross(cam.fwd, cam.up));
   const up = cross(cam.right, cam.fwd), alt = len(cam.pos) - p.R, hs = p.atmo * .25 || 1;
@@ -10451,6 +10883,9 @@ function drawScene() {
   gl.uniform2f(u.uMist, mist ? p.mist.thick : 0, mist ? p.mist.deep : 1);
   // ice optics on the frozen worlds, seen from in the air
   gl.uniform1f(u.uHalo, p.K.label === 'frozen' && alt < p.atmo ? 1 : 0);
+  // the showers
+  gl.uniform4f(u.uShower, shower.seen && rains() ? shower.let : 0, ...shower.lean);
+  gl.uniform1f(u.uSoaked, rains() ? shower.soak : 0);
   const gt = p.giant;
   gl.uniform4f(u.uGiant, ...(gt ? gt.dir : [0, 1, 0]), gt ? gt.size : 0);
   gl.uniform4f(u.uGiantB, ...(gt ? gt.axis : [0, 1, 0]), gt ? gt.seed : 0);
@@ -10551,11 +10986,26 @@ function drawScene() {
   gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, levelFbo[0]);
   gl.blitFramebuffer(0, 0, 1, 1, 0, 0, 1, 1, gl.COLOR_BUFFER_BIT, gl.NEAREST);
 
+  if (yard.over) drawYard(0, yard.quick);
+  if (card.sign && mode !== 'title') laySign();
+  toCells(reach);
+}
+// (nothing flies or grows in the yard)
+function noFlakes() {
+  const { cols, rows } = view, n = cols * rows * 4;
+  if (snow.tex.length === n && !snow.drawn) return;
+  snow.tex = new Uint8Array(n); snow.drawn = false;
+  gl.activeTexture(gl.TEXTURE14);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, cols, rows, 0, gl.RGBA, gl.UNSIGNED_BYTE, snow.tex);
+}
+// The buffers the scene (or the yard) has been drawn into, turned into characters and their colours
+function toCells(reach) {
+  const { cols, rows } = view;
   gl.bindFramebuffer(gl.FRAMEBUFFER, cellFbo);
   gl.viewport(0, 0, cols, rows);
   gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2]);
   gl.useProgram(cells.p);
-  u = cells.u;
+  const u = cells.u;
   gl.uniform1i(u.uScene, 4); gl.uniform1i(u.uInfo, 10); gl.uniform1i(u.uTables, 5);
   gl.uniform2f(u.uGrid, cols, rows);
   gl.uniform1i(u.uCount, GLYPHS.length);
@@ -10573,9 +11023,11 @@ function drawScene() {
   gl.uniform2f(u.uTreeFade, reach * .66, reach);
   gl.uniform1f(u.uPix, 2 * cam.fy / (rows * 3));
   gl.uniform1iv(u.uLine, [...LINES].map(c => GLYPHS.indexOf(c)));
+  gl.uniform1iv(u.uStroke, [..."-'"].map(c => GLYPHS.indexOf(c)));
+  gl.uniform1f(u.uCalm, shower.eye && len(sub(cam.pos, shower.eye)) + 9 * len(sub(cam.fwd, shower.way)) > 3 ? 1 : Math.min(1.15 * shower.calm, 1));   // (a view set down anew is at rest)
   gl.uniform1f(u.uSee, 1 + (SEE - 1) * sky.tw[2]);
   gl.uniform1i(u.uLevel, 18);
-  snowCells();
+  if (mode === 'loading' || ui.journal) { gl.uniform1f(u.uSee, 1); noFlakes(); } else snowCells();
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   // The glow, one texel a cell, stretched onto texels as tall as they are wide: their mip levels are the
   // bloom's blur, and on cells, which are 1.6 times taller than wide, it spread as much further up and down
@@ -10629,13 +11081,13 @@ function put(x, y, str, style = 1) {
 const TOUCHES = [
   ['in the ship', ['left', 'thrust and strafe'], ['right', 'steer'], ['up down', 'climb and sink'], ['land', 'and step out']],
   ['on foot', ['left', 'walk'], ['right', 'look'], ['sit', 'keep still and one may come'], ['jump', 'or leap, or lunge']],
-  ['anywhere', ['chart', 'of the planet'], ['menu', 'and the journal']],
+  ['anywhere', ['chart', 'of the planet'], ['menu', 'and the memory card']],
   ['', ['ride', 'one that has come'], ['climb', 'take hold']],
 ];
 const KEYS = [
   ['in the ship', ['mouse', 'steer'], ['w a s d', 'thrust and strafe'], ['space c', 'up and down'], ['q e', 'roll'], ['shift', 'boost'], ['f', 'land']],
   ['on foot', ['mouse', 'look'], ['w a s d', 'walk'], ['shift', 'run'], ['space', 'jump'], ['c', 'sit, and the day goes by'], ['f', 'ride, climb, board, call the ship']],
-  ['anywhere', ['esc', 'menu'], ['tab', 'chart of the planet'], ['j', 'journal of worlds'], ['n', 'next planet'], ['t', "today's world"], ['m', 'sound']],
+  ['anywhere', ['esc', 'menu'], ['tab', 'chart of the planet'], ['j', 'memory card'], ['n', 'next planet'], ['t', "today's world"], ['m', 'sound']],
   ['', ['p', 'save the view as a text file'], ['l', 'link to this place and moment'], ['v', 'the render under the text'], ['- =', 'size of the characters'], ['i', 'frame rate']],
 ];
 // What f does here and now, in a word or two: nothing in the air where there is no landing, or while the ship flies itself
@@ -10732,33 +11184,6 @@ function journalLines() {
   if (p.mark.got) said.push(p.mark.line);
   return said;
 }
-// The page of the world the journal is open on: its portrait, and beside it (side), or under it on a narrow screen,
-// its name and kind and the lines said. It is drawn from column x and row y, w characters across, in no more than
-// room rows. The list of worlds, rest rows of it and as wide as wide, goes under the lines beside the portrait where
-// there is room, and under the page where there is not. It returns the row and the column the list starts at and the row
-// under it all. A portrait has room for 17 rows at most and 7 at the least, or is left out.
-function journalPage(x, y, w, room, said, side, rest, wide) {
-  // (the lines keep a character clear of the page's edge, and of the screen's; one that takes more than a line goes on
-  // under itself two characters in, so where one ends and the next begins shows)
-  const p = planet, edge = Math.min(x + w, Math.floor(gl.drawingBufferWidth / tgrid.cw)) - 1;
-  const fit = rows => { const ry = Math.min(8, Math.floor((rows - 2) / 2)); return ry < 3 ? 0 : ry; }, inset = ry => (ry ? 2 * halfWide(ry) + 5 : 1);
-  const laid = across => said.flatMap(l => (l.length <= across ? [l] : wrap(l, across - 2).map((s, i) => (i ? `  ${s}` : s))));
-  let ry = side ? fit(room) : 0, lines = laid(edge - x - inset(ry));
-  const text = 2 + lines.length + (lines.length ? 1 : 0), beside = ry > 0 && wide <= edge - x - inset(ry) && text + rest <= room;
-  if (!beside) {
-    if (side) lines = laid(edge - x - inset(ry = fit(room - rest))); else ry = fit(room - rest - 3 - lines.length);
-  }
-  const page = beside ? room : room - rest, tall = 2 * ry + 1, P = ry ? portraitOf(ry) : null;
-  const h = Math.min(page, 1 + (beside ? Math.max(tall, text + rest) : !P ? 2 + lines.length : side ? Math.max(tall, 2 + lines.length) : tall + 3 + lines.length));
-  const tx = x + (side ? inset(ry) : 1), ty = P && !side ? y + tall + 1 : y;
-  if (h < 2) return [y, x + 1, y];
-  if (P) drawPortrait(P, x + 1 + P.X, y + ry);
-  put(tx, ty, p.name, 9);
-  put(tx + p.name.length + 3, ty, p.K.label, 10);
-  lines.forEach((l, k) => { if (ty + 2 + k < y + h - (beside ? 0 : 1)) put(tx, ty + 2 + k, l, 10); });
-  return beside ? [ty + text, tx, y + h] : [y + h, x + 1, y + h];
-}
-let journalRows = [];   // the journal's rows of worlds as last drawn: the row, its key, and the columns it starts and ends at
 // The journal's portrait of a world: a small globe of its land and sea, seen from over its first signal so there is
 // land in the middle, and lit from the upper left, as the tab's icon is (drawIcon()), drawn as the chart is, with three
 // by three soundings to a character. Worked out once for a world and a size.
@@ -10844,38 +11269,17 @@ function drawText() {
 // What goes over the picture besides: the chart, the journal, the buttons of a phone, a message, a prompt
 function drawOver(cols, bar) {
   const p = planet, playing = mode === 'fly' || mode === 'walk', does = fDoes(), low0 = opts.line ? bar - 2 : bar - 1;
-  if (!opts.line && mode === 'loading') put((cols - ui.note.length) / 2, bar - 1, ui.note, 9);
-  if (!opts.line && mode === 'title' && !ui.journal) drawTitle(cols, Math.min(low0, ui.padRow - 2));
+  if (mode === 'loading' && planet.name) put((cols - planet.name.length) / 2, Math.floor(yard.name * gl.drawingBufferHeight / tgrid.ch), planet.name, 10);
+  if (!opts.line && mode === 'title' && !ui.journal && yard.open > .6) drawTitle(cols, Math.min(low0, ui.padRow - 2));
   if (!opts.line && playing) drawPrompt(cols, Math.min(low0, ui.padRow - 2));
   if (ui.chart && playing) drawChart(cols, bar);
-  if (ui.journal && mode !== 'loading') {
-    const list = journal(), done = list.filter(w => w.found === w.of).length;
-    // a name is 15 characters at most; a screen under 50 characters wide has no room for the kind of world
-    const top = ui.padTop, kind = w => (cols < 50 ? '' : `${w.kind.padEnd(10)} `);
-    const rows = list.slice(0, 9).map((w, i) => [`${i + 1}`, `${w.name.padEnd(15)} ${kind(w)}${w.found === w.of ? 'surveyed' : `${w.found} of ${w.of}`}${w.finds ? `, ${count(w.finds, 'find')}` : ''}`]);
-    rows.push(['t', "today's world"]);
-    const about = !list.length ? 'nothing found yet' : `${count(list.length, 'world')}, ${done} surveyed. ${touched ? 'tap one to go back' : 'a number goes back to one'}`;
-    // The page of this world first, and the list of them: on a screen wide enough beside its portrait, as wide as the
-    // longest line wants where there is room; on a narrow one under it, the page as wide as the screen, and the foot on
-    // two lines if it is too long for one; and nothing under the status line or the touch buttons
-    const said = journalLines(), side = cols >= 80, inset = 2 * halfWide(8) + 5, most = 3 + Math.max(...rows.map(r => r[1].length));
-    const w = side ? Math.min(cols - 4, inset + 1 + Math.max(most, about.length, p.name.length + 3 + p.K.label.length, ...said.map(l => l.length))) : Math.max(cols - 4, most + 2);
-    const foot = wrap(about, w - 3 - (side ? inset : 0));
-    put(3, top, 'journal', 11);
-    const [y, x, end] = journalPage(2, top + 1, w, Math.min(bar, ui.padRow) - top - 1, said, side, rows.length + foot.length, most);
-    journalRows = rows.map(([k], i) => [y + i, k, x - 1, 2 + w]);
-    rows.forEach(([k, what], i) => {
-      put(x, y + i, k, 9);
-      put(x + 3, y + i, what, 10);
-    });
-    foot.forEach((l, i) => put(x, y + rows.length + i, l, 10));
-  }
+  if (ui.journal && mode !== 'loading') drawCard(cols, bar);
   // The touch buttons: a pane of smoked glass with the label in it, drawn over the place each one is,
   // in the accent while it is held
-  pad.style.visibility = playing ? '' : 'hidden';   // (nothing to fly or walk with yet)
+  pad.style.visibility = playing && !ui.journal ? '' : 'hidden';   // (nothing to fly or walk with yet, or the journal is open)
   if (pad.style.display === 'flex') {
     const k = gl.drawingBufferWidth / innerWidth;
-    for (const b of [...(playing ? pad.children : []), ...pad2.children]) {
+    for (const b of [...(playing && !ui.journal ? pad.children : []), ...pad2.children]) {
       const r = b.getBoundingClientRect(), x0 = Math.round(r.left * k / tgrid.cw), x1 = Math.round(r.right * k / tgrid.cw);
       if (!r.width) continue;   // (one that is not shown on this screen)
       const y0 = Math.round(r.top * k / tgrid.ch), y1 = Math.round(r.bottom * k / tgrid.ch), style = keys.has(b.dataset.k) ? 4 : 12;
@@ -11331,7 +11735,536 @@ function saveText() {
   if (navigator.clipboard) navigator.clipboard.writeText(out).then(() => say(`wrote ${a.download} and copied it`, 4), () => {});
 }
 
+// ---- the card
+//
+// The journal: every world something was found on, kept as on a memory card. Each has its place and a small figure
+// standing on it: its giant once all its signals are read, and until then the hill it sleeps under, with a light on it
+// for each signal read. One of them is chosen, and that one is seen large, turning, with what is known of it beside it.
+// A place nothing has been saved to is only a mark on the floor. The world you are on, while nothing is found on it,
+// waits on the first of those.
+//
+// pick: the seed of the chosen one, and since when; row: the first row of places in sight, of so many more (rows), each
+// so many across; held: the chosen one while a finger or the wheel has moved the rows away from it; spots: where on the
+// text's grid there is something to press; shown, large, places: what drawCard() last laid out for drawCardScene();
+// level: how far down the picture the floor ends; real: the time of this frame, 0 for one drawn by itself; sign:
+// what is shown in the corner as a signal is kept (laySign())
+const card = { pick: '', row: 0, since: 0, spots: [], sign: null, small: new Map(), drag: null, held: null, across: 1, rows: 0, shown: null, level: .6, large: null, places: [], opened: 0, real: 0 };
+const PLACE = { w: 15, h: 9 };
+const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+const dayOf = at => { const d = new Date(at * 1000); return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`; };
+function saves() {
+  const list = journal();
+  if (!list.some(w => w.seed === planet.seed)) list.push({ seed: planet.seed, name: planet.name, kind: planet.K.label, of: planet.beacons.length, found: 0, finds: 0, at: 0 });
+  return list;
+}
+function openCard() {
+  if (mode === 'loading') return;
+  Object.assign(card, { pick: planet.seed, row: 0, since: performance.now(), opened: performance.now(), drag: null, held: null, shown: null });
+  ui.journal = true; ui.help = ui.chart = false;
+  keys.clear(); fingers.clear(); stick.x = stick.y = look.x = look.y = 0;
+  if (document.pointerLockElement) document.exitPointerLock();
+  level_();
+}
+function closeCard() {
+  ui.journal = false;
+  level_();
+  yard.open = 0; yard.quick = true;   // (and the fog goes)
+  if (!touched && (mode === 'fly' || mode === 'walk')) grabMouse();
+}
+function choose(seed) { if (seed !== card.pick) { card.pick = seed; card.since = performance.now(); } }
+// to the chosen world, or back to the one you are on; giant: to meet the one that walks there once more
+function visit(giant) {
+  const w = saves().find(q => q.seed === card.pick);
+  if (!w || giant && w.found < w.of) return;
+  if (w.seed === planet.seed && !giant) return closeCard();
+  ui.journal = false;
+  level_();
+  newPlanet(w.seed, null, giant);
+}
+// a key while it is open; whether it was one for it
+function cardKey(k) {
+  const by = { arrowleft: -1, a: -1, arrowright: 1, d: 1, arrowup: -card.across, w: -card.across, arrowdown: card.across, s: card.across }[k];
+  if (by) {
+    const list = saves(), i = list.findIndex(w => w.seed === card.pick), to = i + by;
+    // (down from the last full row goes to the last there is)
+    if (to >= 0 && to < list.length) choose(list[to].seed);
+    else if (by > 1 && Math.floor(i / by) < Math.floor((list.length - 1) / by)) choose(list[list.length - 1].seed);
+    return true;
+  }
+  if (k === 'enter' || k === ' ' || k === 'f') { visit(false); return true; }
+  if (k === 'g') { visit(true); return true; }
+  return k === 'c' || k === 'q' || k === 'e';
+}
+function cardTap(e) {
+  const k = gl.drawingBufferWidth / innerWidth, x = e.clientX * k / tgrid.cw, y = e.clientY * k / tgrid.ch, hit = card.spots.find(s => x >= s[0] && x < s[2] && y >= s[1] && y < s[3]);
+  if (!hit) return;
+  const [, , , , what, seed] = hit;
+  if (what === 'save') { if (seed === card.pick) visit(false); else choose(seed); }
+  else if (what === 'back') closeCard();
+  else if (what === 't') press('t');
+  else visit(what === 'giant');
+}
+// a finger drawn up or down, or the wheel, moves the rows of places
+function cardMove(rows) { card.row = clamp(card.row + rows, 0, card.rows || 0); card.held = card.pick; }
+addEventListener('wheel', e => { if (ui.journal && mode !== 'loading') cardMove(Math.sign(e.deltaY)); }, { passive: true });
+
+// The pieces of what stands for a world, and where its lights are: its giant t seconds after waking, or the hill with
+// what grows on such a world
+function standsFor(w, t) {
+  if (w.found && w.found === w.of) {
+    const P = figureOf(w.kind, t), gate = P.filter(q => q[4] === 'gate'), posts = gate.length ? gate.slice(0, 2) : P.slice(-5, -3), mid = [0, 1, 2].map(i => posts.reduce((sum, q) => sum + (q[0][i] + q[2][i]) / 2, 0) / posts.length);
+    const top = Math.max(...P.map(([a, ra, b, rb, what], i) => (what === 'hill' || !what && i === P.length - 1 ? a[1] + rb : Math.max(a[1] + ra, b[1] + rb))));
+    // (each fills its place by its own size, the tall ones a little more of it than the low)
+    const out = Math.max(...P.map(([a, ra, b, rb, what]) => Math.max(Math.hypot(a[0], a[2]) + ra, what === 'hill' ? 0 : Math.hypot(b[0], b[2]) + rb)));
+    return { pieces: P, lights: [mid], tall: (top * 1.05 + 5) / lerp(.78, 1, smooth(35, 75, top)), wide: 2 * out * .92 };
+  }
+  const r = mulberry(hashStr(w.seed + ' hill figure')), lean = r() - .5, props = KINDS.find(k => k.label === w.kind).props[0].mat, high = 15 + 5 * r(), P = [];
+  const up = (x, z) => high * Math.max(0, 1 - (x * x + z * z * 1.5) / 676) ** .875;
+  for (let i = 0; i < 5; i++) {
+    const a = i * 2.4 + r() * 6, far = 8 + 12 * r(), x = far * Math.cos(a), z = far * Math.sin(a), y = up(x, z) - 1, k = .75 + .5 * r();
+    P.push(props === TREE ? [[x, y, z], 2.7 * k, [x, y + 9 * k, z], .1, 'tree'] : props === SPIRE ? [[x, y, z], 2.4 * k, [x + lean * 2, y + 8 * k, z], 1.7 * k, 'stone'] : [[x, y, z], 1.7 * k, [x + 5 * lean, y + 8 * k, z], .3, 'ice']);
+  }
+  P.push([[15 * Math.sign(lean), 0, -3 + 3 * r()], 21, [0, 1, 0], high * .6, 'hill'], [[0, 0, 0], 26, [0, 1, 0], high, 'hill']);
+  return { pieces: P, lights: [0, -10, 10, -19, 19].slice(0, w.found).map(x => [x, up(x, 0), 0]), tall: 42, wide: 70 };
+}
+// One of them is laid as the animals are, in rounded pieces (piece()), wherever on the screen it is to stand: in the
+// middle of a box of the text's grid, its foot on the box's lower edge, seen a little from above and turned by `turn`.
+// light: how light it is; far: how far off it is taken to be, which only makes its characters finer
+const LENS = .09, LEANS = .2;   // (through a long lens, so that one at the edge of the screen is seen as one in its middle)
+function layFigure(S, kind, turn, x, y, w, h, light, far, flip = 1) {
+  const K = KINDS.find(k => k.label === kind) || KINDS[0], W = gl.drawingBufferWidth, Hh = gl.drawingBufferHeight, unit = 2 * LENS * far / Hh;   // (metres to a pixel, there)
+  const m = Math.min((h * tgrid.ch - 2) / S.tall, w * tgrid.cw / S.wide) * unit, cx = ((x + w / 2) * tgrid.cw - W / 2) * unit, cy = (Hh / 2 - (y + h) * tgrid.ch) * unit;
+  const c = Math.cos(turn), s = Math.sin(turn), ct = Math.cos(LEANS), st = Math.sin(LEANS), up = [0, 1, 0];
+  const at = p => { const X = -(p[0] * c - p[2] * s), Z = p[0] * s + p[2] * c, Y = p[1] * flip; return [cx + X * m, cy + (Y * ct + Z * st) * m, far + (Z * ct - Y * st) * m]; };
+  const pale = (h3, k) => mix3(linear(hex(h3)), [.8, .8, .78], k), stone = pale(K.rock, .16), land = pale(K.ramp[2][1], .12), wood = linear(hex(K.props[0].col)), beam = linear(hex(K.signal));
+  const rest = S.pieces.some(q => q[4] === 'hill' && Math.abs(q[0][1]) < 2);   // (a hill that lies on the floor)
+  const lay = (a, ra, b, rb, col, part, glow, mat) => piece(at(a), Math.max(ra * m, unit * 1.3), at(b), Math.max(rb * m, unit * 1.3), col.map(v => v * light), part, 1, glow, mat, up, -1e5);
+  S.pieces.forEach(([a, ra, b, rb, what], i) => {
+    const part = 200 + i % 24;
+    // (of its image in the floor no more than the feet)
+    if (flip < 0 && (rest || Math.min(a[1] - ra, b[1] - rb) > 12)) return;
+    if (what === 'hill' || !what && i === S.pieces.length - 1 && ra > 12) piece(at(a), ra * m, [rest ? 0 : .3, 0, 0], rb * m, land.map(v => v * light), part, 1, 0, K.ground[1], up, -1e5, 2);
+    else if (what === 'tree') lay(a, ra, b, rb, wood, part, 0, TREE);
+    else if (what === 'ice') lay(a, ra, b, rb, wood, part, .2 * light, CRYSTAL);
+    else if (what === 'fire') lay(a, ra, b, rb, linear(hex(K.veins || K.signal)), part, .5 * light, LAVA);
+    else lay(a, ra, b, rb, stone, part, 0, ROCK);
+  });
+  if (flip > 0) for (const p of S.lights) lay(p, .2, add(p, [0, S.tall * .2, 0]), .2, beam, 0, .16 + .3 * light, SPIRE);
+}
+// The small ones stand still: what each is made of is worked out once
+function smallOf(w) {
+  const key = `${w.seed} ${w.found} ${w.of}`;
+  if (!card.small.has(key)) { if (card.small.size > 300) card.small.clear(); card.small.set(key, Object.assign(standsFor(w, 30), { turn: Math.PI + (hashStr(w.seed) % 100 / 100 - .5) * (w.found < w.of ? .6 : 1.4) })); }
+  return card.small.get(key);
+}
+// The floor and the fog, as while a world is built, with the figures where drawCard() last put them
+function drawCardScene() {
+  const w = card.shown;
+  if (!w) { drawText(); if (!card.shown) return; }
+  yard.to = linear(hex(FOGS[card.shown.kind] || FOGS.airless));
+  if (!yard.fog || !card.real) yard.fog = yard.to.slice();
+  drawYard(card.real, true);
+  const come = card.real ? smooth(.1, .5, (performance.now() - card.opened) / 1000) : 1, since = (performance.now() - card.since) / 1000, up = come * (STILL.matches || !card.real ? 1 : smooth(-.15, .45, since)), t = STILL.matches ? 0 : since;
+  if (card.large) { const [x, y, W, H] = card.large, S = card.shown.found === card.shown.of ? standsFor(card.shown, 30 + t) : smallOf(card.shown); for (const flip of [-1, 1]) { living.n = 0; layFigure(S, card.shown.kind, Math.PI + .5 + t * .4, x, y, W, H, up, 26, flip); drawFigures(flip < 0 ? .14 * come : 1); } }
+  living.n = 0;
+  for (const [q, x, y, W, H, light] of card.places) { const S = smallOf(q); layFigure(S, q.kind, S.turn, x, y, W, H, light * come, 24); }
+  drawFigures();
+  toCells(38);
+}
+// The pieces laid, over what the yard has drawn, lit from over your left shoulder; or thin, as an image in the floor is (much
+// under 1): under a half it leaves what is behind it its own characters
+function drawFigures(much = 1) {
+  if (!living.n) return;
+  const u = life.u, n = living.n, was = [cam.pos, cam.fwd, cam.right, cam.fx, cam.fy];
+  gl.bindFramebuffer(gl.FRAMEBUFFER, lifeFbo[0]);
+  gl.viewport(0, 0, view.cols * 2 * view.ss, view.rows * 3 * view.ss);
+  gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); gl.depthMask(true); gl.clearDepth(1); gl.clear(gl.DEPTH_BUFFER_BIT);
+  gl.useProgram(life.p);
+  gl.bindVertexArray(lifeShapes.vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, lifeShapes.pieces);
+  gl.bufferData(gl.ARRAY_BUFFER, laid.subarray(0, n * PIECE), gl.DYNAMIC_DRAW);
+  Object.assign(cam, { pos: [0, 1e5, 0], fwd: [0, 0, 1], right: [1, 0, 0], fx: LENS * gl.drawingBufferWidth / gl.drawingBufferHeight, fy: LENS });
+  lightUp(u, [0, 1, 0], { s: norm([-.55, .6, -.6]), day: 1, tw: [0, 0, 0, 0], sun: [1.6, 1.54, 1.42], air: [.1, .12, .15], moon: [0, 0, 0], moonAt: [0, 1, 0], haze: -Math.log(clamp(much, .001, 1)) / 26 });
+  [cam.pos, cam.fwd, cam.right, cam.fx, cam.fy] = was;
+  gl.uniform3f(u.uBounce, .05, .05, .06);
+  gl.uniform1i(u.uInfo, 10);
+  gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+  const pass = k => { gl.uniform1i(u.uPass, k); gl.drawElementsInstanced(gl.TRIANGLES, lifeShapes.count, gl.UNSIGNED_SHORT, 0, n); };
+  pass(1);
+  gl.disable(gl.BLEND);
+  if (much >= .5) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, lifeFbo[1]);
+    gl.uniform1i(u.uInfo, 4);
+    gl.depthFunc(gl.LEQUAL); gl.depthMask(false);
+    pass(2);
+    gl.depthMask(true);
+  }
+  gl.disable(gl.DEPTH_TEST);
+  gl.bindVertexArray(lifeShapes.quad);
+}
+const mark = (x, y, w, style) => { for (let i = 0; i < w; i += 2) put(x + i, y, '.', style); };
+function drawCard(cols, bar) {
+  const list = saves(), top = ui.padTop < 1e8 ? ui.padTop : 2, slim = cols < 62, flat = !slim && bar < 38, end = bar - 1;
+  if (!list.some(w => w.seed === card.pick)) card.pick = planet.seed;
+  const w = list.find(q => q.seed === card.pick), here = w.seed === planet.seed, whole = w.found > 0 && w.found === w.of, at = list.indexOf(w);
+  const saved = list.filter(q => q.at || q.found || q.finds), done = saved.filter(q => q.found === q.of).length;
+  card.spots = [];
+  put(3, top, 'memory card', 11);
+  if (saved.length) put(17, top, `${count(saved.length, 'world')}${done ? `, ${done} surveyed` : ''}`, 10);
+
+  // where the large one stands, what is said of it, and the places
+  const B = flat ? { x: 2, y: top + 1, w: Math.min(30, Math.floor(cols * .3)), h: here && !whole ? 11 : Math.min(15, Math.floor((end - top) * .55)) } : slim ? { x: 3, y: top + 1, w: cols - 6, h: clamp(Math.floor((end - top) * .27), 9, 18) } : { x: 4, y: top + 2, w: clamp(Math.floor(cols * .3), 34, 50), h: clamp(Math.floor((end - top) * .46), 15, 27) };
+  const T = flat ? { x: B.x + B.w + 2, y: top + 2, w: Math.floor(cols * .52) - B.w - 4 } : slim ? { x: 3, y: B.y + B.h + 2, w: cols - 5 } : { x: B.x + B.w + 5, y: B.y + 2, w: cols - B.w - 12 };
+
+  // what is known of it, and what there is to do
+  const said = here ? journalLines() : [], lines = [[w.name, 9], [KIND(w.kind), 10], [!w.found && !w.finds ? 'nothing found yet' : `${whole ? `all ${w.of}` : `${w.found} of ${w.of}`} signals read${w.finds ? `, ${count(w.finds, 'find')}` : ''}`, 10]];
+  if (w.at) lines.push([dayOf(w.at), 10]);
+  // (lying on its side a phone has room for what its signals told only under the figure)
+  const L = flat ? { x: 3, w: Math.floor(cols * .5) - 4 } : T, laid = said.flatMap(l => (l.length <= L.w ? [l] : wrap(l, L.w - 2).map((s, i) => (i ? `  ${s}` : s))));
+  const does = [...(here ? [] : [['enter', 'go there', 'go']]), ...(whole ? [['g', 'meet its giant', 'giant']] : []), ...(planet.seed === today() ? [] : [['t', "today's world", 't']]), ...(touched ? [['', 'back', 'back']] : [])];
+  let y = T.y;
+  for (const [s, style] of lines) for (const l of s.length > T.w ? wrap(s, T.w) : [s]) put(T.x, y++, l, style);
+  if (laid.length && !flat) { y++; for (const l of laid) put(L.x, y++, l, 10); }
+  if (flat) laid.forEach((l, i) => put(L.x, Math.max(B.y + B.h + 1, T.y + lines.length + 6) + i, l, 10));
+  // (on a narrow screen what there is to do goes along a line and not down a list; for a finger a line apart)
+  y++;
+  const gap = touched && !flat ? 2 : 1, over = (gap - 1) / 2;
+  let x = T.x;
+  for (const [k, what, go] of does) {
+    const lead = touched ? 0 : slim ? k.length + 2 : 7;
+    if (slim && x > T.x && x + lead + what.length > T.x + T.w) { x = T.x; y += gap; }
+    if (!touched) put(x, y, k, 11);
+    put(x + lead, y, what, touched ? 11 : 9);
+    card.spots.push([x - 1, y - over, x + lead + what.length + 1, y + 1 + over, go]);
+    if (slim) x += lead + what.length + 3; else y += gap;
+  }
+  if (slim) y++;
+
+  // where the large one goes (the world you are on has its globe there, until it is whole)
+  const by = B.y + B.h;
+  card.shown = w; card.places = [];
+  card.level = clamp((by - B.h * .16) * tgrid.ch / gl.drawingBufferHeight, .2, .8);   // the horizon, a little over its feet
+  if (here && !whole) {
+    const P = portraitOf(Math.min(12, Math.floor((B.h - 1) / 2)));
+    drawPortrait(P, Math.floor(B.x + B.w / 2), B.y + Math.floor(B.h / 2));
+    card.large = null;
+  } else card.large = [B.x, B.y, B.w, B.h];
+
+  // the places, as many as there is room for; the chosen one is lit, the others stand back in the dark
+  const F = flat ? { x: Math.floor(cols * .52), y: top + 1 } : { x: slim ? 2 : 3, y: slim ? Math.max(y + 1, by + 2) : Math.max(by + 3, y + 1) };
+  F.w = cols - F.x - 2; F.h = end - F.y;
+  const pw = slim ? 14 : PLACE.w, ph = flat || slim ? 8 : PLACE.h, across = card.across = Math.max(1, Math.floor(F.w / pw)), step = F.w / across, down = Math.max(1, Math.floor(F.h / ph)), all = Math.max(Math.ceil((list.length + 1) / across), down), row = Math.floor(at / across);
+  card.rows = Math.max(0, all - down);
+  if (card.held !== card.pick) { card.held = null; card.row = clamp(card.row, row - down + 1, row); }
+  card.row = clamp(card.row, 0, card.rows);
+  for (let i = card.row * across; i < all * across; i++) {
+    const c = i % across, r = Math.floor(i / across) - card.row, W = pw - 2, H = ph - 2, x = Math.floor(F.x + c * step + (step - W) / 2), yy = F.y + r * ph, q = list[i];
+    if (yy + H > end) break;
+    const on = q && q.seed === card.pick;
+    if (yy + H < end) mark(x + 3, yy + H, W - 6, on ? 11 : 13);
+    if (!q) continue;
+    if (q.at || q.found || q.finds) card.places.push([q, x, yy, W, H, on ? 1 : .19]);
+    card.spots.push([x - 1, yy, x + W + 1, yy + ph, 'save', q.seed]);
+  }
+}
+// As a signal is read the figure it has on the card now is there for a moment, up in the corner: it has been kept
+function signed() {
+  const w = journal().find(q => q.seed === planet.seed);
+  if (w && w.found) card.sign = { w, at: time };
+}
+function laySign() {
+  const S = card.sign, t = S ? time - S.at : 9;
+  if (t < 0 || t > 3) { card.sign = null; return; }
+  const light = smooth(0, .4, t) * smooth(3, 2, t);
+  living.n = 0;
+  layFigure(smallOf(S.w), S.w.kind, Math.PI + .5 + t * .4, 3, 1, 15, 8, 1, 24);
+  drawFigures(light);
+}
+
+// ---- while a world is built
+//
+// A night of its own: a dark floor, fog in the colour of the world to come, and for every world something was found on
+// a thin glass tower, taller the more of its signals have been read. The eye goes slowly on between them. The planet is
+// made in twelve steps, its six faces shaped and then coloured, and twelve small blocks stand in a ring ahead: one more
+// is lit with each. When it is ready the fog opens from the middle, and there it is.
+//
+// It is drawn straight into the scene's two buffers, so the characters and the colours behind them are the game's own.
+const STANDS = 44, MOTES = 36, ROUND = 110;   // how many towers and blocks at most in one picture, how many lights, and after how many metres the towers come round again
+const FOGS = { temperate: '#4f9a8c', ocean: '#2f8fc8', arid: '#c98848', frozen: '#9cc6e2', molten: '#c06a48', overgrown: '#a468b4', airless: '#8f929e' };
+const YARD = `#version 300 es
+precision highp float;
+precision highp sampler3D;
+uniform sampler3D uNoise;
+uniform vec3 uFog;
+uniform vec2 uFov;
+uniform vec4 uAt;              // how high the eye is, how far it has come, the clock, how far up the picture is shifted
+uniform vec4 uStand[${STANDS}];   // what stands there: how far to the right and ahead of the eye, its foot and its top
+uniform vec4 uLook[${STANDS}];    // half its width, how it is turned, how much of it is whole (over 1: a block, and by how much more it is lit)
+uniform vec4 uTint[${STANDS}];
+uniform int uCount;
+uniform vec4 uMote[${MOTES}];     // the lights: where on the picture, how large, how bright
+uniform vec3 uShow;            // how much of this goes over what is there already, in colour and in characters; and how far the fog has opened, or -1
+uniform vec2 uCell;            // samples to a character
+uniform int uPass;             // 0 both buffers, 1 the colour alone, 2 what it is alone
+in vec2 vUv;
+layout(location = 0) out vec4 o0;
+layout(location = 1) out vec4 o1;
+
+float n3(vec3 p) { return textureLod(uNoise, (p + .5) / 32., 0.).r; }
+float drift(vec3 p) { return .6 * n3(p) + .28 * n3(p * 2.1 + 7.) + .12 * n3(p * 4.3 + 3.); }
+
+// the light in the fog far off, along a way that goes up by y for every metre ahead and x to the side
+vec3 far(float x, float y) {
+  float low = exp(-abs(y) * 3.6), mid = exp(-x * x * 1.3);
+  return uFog * (.01 + .1 * low * (.3 + .7 * mid)) + (uFog * .7 + .1) * .1 * exp(-abs(y) * 12.) * mid;
+}
+
+vec3 light;                    // what the glass in the way adds up to
+float most, away, glow;        // the brightest of it, how far off that is, and how much it glows
+vec3 banks;                    // how thick the fog lies 9, 20 and 40 m off
+
+float clear(float t) { return exp(-t / 26.); }
+
+// one side of a tower where a ray meets it: at u across it from -1 to 1, y up
+void side(int i, float t, float u, float y, float dim, float turn) {
+  vec4 s = uStand[i], k = uLook[i];
+  if (y < s.z || y > s.w) return;
+  float v = (y - s.z) / (s.w - s.z), edge = smoothstep(.62, .98, abs(u)), b, g = 0.;
+  if (k.z > 1.) {
+    // a block of the ring: glass until its step is done, then lit through
+    float lit = k.z - 1.;
+    b = mix(.1 + .4 * edge, 1.5 + .7 * edge, lit); g = lit;
+  } else {
+    b = (.05 + .75 * edge + .2 * turn) * mix(1.25, .55, v);
+    // (one with signals still to read has no top: it thins out into the fog)
+    b *= mix(1. - smoothstep(.3, 1., v), 1., k.z);
+    b += k.z * .6 * smoothstep(1. - .1 / (s.w - s.z), 1., v);
+  }
+  // (one the eye passes close by is the clearer)
+  b *= dim * clear(t) * (k.z > 1. ? 1. : mix(.3, 1., smoothstep(2., 10., t)));
+  light += uTint[i].rgb * b;
+  float l = b * uTint[i].a;
+  if (l > most) { most = l; away = t; glow = g * dim; }
+}
+void stands(vec3 d, float tf, float from, float dim) {
+  float H = uAt.x;
+  for (int i = 0; i < uCount; i++) {
+    vec4 s = uStand[i], k = uLook[i];
+    float w = k.x;
+    if (abs(s.x - d.x * s.y) > w * 1.5 * (1. + abs(d.x))) continue;
+    float c = cos(k.y), n = sin(k.y);
+    vec2 o = vec2(-s.x * c - s.y * n, s.x * n - s.y * c), r = vec2(d.x * c + n, -d.x * n + c);
+    vec2 inv = 1. / (r + vec2(1e-6)), a = (-w * sign(r) - o) * inv, b = (w * sign(r) - o) * inv;
+    float t0 = max(a.x, a.y), t1 = min(b.x, b.y);
+    if (t0 > t1 || t0 < .2) continue;
+    bool one = a.x > a.y, two = b.x < b.y;
+    // (a side turned to the light far ahead takes more of it)
+    float m0 = one ? abs(n) : abs(c), m1 = two ? abs(n) : abs(c);
+    if (t0 > from && t0 < tf) side(i, t0, (one ? o.y + r.y * t0 : o.x + r.x * t0) / w, abs(H + d.y * t0), dim, m0 * m0 * m0);
+    if (t1 > from && t1 < tf) side(i, t1, (two ? o.y + r.y * t1 : o.x + r.x * t1) / w, abs(H + d.y * t1), dim * .5, m1 * m1 * m1);
+  }
+}
+
+void main() {
+  float show = uShow.x, kind = uShow.y, rub = 1.;
+  vec2 cell = floor(gl_FragCoord.xy / uCell);
+  if (uShow.z >= 0.) {
+    // the fog opens from the middle, in banks
+    float f = .5 * length(vUv) + .62 * drift(vec3(vUv * vec2(uFov.x / uFov.y, 1.) * 2.6 + 9., uAt.z * .12));
+    show = kind = 1. - smoothstep(0., .4, uShow.z * 1.75 - f);
+    rub = 1. - smoothstep(0., .5, uShow.z);
+    if (show <= .002) discard;
+  }
+  if (uPass == 2 && kind < fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453) * .98 + .01) discard;
+
+  float H = uAt.x, z = uAt.y, T = uAt.z;
+  vec3 d = vec3(vUv.x * uFov.x, vUv.y * uFov.y + uAt.w, 1.);
+  float tf = d.y < -1e-4 ? -H / d.y : 1e6;
+  bool ground = tf < 400.;
+  // three banks of fog, thick along the floor, each drifting past at its own pace
+  for (int i = 0; i < 3; i++) {
+    float t = i == 0 ? 9. : i == 1 ? 20. : 40., y = H + d.y * t, k = i == 0 ? .24 : i == 1 ? .13 : .07;
+    banks[i] = y < 0. ? 0. : smoothstep(0., .9, y) * smoothstep(.44, .68, drift(vec3(d.x * t * k + T * .05 * float(3 - i), y * k * 1.9 - T * .02, (z + t) * k + T * .03))) * exp(-y * y * (i == 0 ? .11 : i == 1 ? .05 : .016));
+  }
+  light = vec3(0.); most = 0.; away = 60.; glow = 0.;
+  vec3 col;
+  float wet = 0.;
+  if (ground) {
+    // the floor: dark, with the fog's light and what stands in it faint in it, broken a little
+    float grain = drift(vec3(d.x * tf * 1.1, 3., (z + tf) * .8)), thin = exp(-tf / 25.);
+    float g = clamp(.3 + .7 * exp(-tf * .05), 0., 1.);
+    vec3 dr = vec3(d.x + (sin((z + tf) * 4.1 + d.x * 3. + T * .5) * .6 + sin((z + tf) * 7.3 - d.x * 5. - T * .8) * .4) * .0045, d.yz);
+    stands(d, tf, 0., rub);
+    float own = most;
+    vec3 stood = light; light = vec3(0.);
+    stands(dr, 1e6, tf, .2 * rub * (.4 + 1.2 * grain));
+    wet = dot(light, vec3(.3, .59, .11));
+    if (own * 1.2 > most) most = own;
+    col = mix(far(d.x, 0.), far(d.x, -d.y) * (.1 + .3 * grain), thin * g + (1. - g) * thin) + light + stood;
+  } else {
+    stands(d, 1e6, 0., rub);
+    col = far(d.x, d.y) + light;
+  }
+  vec3 pale = uFog * .5 + .1;
+  float fogged = 0.;
+  for (int i = 2; i >= 0; i--) {
+    float t = i == 0 ? 9. : i == 1 ? 20. : 40.;
+    if (ground && tf < t) continue;
+    col = mix(col, pale * (i == 0 ? .2 : .3) * exp(-d.x * d.x * .7) + uFog * .02, banks[i] * (i == 0 ? .28 : .7));
+    fogged = max(fogged, banks[i]);
+  }
+  // the lights that drift in it
+  float spark = 0., halo = 0.;
+  for (int i = 0; i < ${MOTES}; i++) {
+    vec4 m = uMote[i];
+    vec2 q = (vUv - m.xy) * uFov;
+    float r = length(q) / m.z;
+    spark = max(spark, m.w * exp(-r * r * 2.2));
+    halo += m.w * exp(-r * .8) * .12;
+  }
+  spark *= rub; halo *= rub;
+  vec3 warm = mix(vec3(1.), uFog, .35);
+  col += warm * (spark * 1.5 + halo * .3);
+
+  bool glass = most > .035 && !(ground && wet > dot(col, vec3(.3, .59, .11)) * .6);
+  int m = spark > .1 ? ${METEOR} : glow > .4 && glass ? ${CRYSTAL} : glass ? ${SPIRE} : ground && rub > .8 ? ${WATER} : fogged > .16 ? ${CLOUD} : ${SKY};
+  float em = clamp(max(spark * .5, glass ? glow * .4 : 0.), 0., 1.);
+  col = pow(1. - exp(-col * 1.5), vec3(1. / 2.2));
+  vec4 what = vec4(float(m) / 255., em, 1. - exp(-(m == ${METEOR} ? 10. : glass ? away : ground ? tf : 90.) / 120.), 0.);
+  if (uPass == 2) { o0 = what; return; }
+  o0 = vec4(col, uPass == 1 ? show : 1.);
+  o1 = what;
+}`;
+// since: when it was first up for this world, or 0 while it has not been; far: how far the eye has come; steps: how many
+// of the twelve are done, and lit how far each block has come up; fog, to: the colour it has and the one it goes to;
+// open: how far the fog has opened over the finished world, 1 when it has gone; over: whether it is to be laid over the
+// scene being drawn; first: whether this is the page's first world; skip: a key, a click or a touch has said go on
+const yard = { p: null, since: 0, far: 0, clock: 0, steps: 0, lit: new Float32Array(12), fog: null, to: [0, 0, 0], towers: [], open: 1, over: false, first: true, skip: false, name: 0, cost: 0, fresh: false, drew: 0 };
+// One tower for each world of the record, always in the same place, in the order they were found in
+function raiseTowers() {
+  const had = Object.keys(kept), all = journal();
+  yard.towers = all.map(w => {
+    const i = had.indexOf(w.seed), r = mulberry(hashStr(w.seed + ' tower')), u = (.5 + (i + 1) * .7548777) % 1 * 2 - 1, whole = w.found === w.of;
+    const at = [[3.3, 13], [-4.6, 19], [7.5, 27], [-9, 31]][i] || [Math.sign(u) * (3.1 + 21 * Math.abs(u) ** 1.25), 12 + (i < 16 ? 36 : ROUND - 24) * ((i + 1) * .5698403 % 1)];
+    const own = linear(hex(FOGS[w.kind] || FOGS.airless)), top = Math.max(...own);
+    return { x: at[0], z: at[1], w: .13 + .11 * r(), a: .3 + r() * 1.1, h: 2.6 + 2.5 * w.found + .3 * w.finds + 1.2 * r(), whole: whole ? 1 : 0, tint: own.map((c, k) => lerp([.8, .86, .95][k], c / top, .42)) };
+  });
+}
+// what it has to hold for a new world. what is on the screen goes under in the fog
+function closeIn() {
+  Object.assign(yard, { since: 0, far: 0, steps: 0, open: 1, skip: false, to: linear(hex(FOGS[planet.K.label])) });
+  yard.lit.fill(0);
+  if (!yard.fog) yard.fog = yard.to.slice();
+  raiseTowers();
+}
+function drawYard(real, plain) {
+  const Y = yard, { cols, rows, cw, ch, ss } = view, aspect = cols * cw / (rows * ch), fy = Math.max(.6, .45 / aspect), fx = fy * aspect, opening = Y.over, still = STILL.matches, dt = Math.min(real, .1);
+  if (!opening && !plain && !Y.since) Y.since = performance.now();
+  // (plain: for the card, the floor and the fog and nothing standing in it)
+  const up = opening || plain && !real ? 1 : clamp((performance.now() - (plain ? card.opened : Y.since)) / (plain ? 500 : 900), 0, 1), k = still ? 1 : 1 - Math.exp(-dt * 2.2);
+  if (!still) { Y.far += dt * 1.15; Y.clock += dt; }
+  Y.fog = Y.fog.map((c, i) => lerp(c, Y.to[i], k));
+  const eye = 3 + (still ? 0 : 5 * (opening ? smooth(0, 1, Y.open) ** 2 : 0)), lift = plain && mode !== 'loading' && !opening ? (2 * card.level - 1) * fy : .3 * fy;
+  const stand = [], look = [], tint = [], motes = [], fogTop = Math.max(...Y.fog, .01), own = Y.fog.map(c => lerp(1, c / fogTop, .4));
+  const put3 = (x, z, y0, y1, w, a, whole, c) => { stand.push(x, z, y0, y1); look.push(w, a, whole, 0); tint.push(...c, 1); };
+  // the ring, always as far ahead, its first block the one furthest off and the others round from there by the right
+  for (let i = 0; i < 12 && !plain; i++) {
+    const a = i / 12 * 2 * Math.PI, lit = Y.lit[i] = still ? (i < Y.steps ? 1 : 0) : Y.lit[i] + ((i < Y.steps ? 1 : 0) - Y.lit[i]) * (1 - Math.exp(-dt * 7));
+    put3(4.4 * Math.sin(a), 15.5 + 4.4 * Math.cos(a), .12 + .3 * lit, .66 + .3 * lit, .17, -a, 1.0001 + lit, own);
+  }
+  // a light on the picture: where it is in the yard, how large it is, how bright, and faint in the floor under it
+  const mote = (x, y, z, r, b) => {
+    if (z < .6 || motes.length >= MOTES * 4 || plain && !opening && y > eye) return;   // (on the card none over the floor's far end, where the words are)
+    const seen = b * Math.exp(-z / 34), size = Math.max(r / z, 1.15 * fy / rows);
+    motes.push(x / z / fx, ((y - eye) / z - lift) / fy, size, seen);
+    if (y < 3 && motes.length < MOTES * 4) motes.push(x / z / fx, ((-y - eye) / z - lift) / fy, size, seen * .22);
+  };
+  const near = (plain || Y.bare ? [] : Y.towers).map(t => [((t.z - Y.far + 6) % ROUND + ROUND) % ROUND - 6, t]).filter(([z, t]) => z > .4 && z < 80 && Math.abs(t.x) - t.w * 2 < z * fx).sort((a, b) => a[0] - b[0]).slice(0, STANDS - 12);
+  for (const [z, t] of near) { put3(t.x, z, 0, t.h, t.w, t.a, t.whole, t.tint); if (t.whole) mote(t.x, t.h + .5, z, .07, 1.5); }
+  for (let i = 0; motes.length < MOTES * 4 && i < (plain ? 12 : MOTES); i++) {
+    // (each goes its own slow way, and round again)
+    const q = i * .618034 % 1, v = i * .7548777 % 1, w = i * .5698403 % 1, T = Y.clock, z = (((w * 34 - Y.far * 1.25) % 34) + 34) % 34 + .5, x = (q * 2 - 1) * (3 + z * .8) + 1.2 * Math.sin(T * .13 + i * 2.4), y = .25 + 5.5 * v * v + .5 * Math.sin(T * .19 + i * 1.7);
+    mote(x, y, z, .035, (.35 + .65 * v) * (.7 + .3 * Math.sin(T * (.5 + q) + i)));
+  }
+  while (motes.length < MOTES * 4) motes.push(9, 9, 1, 0);
+  const u = Y.p.u;
+  gl.viewport(0, 0, cols * 2 * ss, rows * 3 * ss);
+  gl.useProgram(Y.p.p);
+  gl.uniform1i(u.uNoise, 3);
+  gl.uniform3fv(u.uFog, plain && !opening ? mul(Y.fog, .6) : Y.fog); gl.uniform2f(u.uFov, fx, fy); gl.uniform4f(u.uAt, eye, Y.far, Y.clock, lift);
+  gl.uniform1i(u.uCount, stand.length / 4);
+  if (stand.length) { gl.uniform4fv(u.uStand, stand); gl.uniform4fv(u.uLook, look); gl.uniform4fv(u.uTint, tint); }
+  gl.uniform4fv(u.uMote, motes);
+  gl.uniform2f(u.uCell, 2 * ss, 3 * ss);
+  const go = (to, pass) => { gl.bindFramebuffer(gl.FRAMEBUFFER, to); gl.uniform1i(u.uPass, pass); gl.drawArrays(gl.TRIANGLES, 0, 3); };
+  if (!opening && up >= 1) { gl.uniform3f(u.uShow, 1, 1, -1); go(sceneFbo, 0); }
+  else {
+    // coming up it goes over the last picture little by little, frame on frame
+    gl.uniform3f(u.uShow, opening ? 1 : 1 - Math.exp(-dt * (plain ? 9 : 5.5)), smooth(.1, .9, up), opening ? Y.open : -1);
+    gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    go(lifeFbo[0], 1);
+    gl.disable(gl.BLEND);
+    go(lifeFbo[1], 2);
+  }
+  // how far down the picture the middle of the ring is, where the name stands
+  Y.name = (1 - (((.4 - eye) / 16.4 - lift) / fy)) / 2;
+}
+// What is heard of it, where the page may sound at all: a few low notes of the key of the world to come, far apart and
+// wide, behind a filter that opens a little with every step and all the way as the fog does, and then they go
+let lowSound = null;
+function lowNotes() {
+  if (!ac || ac.state !== 'running') return;
+  const t = ac.currentTime;
+  if (!lowSound || lowSound.of !== planet.seed) {
+    const g = ac.createGain(), f = ac.createBiquadFilter(), root = 55 * 2 ** (planet.key / 12);
+    f.type = 'lowpass'; f.Q.value = -2; f.frequency.value = 90;
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(1, t + 2.5);
+    f.connect(g).connect(drones);
+    lowSound = { of: planet.seed, f, g, steps: -1, gone: false, high: [], notes: [] };
+    // (the last three come in only as it opens)
+    for (const [semi, vol, pan, late] of [[0, .03, 0], [7, .02, -.5], [12, .016, .5], [14, .012, -.8, 1], [19, .012, .8, 1], [26, .008, 0, 1]]) for (const j of [-1, 1]) {
+      const o = ac.createOscillator(), v = ac.createGain(), p = ac.createStereoPanner();
+      o.type = 'triangle'; o.frequency.value = root * 2 ** (semi / 12); o.detune.value = j * (4 + semi * .15);
+      v.gain.value = late ? 0 : vol; p.pan.value = clamp(pan + j * .2, -1, 1);
+      o.connect(v).connect(p).connect(f); o.start();
+      lowSound.notes.push(o); if (late) lowSound.high.push([v, vol]);
+    }
+  }
+  if (lowSound.steps !== yard.steps) { lowSound.steps = yard.steps; lowSound.f.frequency.setTargetAtTime(90 + 28 * yard.steps, t, .7); }
+}
+function letRing() {
+  if (!lowSound || lowSound.gone) return;
+  const t = ac.currentTime;
+  lowSound.gone = true;
+  lowSound.f.frequency.setTargetAtTime(2400, t, .8);
+  lowSound.high.forEach(([v, vol], i) => v.gain.setTargetAtTime(vol, t + .1 + i * .06, .45));
+  lowSound.g.gain.cancelScheduledValues(t); lowSound.g.gain.setTargetAtTime(1, t, .3); lowSound.g.gain.setTargetAtTime(0, t + 1.8, 1.5);
+  for (const o of lowSound.notes) o.stop(t + 10);
+}
+// The fog going, over the finished world: a second and a half of it
+function fogOpens(real) {
+  if (yard.open >= 1) return;
+  yard.open = Math.min(1, yard.open + Math.min(real, .1) / (yard.quick ? .6 : STILL.matches ? .7 : 1.7));
+  yard.over = yard.open < 1;
+}
+
 // ---- boot
+
+// Whatever takes long while a world is built is written to stop now and then (yield), and is done a slice at a time, so
+// the picture that is up meanwhile keeps moving. Between slices the page is let go for a moment by a message to itself,
+// which costs next to nothing, where waiting for the next frame each time would cost most of one.
+const SLICE = 14, post = new MessageChannel();
+let sliced = 0, resume = () => {};
+post.port1.onmessage = () => resume();
+const letGoOn = () => new Promise(r => { resume = r; post.port2.postMessage(0); });
+async function eased(work) {
+  for (;;) {
+    if (performance.now() - sliced > SLICE) { await letGoOn(); sliced = performance.now(); }
+    const s = work.next();
+    if (s.done) return s.value;
+  }
+}
+function atOnce(work) { for (;;) { const s = work.next(); if (s.done) return s.value; } }
 
 const randomSeed = () => NOUNS[Math.floor(Math.random() * NOUNS.length)] + '-' + Math.floor(Math.random() * 900 + 100);
 const nextFrame = () => new Promise(r => requestAnimationFrame(() => setTimeout(r)));
@@ -11340,13 +12273,14 @@ const nextFrame = () => new Promise(r => requestAnimationFrame(() => setTimeout(
 // so there is land in the middle, lit from the upper left. Lava glows on the night side too. Each pixel
 // is the mean of three by three soundings, so the ground reads as its colours rather than as grain.
 const icon = document.querySelector('link[rel="icon"]');
-function drawIcon() {
+function* drawIcon() {
   const p = planet, n = 32, c = document.createElement('canvas');
   c.width = c.height = n;
   const g = c.getContext('2d'), img = g.createImageData(n, n), sum = new Float32Array(n * n * 4);
   const z = p.beacons.length ? p.beacons[0].dir : [0, 0, 1], x = norm(cross(Math.abs(z[1]) < .9 ? [0, 1, 0] : [1, 0, 0], z)), y = cross(z, x);
   const deep = linear(hex(p.K.deepCol)), shallow = linear(hex(p.K.shallow)), sun = norm([-.5, .5, .7]);
   for (let j = 0; j < n * 3; j++) for (let i = 0; i < n * 3; i++) {
+    if (i === 0 && j % 24 === 23) yield;
     const u = (i + .5) / n / 1.5 - 1, v = 1 - (j + .5) / n / 1.5, r2 = u * u + v * v;
     if (r2 > 1) continue;
     const w = Math.sqrt(1 - r2), d = norm(add(add(mul(x, u), mul(y, v)), mul(z, w))), [f, s, t] = cubeUV(d), h = heightAt(d);
@@ -11382,6 +12316,7 @@ async function newPlanet(seed, at, wake) {
     ui.chart = ui.journal = false;
     if (document.pointerLockElement) document.exitPointerLock();
     Object.assign(snow, { now: 0, cold: 0, at: null });   // nothing of the last world's snow comes along
+    Object.assign(shower, { now: 0, soak: 0, seen: false, let: 0, at: null, from: null, falls: null, calm: 1, way: null, eye: null });   // nor of its rain
     letGo();   // nor of its chord
     // each world's sky keeps its own clock from the start, and nobody arrives sitting
     Object.assign(sky, { ahead: 0, rate: 1, slots: {} });
@@ -11389,32 +12324,32 @@ async function newPlanet(seed, at, wake) {
     planet.visit = false; sleeper = null; planet.hill = null; dream.none = null; dream.due = 0; quake = null;
     Object.assign(almanac, { sun: null, from: null, job: null, fresh: true });
     design(seed);
+    closeIn();
     ui.note = `charting ${planet.name}`;
-    await nextFrame();
-    await buildFaces(n => { ui.note = `charting ${planet.name}  ${n}/6`; });
+    await buildFaces(n => { yard.steps = n; });
     for (let f = 0; f < 6; f++) { planet.mat[f].fill(0); planet.albedo[f].fill(0); }
-    measure();
-    landmark();
-    scatter();
+    await eased(measure());
+    await eased(landmark());
+    await eased(scatter());
     for (let f = 0; f < 6; f++) {
-      ui.note = `colouring ${planet.name}  ${f + 1}/6`;
-      await nextFrame();
-      paintFace(f);
+      await eased(paintFace(f));
+      yard.steps = 7 + f;
     }
     placeBeacons();
-    placeFinds();
-    springs();
+    await eased(placeFinds());
+    await eased(springs());
     // the hill its sleeper has become, if you were there when it lay down
     recall();
     const was = typeof kept[seed] === 'string' && !wake ? kept[seed].split('|')[0].split('.') : [], hill = hillFrom(was[4]), its = hill && planet.beacons[+(was[3] || '').slice(-1)];
     if (hill) { const top = layHill(hill); if (its) { its.dir = hill; its.base = top; } }
-    highGround();
+    await eased(highGround());
     settle();
-    uploadPlanet();
-    drawIcon();
+    // (again, if the graphics were lost and made anew meanwhile)
+    for (let of = -1; of !== madeAt;) { while (!booted || lost) await nextFrame(); of = madeAt; await eased(uploading()); }
+    await eased(drawIcon());
     document.title = `${planet.name} - planet.txt`;
     // what the world's signals will say of it and its landform's line, measured now the world is finished
-    sights();
+    await eased(sighting());
     planet.mark.line = planet.mark.measure();
     // what was found here on an earlier visit, or since in another tab, stays found
     recall();
@@ -11431,9 +12366,45 @@ async function newPlanet(seed, at, wake) {
     ship.leaving = ship.coming = ship.down = me.rest = null;
     ui.until = 0; ui.held = null;
     try { history.replaceState(null, '', '?seed=' + encodeURIComponent(seed) + (wake ? '&wake' : '')); } catch (e) { /* some browsers refuse on file:// */ }
+    await owing();
+    // (who comes to meet its giant finds the scene that has it)
+    for (; wake && !dream.on && !dream.never; await new Promise(r => setTimeout(r, 30))) if (!lost) build();
+    await firstUse();
+    await lingers(at || wake ? 0 : yard.first ? 2000 : 1000);
+    yard.first = yard.quick = false;
+    yard.open = yard.since ? 0 : 1;   // (1 where nobody has seen it: a page that draws nothing)
+    letRing();
     mode = 'title';
     if (wake) wakeVisit(); else if (at) arrive(at);
   } finally { charting = false; }
+}
+
+// Waits for the programs still owed
+async function owing() {
+  while (owed.length || lost || !booted) {
+    if (booted && !lost && !gl.isContextLost() && owed.every(isMade)) { owed.forEach(linked); owed = []; }
+    else await new Promise(r => setTimeout(r, 8));
+  }
+}
+// Some drivers finish a shader only when it is first used, and that is better done before the fog opens than as it does:
+// one dot of the scene is drawn, that the yard then covers, and waited for
+async function firstUse() {
+  if (scene.used || !yard.since) return;
+  scene.used = true;
+  const u = scene.u;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFbo); gl.viewport(0, 0, 1, 1); gl.useProgram(scene.p);
+  gl.uniform1i(u.uHeight, 0); gl.uniform1i(u.uNormal, 1); gl.uniform1i(u.uAlbedo, 2); gl.uniform1i(u.uNoise, 3); gl.uniform1i(u.uMat, 11); gl.uniform1i(u.uTops, 12); gl.uniform1i(u.uRingTex, 17);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  const done = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  gl.flush();
+  while (!lost && done && gl.clientWaitSync(done, 0, 0) === gl.TIMEOUT_EXPIRED) await new Promise(r => setTimeout(r, 8));
+  gl.deleteSync(done);
+}
+// Where a world was quick to build, the yard stays a moment longer, to be seen at all: never more than `most`
+// milliseconds, and no longer than anyone likes
+async function lingers(most) {
+  const from = performance.now(), whole = yard.first ? 4500 : 2800;
+  while (yard.since && !yard.skip && !document.hidden && performance.now() - from < most && performance.now() - yard.since < whole) await nextFrame();
 }
 
 function start() {
@@ -11458,22 +12429,41 @@ function frame(now) {
   last = now;
   if (lost) { look.x = look.y = 0; return; }   // input from a frozen screen would land all at once later
   if (pendingResize) { pendingResize = false; resize(); menu.dirty = true; }
-  menu.veil += ((menu.open || ui.journal ? 1 : ui.chart ? .7 : 0) - menu.veil) * (1 - Math.exp(-real * 12));
+  menu.veil += ((menu.open ? 1 : ui.chart ? .7 : 0) - menu.veil) * (1 - Math.exp(-real * 12));
   if (menu.open && mode !== 'loading') {
+    yard.open = 1;
     if (menu.dirty) { menu.dirty = false; drawScene(); }
-  } else if (mode !== 'loading') {
+  } else if (ui.journal && mode !== 'loading') {
+    card.real = Math.max(real, .001);
+    drawScene();
+    card.real = 0;
+  } else if (mode === 'loading') {
+    // Where a frame of it takes long to draw (cost: how long the one after it was in coming), it is drawn the less often, so
+    // that it takes a tenth of the machine and leaves the rest to the world
+    if (yard.fresh) yard.cost = lerp(yard.cost, real, .4);
+    yard.fresh = false;
+    if (yard.cost > .07 && now - yard.drew < yard.cost * 1e4) return;
+    yard.drew = now; yard.fresh = true;
+    drawYard(real);
+    toCells(38);
+    lowNotes();
+  } else {
     time += dt;
     skyRuns(dt);
     if (mode === 'title') orbit();
     else if (mode === 'fly') fly(dt);
     else if (mode === 'walk') walk(dt);
+    showerStep(dt);
     snowStep(dt);
     dreams();
     sleeperStep(dt);
     lifeStep(dt);
     rushing();
+    patter();
     playTune();
+    fogOpens(real);
     drawScene();
+    yard.over = false;
     soundTick();
   }
   look.x = look.y = 0;
@@ -11491,7 +12481,7 @@ function govern(real) {
   if (stats.t < .5) return;
   stats.fps = Math.round(stats.frames / stats.t);
   stats.frames = 0; stats.t = 0;
-  if (mode === 'loading' || menu.open) return;
+  if (mode === 'loading' || menu.open || ui.journal) return;
   // Two seconds after a step, check that it helped. If it did not, the limit is not the GPU but a cap
   // (a battery saver, a 30 Hz display): take the step back and learn the new ceiling instead.
   if (stats.check && --stats.check === 0 && stats.fps < stats.before * 1.1) {
@@ -11544,6 +12534,7 @@ const stuck = () => {
 canvas.addEventListener('webglcontextlost', e => {
   e.preventDefault();
   lost = true;
+  owed = []; yard.p = null;
   lull(true);
   notice.textContent = 'graphics reset, restoring';
   notice.hidden = false;
@@ -11561,13 +12552,14 @@ canvas.addEventListener('webglcontextrestored', () => {
 let booted = false;
 function boot() {
   initGL();
-  if (planet.beacons) uploadPlanet();
+  if (booted) { bigOnes(); owed.forEach(linked); owed = []; }
+  if (planet.beacons && planet.tops) uploadPlanet();
   resize();
   notice.hidden = true;
   if (booted) return;
   booted = true;
-  const asked = new URLSearchParams(location.search);
-  newPlanet(asked.get('seed') || randomSeed(), asked.get('seed') && asked.get('at'), SLEEPS);
+  drawYard(0); toCells(38); drawText(); drawScreen(); yard.since = 0;   // (some drivers finish a shader only when it is first used: these before the scene is asked for)
+  bigOnes();
   requestAnimationFrame(frame);
 }
 // A build that fails with the graphics still there is the driver refusing the shaders: say so, with the
@@ -11580,17 +12572,23 @@ function failed(e) {
   notice.hidden = false;
   throw e;
 }
-// The shaders are built once the font has loaded, since the first atlas is measured from it (a second at
-// most: one that has not come by then is done without), and one frame has reached the screen after that,
-// so there is something to read while the compiler holds the page (it can take seconds on Windows the
-// first time, where Direct3D compiles them). If the graphics are lost before or while they are built, the
+// The first world is begun at once, beside the shaders and the font (the first atlas is measured from that: a second at
+// most, one that has not come by then is done without). Where a browser cannot build shaders aside, one frame reaches
+// the screen before they are asked for, as the compiler then holds the page. If the graphics are lost meanwhile, the
 // build is left to the restore above, and if they are already back by then, it has been done.
-notice.textContent = 'building shaders';
-notice.hidden = false;
 const fontReady = Promise.race([document.fonts.load(`600 16px ${MONO}`), new Promise(r => setTimeout(r, 1000))]).catch(() => {});
-fontReady.then(() => requestAnimationFrame(() => setTimeout(() => {
-  if (!booted && !gl.isContextLost()) try { boot(); } catch (e) { failed(e); }
-})));
+setTimeout(() => { if (!booted && notice.hidden) { notice.textContent = 'building shaders'; notice.hidden = false; } }, 1500);
+const asked = new URLSearchParams(location.search);
+// (whoever has been down before takes the weather as it comes, and whoever is sent a link as it was there: shareLink())
+if (asked.get('at') ? asked.has('rain') : Object.keys(kept).length) shower.hold = 0;
+newPlanet(asked.get('seed') || randomSeed(), asked.get('seed') && asked.get('at'), SLEEPS).catch(failed);
+(async () => {
+  programs();
+  await fontReady;
+  await nextFrame();
+  while (!gl.isContextLost() && ![yard.p, final, cells].every(isMade)) await new Promise(r => setTimeout(r, 8));
+  if (!booted && !gl.isContextLost()) boot();
+})().catch(failed);
 </script>
 </body>
 </html>
