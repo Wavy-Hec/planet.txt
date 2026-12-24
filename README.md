@@ -10,6 +10,13 @@ or play it at <https://wavy-hec.github.io/planet.txt/>.
 
 ## Playing
 
+While a planet is being charted you wait on a dark, wet floor in fog of the colour of the world to come. Each thin
+tower standing in it is a world you have been to, the taller the more of it you have read, and lit at the top once
+it is whole. A ring of twelve blocks fills, one for each step of the charting, and then the fog opens on the planet.
+The first time, no tower is there yet.
+
+![thin glass towers standing in red fog on a dark floor that mirrors them, a ring of small blocks lit up in front](shots/yard.jpg)
+
 You start in orbit. Every planet has five signals on the ground, visible as beams of light in a
 colour none of its ground has (a world that is almost all ocean may have fewer). Fly down to one, land, and walk into it:
 a signal only counts on foot. Hold `W` and the ship dives, levels out and skims the land. At a ringed world
@@ -69,7 +76,7 @@ hills, a canyon through the desert, a rift in the ice that glows from inside, a 
 of lava, a grove of giant trees, or a great basin on an airless moon. It is on the chart from the start,
 a `+` at its middle, or a line along a canyon or a rift. Walk into it and it is measured, as a find
 is (`crater lake: 120 m across, the water 23 m below the rim`); from then on the chart's key names it, and
-the journal keeps its line and counts it with the world's finds.
+the memory card keeps its line and counts it with the world's finds.
 
 There is a little more to find. The first signals you read each mark a place on the chart (`tab`)
 where something else stands, three at most: a ring of standing stones, no two alike and one of them
@@ -84,10 +91,13 @@ has none. The edges are cut where the ground itself crosses the level of the sea
 where it lies and not along the edges of the characters. On the land the lower half of it is left plain,
 the hills are dotted and the mountains marked `^`, each character by the height of the ground round it
 and not its own alone, so the land reads in areas; the highest ground has its `^` wherever it stands. The marks
-keep their own inks over it. The journal opens on the world you are on: a small globe of it drawn the same way,
-seen from over its first signal and lit from the upper left as the tab's icon is, its night side the same ground
-in darker inks, and beside it the lines its signals have given and the list of worlds. On a phone the list is
-under the globe, and a world in it is tapped to go back to it.
+keep their own inks over it.
+
+`J` opens the memory card. Every world you have found something on is kept there as a small figure standing in the dark:
+the hill something sleeps under, with a light on it for each signal you have read, and once the world is whole its giant.
+Choose one, with the arrows, the mouse or a finger, and it turns before you in the light, with what is known of it and the
+day it was last saved. `enter` goes there, and at a finished world `G` meets its giant once more. The world you are on
+is there as a small globe, drawn as the chart is, with the lines its signals have given.
 
 | | |
 |---|---|
@@ -97,11 +107,11 @@ under the globe, and a world in it is tapped to go back to it.
 | `C` | on foot, sit: the day goes by, and animals come to look at you |
 | `Q` `E` | roll |
 | `shift` | boost, run, gallop |
-| `F` | land and step out; on foot, climb on an animal that has come to you, take hold, or board the ship or call it; on a surveyed world, lift off |
+| `F` | land and step out; on foot, whatever you face: climb on an animal that has come to you, take hold, board the ship, or call it; on a surveyed world, lift off |
 | `tab` | chart of the planet: you in the middle, the way you face at the top |
 | `N` | next planet (press twice if you are partway through a survey) |
 | `T` | today's world: one planet a day, the same for everyone |
-| `J` | journal: this world's page, and the worlds where you have found something; a number goes back to one |
+| `J` | memory card: the worlds you have found something on; arrows choose, `enter` goes there, `G` meets a finished world's giant |
 | `P` | save the view as a text file |
 | `L` | copy a link to this place and moment |
 | `V` | show the render under the text |
@@ -207,7 +217,10 @@ red higher up, drawn in vertical strokes, that brighten and fade over a few minu
 night is dark, show faintly in the sea where no mist lies over it. Meteors cross the night sky on every world with air, now and then a fireball that lights the
 land; on some worlds they come in a shower from one point of the sky. Try `?seed=glacier` at night.
 Every world has clouds of its own, a few wide banks that drift over it with open sky between, so from orbit
-its land and sea show, and on the ground a heavy sky and a clear one follow one another. On the wetter
+its land and sea show, and on the ground a heavy sky and a clear one follow one another. Under the heaviest it rains, on
+the green worlds and the ocean ones: you see it from afar as grey veils hanging under the cloud, and can walk in and out of
+it. It leaves rings on the sea and darkens the ground, it is dry under a fir, the ship or a giant, and when the sun stands low
+at the edge of a shower there is a rainbow on the far side of it. On a molten world ash comes down instead, with a few embers. On the wetter
 worlds mist gathers in the low ground and over the shallows after dark and is thickest at dawn, so hills
 stand out of it, until the sun burns it off. Snow comes in spells: anywhere on a frozen world, and on the
 mountains and polar snow of the others. The ice in a frozen world's air rings the sun with a halo, and
@@ -344,8 +357,8 @@ Three things keep the picture steady.
   would ask, or all their ground in daylight would take it, one even field. So a slope in the sun
   stands apart from one in shade. It goes by the light over the cells around, not by each cell's own,
   because the grain of the ground would cross that step at every pace and flicker.
-- The open sky's dots go by how pale the air behind them is: clear low down, round the sun and beside
-  cloud, and all but gone in the deep sky overhead, where they would lay a grid over the picture.
+- The sky is left without characters, as one to every cell was a grid laid over the picture. Clouds are drawn as an
+  engraver would: in short strokes that lie along their edges, the more of them the harder the edge.
 
 The height map is too coarse for anything small. So the lander, the things to find and the
 dozen trees nearest you are drawn as real shapes, signed distance functions marched in the same shader. Each tree
@@ -360,7 +373,11 @@ The animals are not marched. Each is thirty or forty rounded pieces, drawn as tr
 the characters are chosen, with the depth the march left deciding what hides them; a herd costs next to nothing. The
 plants cost less still: which characters stand where is worked out on the CPU and laid over the cells. The giant is
 marched, two dozen stones on a skeleton whose pose is worked out from the clock alone, and a copy of the same shape in
-the script is what you hold on to. Its part of the shader is built only when it is needed, while you play.
+the script is what you hold on to. Its part of the shader is built only when it is needed, while you play. The small ones on
+the memory card are the same pieces, drawn as the animals are.
+
+A planet is made in slices of a few milliseconds, so the towers go on drifting past while the ground, the coasts, the woods and
+the streams are worked out behind them.
 
 Matching glyphs by shape rather than brightness comes from Alex Harri's article
 [ASCII characters are not pixels](https://alexharri.com/blog/ascii-rendering).
