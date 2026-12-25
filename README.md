@@ -3,7 +3,7 @@
 A small planet you can fly down to, walk on and ride across. Everything on screen is text, and something is
 asleep under one of its hills. Drop a letter on it, and it is a planet made of your words.
 
-![diving from orbit through the gap in the ring of a small ocean planet and down to its sea, everything drawn in text characters](shots/dive.gif)
+![a ship like a bird, one wing red and one white, dives from orbit through the gap in the ring of a small ocean planet, past its clouds, and levels out over the sea toward an island with a beam of light on it, everything drawn in text characters](shots/dive.webp)
 
 One HTML file, no dependencies, no build step. Open `index.html` in a browser that has WebGL 2,
 or play it at <https://wavy-hec.github.io/planet.txt/>.
@@ -51,7 +51,7 @@ climbs for as long as your speed lasts. The air rises in the beam of every signa
 if you stand there and hold `space` so do you, to 160 metres. It rises along the slopes the wind blows on, too. From the top of a beam
 you can sail a third of the way round the world, and the next signal is mostly nearer than that.
 Down some of the slopes runs a line of small lights. A glimmer goes down it now and then and shows how fast; slide it,
-and each light you go through plays the next note of that world's own tune.
+and each light you go through flies apart in sparks and plays the next note of that world's own tune.
 With the sound on, the signals you have not read call out from a few hundred metres, louder as you come
 closer and in the ear on their side. Each call is a pulse of the beam's light, heard as much later
 as sound takes to come that far, so a beam across a valley is seen to pulse and then heard. Each one
@@ -73,7 +73,7 @@ goes the way you look while you hold `W` and keeps its pace and its line when yo
 you; `shift` is a gallop, `space` a leap, `S` slows it down, and it swims. Wild ones you gallop past run along with
 you, and once you are off its back the one you rode comes along behind.
 
-![galloping over open land on an antlered animal, a herd running alongside with the low sun behind it, everything drawn in text characters](shots/ride.gif)
+![galloping over open land on an antlered animal, a herd running alongside with the low sun behind it, everything drawn in text characters](shots/ride.webp)
 
 The last signal is not like the others. **If you would rather find out why, skip to the next paragraph.** With the
 other four read, the hill it stands on is what sleeps there, and as you come near it gets up: a giant, with the hill

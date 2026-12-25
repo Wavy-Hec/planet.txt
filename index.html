@@ -10642,6 +10642,10 @@ void main() {
   float grown = smoothstep(${FIR_LEAST}, 4., h / (far * uPix));
   if (grown <= 0.) return;
   float teeth = min(step_, 3.) + clamp(step_ - 4., 0., 1.) + clamp(step_ - 6., 0., 1.), limbs = clamp(step_ - 3., 0., 1.) + clamp(step_ - 7., 0., 1.), rows = clamp(step_ - 5., 0., 1.);
+  // Which of its sprays, boughs and tiers are drawn goes by how far off it is and not by its lot, which may hold many more (it is picked for wherever in its
+  // block the eye may be): or a tree would change each time the lists are made anew
+  float whole = floor(step_);
+  ivec3 cut = max(uLot.xyz, ivec3(min(whole, 3.) + clamp(whole - 4., 0., 1.) + clamp(whole - 6., 0., 1.), clamp(whole - 3., 0., 1.) + clamp(whole - 7., 0., 1.), clamp(whole - 5., 0., 1.)));
   vec3 p, face;
   int v = gl_VertexID, tri = v / 3, corner = v % 3;
   vec3 tone = mix(uCol, uAlt, aKind.z) * mix(vec3(.85, .95, 1.1), vec3(1.15, 1.08, .8), fract(seed * .618)) * (.85 + .3 * fract(seed * .37));
@@ -10667,14 +10671,14 @@ void main() {
   } else {
     tri -= ${FIR_BUTT};
     int T = 32 >> uLot.x, B = (uLot.w + (1 << uLot.y) - 1) >> uLot.y, j = (tri % T) << uLot.x, side = tri / T % 2, k = (tri / (2 * T) % B) << uLot.y, i = (tri / (2 * T * B)) << uLot.z;
-    if (float(k) >= 2. * arms || float(i) >= n) return;
+    if (float(k) >= 2. * arms || float(i) >= n || (ivec3(j, k, i) & ((ivec3(1) << cut) - 1)) != ivec3(0)) return;
     // this bough as it is, and as it is once two have become one
-    float limb = clamp(limbs - float(uLot.y), 0., 1.), row = clamp(rows - float(uLot.z), 0., 1.), m = max(limb, row);
-    int k1 = uLot.y + (limb > 0. ? 1 : 0), i1 = uLot.z + (row > 0. ? 1 : 0);
-    float w0 = uLot.y == 0 ? 1. : uLot.y == 1 ? 1.45 : 2.1, w1 = k1 == 0 ? 1. : k1 == 1 ? 1.45 : 2.1;
-    Bough b = bough(i, k, float(1 << uLot.z), w0);
-    float t0 = exp2(float(uLot.x)) / 32., half_ = clamp(teeth - float(uLot.x), 0., 1.);
-    int j1 = (j >> (uLot.x + 1)) << (uLot.x + 1), id = i * 32 + k, id1 = ((i >> i1) << i1) * 32 + ((k >> k1) << k1);
+    float limb = clamp(limbs - float(cut.y), 0., 1.), row = clamp(rows - float(cut.z), 0., 1.), m = max(limb, row);
+    int k1 = cut.y + (limb > 0. ? 1 : 0), i1 = cut.z + (row > 0. ? 1 : 0);
+    float w0 = cut.y == 0 ? 1. : cut.y == 1 ? 1.45 : 2.1, w1 = k1 == 0 ? 1. : k1 == 1 ? 1.45 : 2.1;
+    Bough b = bough(i, k, float(1 << cut.z), w0);
+    float t0 = exp2(float(cut.x)) / 32., half_ = clamp(teeth - float(cut.x), 0., 1.);
+    int j1 = (j >> (cut.x + 1)) << (cut.x + 1), id = i * 32 + k, id1 = ((i >> i1) << i1) * 32 + ((k >> k1) << k1);
     float own = mix(lot(id, j, side + 7), lot(id, j1, side + 7), half_);
     if (m > 0.) {
       Bough c = bough((i >> i1) << i1, (k >> k1) << k1, float(1 << i1), w1);
@@ -10933,20 +10937,20 @@ function woodSize() {
 // all of them in plain numbers, made anew when one is felled: where each stands, how high and wide it is, its seed, its colour, how white it is
 function woodNow() {
   const T = planet.trees, W = wood;
-  if (W.of === T && W.n === T.length) return;
-  const N = T.length, at = new Float64Array(N * 3), own = new Float32Array(N * 7), low = planet.R + Math.max(planet.low || 0, planet.sea ? 0 : -1e9);
-  T.forEach((t, i) => {
+  if (W.of === T && W.had === T.length) return;
+  const all = T.left ? T.concat(T.left) : T, N = all.length, at = new Float64Array(N * 3), own = new Float32Array(N * 7), low = planet.R + Math.max(planet.low || 0, planet.sea ? 0 : -1e9);
+  all.forEach((t, i) => {
     if (t.white === undefined) { let n = 0; if (planet.snow) { const d = norm(t.pos), [e, g] = levelAt(d); for (let k = 0; k < 6; k++) n += snowy(matAt(outFrom(d, add(mul(e, Math.cos(k * 1.047)), mul(g, Math.sin(k * 1.047))), 1.5 * t.r + 1.5))); } t.white = n / 6; }
     at.set(t.pos, i * 3); own.set([t.h, t.r, t.seed, t.alt || 0, t.white, Math.min(1.5 * t.r + .45, t.h * .26 + .5), Math.acos(Math.min(low / (len(t.pos) + t.h), 1))], i * 7);
   });
-  Object.assign(W, { of: T, n: N, at, own });
+  Object.assign(W, { of: T, had: T.length, n: N, at, own });
 }
 function woodRound(L, eye, fwd) {
   woodNow();
   const W = wood, N = W.n, P = W.at, Q = W.own, half = Math.atan(Math.hypot(cam.fx, cam.fy)), spare = Math.min(.2, half), fine = Math.round(Math.log2(2 * cam.fy / (view.down * 6)) * 16);
   const wide = 4 * 2 ** Math.max(0, Math.floor(Math.log2(Math.max(len(eye) - planet.R, 1) / 40))), at = eye.map(v => (Math.floor(v / wide) + .5) * wide), slack = wide * .87;
-  if (L.of === W.of && L.many === N && L.fine === fine && at.every((v, i) => v === L.at[i]) && dot(fwd, L.way) > Math.cos(spare)) return;
-  Object.assign(L, { of: W.of, many: N, fine, at, way: fwd.slice() });
+  if (L.of === W.of && L.many === N && L.fine === fine && L.half === half && at.every((v, i) => v === L.at[i]) && dot(fwd, L.way) > Math.cos(spare)) return;
+  Object.assign(L, { of: W.of, many: N, fine, half, at, way: fwd.slice() });
   const lots = FIR_LOTS.length, rows = FIR_ROWS.length, which = new Uint8Array(N), count = new Int32Array(lots * rows), pix = 2 ** (fine / 16), r = len(at) + slack, sight = Math.acos(Math.min((planet.R + Math.max(planet.low || 0, planet.sea ? 0 : -1e9)) / r, 1)) + slack / planet.R;
   for (let i = 0; i < N; i++) {
     const x = P[i * 3] - at[0], y = P[i * 3 + 1] - at[1], z = P[i * 3 + 2] - at[2], h = Q[i * 7], d = Math.sqrt(x * x + y * y + z * z), near = h + slack, far = Math.max(d - .6 * h - slack, .1);
@@ -10954,7 +10958,7 @@ function woodRound(L, eye, fwd) {
     if (h < FIR_LEAST * pix * far) continue;
     // (nor one that is not before the eye, nor would be before it has turned so far that this is gone through again; nor one under the edge of the world)
     if (d > near && Math.acos(clamp((x * fwd[0] + y * fwd[1] + z * fwd[2]) / d, -1, 1)) > half + spare + Math.asin(near / d)) continue;
-    if (far > 60 && (at[0] * P[i * 3] + at[1] * P[i * 3 + 1] + at[2] * P[i * 3 + 2]) < Math.cos(Math.min(sight + Q[i * 7 + 6], Math.PI)) * r * Math.hypot(P[i * 3], P[i * 3 + 1], P[i * 3 + 2])) continue;
+    if (far > 60 && (at[0] * P[i * 3] + at[1] * P[i * 3 + 1] + at[2] * P[i * 3 + 2]) < Math.cos(Math.min(sight + Q[i * 7 + 6], Math.PI)) * len(at) * Math.hypot(P[i * 3], P[i * 3 + 1], P[i * 3 + 2])) continue;
     const small = Math.log2(far * pix / (FIR_FINE * Q[i * 7 + 5])) + .5 * (Q[i * 7 + 2] * .618 % 1) - .29, lot = clamp(Math.floor(small + FIR_HASTE * Math.max(small - 3, 0)), 0, lots - 1), n = clamp(Math.floor(h / 1.25), 4, FIR_ROWS[rows - 1]);
     count[which[i] = lot * rows + FIR_ROWS.findIndex(q => n <= q)]++;
   }
@@ -10979,8 +10983,8 @@ function drawWood(L, eye, fwd, right, up, box = null, gate = [0, 0, 0, 0]) {
   if (box) { gl.enable(gl.SCISSOR_TEST); gl.scissor(Math.floor(box[0] * w) - 4, Math.floor(box[1] * h) - 4, Math.ceil((box[2] - box[0]) * w) + 10, Math.ceil((box[3] - box[1]) * h) + 10); }
   gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); gl.depthMask(true);
   gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-  W.clear = !L.lots.length;
-  if (!W.clear) {
+  W.clear = !L.lots.length && (!box || W.clear);   // (through a door only that part was cleared)
+  if (L.lots.length) {
     const u = W.p.u;
     gl.useProgram(W.p.p);
     gl.uniform1i(u.uNoise, 3);
@@ -14237,7 +14241,7 @@ function kiteSounds(s, dt) {
 //
 // many: how many lines; long: how short and how long, m; near: how close to a light is close enough; pause: how long a run
 // may go without one, s; lamp: how wide a light is at the least, half of it, characters
-const STRUNG = { many: 9, long: [150, 450], near: 2.4, pause: 8, lamp: .42 }, TURNS_ = [0, -.2, .2, -.5, .5].map(a => [a, Math.cos(a), Math.sin(a)]);
+const STRUNG = { many: 9, falls: 13, long: [150, 450], near: 2.4, pause: 8, lamp: .42 }, TURNS_ = [0, -.2, .2, -.5, .5].map(a => [a, Math.cos(a), Math.sin(a)]);
 // (all: the lines; bars: the tune's notes, [which, how many beats])
 const strung = { all: [], bars: [] };
 // (a hundred and fifty metres and more if there are, but the hills of an island are small)
@@ -14444,6 +14448,8 @@ function* seekLines() {
       if (most <= 0) break;
       const thin = way.filter((q, i) => i % 3 === 0);
       if (byAnother(thin)) continue;
+      // (on ice one goes on for ever, and a line over a frozen bay is no run down anything)
+      if (bedAt(way[0]) - Math.min(...way.map(bedAt)) < (first ? 6 : planet.K.label === 'ocean' ? 8 : STRUNG.falls)) continue;
       const run = goesDown(way, 1 / 60), is = worth(run, solid);
       yield;
       if (!is || is.far < atLeast() - 8 || is.v < (first ? 7 : 7.8)) continue;
@@ -14540,6 +14546,7 @@ function lightsNow() {
       if (far < 30) close = true;
       if (far > STRUNG.near || l.out || f.done) return;
       l.out = true; l.since = f.last = time; f.count++;
+      l.go = (me.slide ? me.slide.v : me.go).slice();
       const all = f.lights.length, whole = f.count >= all - 2 && (i === all - 1 || f.count === all);
       sounds(f, whole);
       if (whole) goesUp(f);
@@ -14585,7 +14592,9 @@ function layLines() {
       if (b < .03) return;
       const at = sub(p, cam.pos), z = dot(at, cam.fwd), far = len(at), r = Math.max(.085, z * least * lerp(1.15 - .5 * smooth(70, 220, far), 1, dark));   // (by day more of the near ones, and less of those far off)
       if (z < .3) return;
-      piece(at, r, at, r, coat, 255, 1, b * lerp(.4, 1, dark), SHIP, eye, -1e5);
+      // (close by it is a spark going past and no ball; and one that is caught is gone before it could be seen to have gone out)
+      const near = l.out ? b * .6 : lerp(.35, 1, smooth(.9, 4, far));
+      piece(at, r * near, at, r * near, coat, 255, 1, Math.max(b, l.out ? .8 : 0) * lerp(.7, 1, dark), SHIP, eye, -1e5);
     });
   }
 }
@@ -14593,6 +14602,17 @@ function layLines() {
 function figures(lens_) {
   const eye = norm(cam.pos), high = len(cam.pos) - planet.R, dark = planet.atmo ? smooth(.06, -.14, dot(eye, sunDir())) : 1;
   for (const f of strung.all) {
+    // one that you go through flies apart in sparks, and they come along with you for a moment
+    if (time - f.last < 1) f.lights.forEach((l, i) => {
+      const t = time - l.since;
+      if (!l.out || !l.go || t < 0 || t > .8) return;
+      const [e, g] = levelAt(l.d), ink = mix3([1, .66, .3], planet.signal, .25);
+      for (let k = 0; k < 9; k++) {
+        const a = (k + (i * .37) % 1) * 2.4, wide = (.5 + 1.5 * lot(i * 16 + k, 1)) * (1 - Math.exp(-t * 6)), over = (lot(i * 16 + k, 2) * 1.6 - .3) * (1 - Math.exp(-t * 6)) - 2.2 * t * t;
+        const [x, y, z, far] = onPicture(add(add(l.p, mul(l.go, t * (.75 + .35 * lot(i * 16 + k, 3)))), add(add(mul(e, wide * Math.cos(a)), mul(g, wide * Math.sin(a))), mul(l.d, over))), lens_);
+        if (z > .5) letter(Math.round(x), Math.round(y), far, t < .16 ? '*' : t < .4 ? '+' : '.', ink, (1 - t / .8) * lerp(.85, 1, dark));
+      }
+    });
     const up = time - f.done, shows = Math.max(dark, smooth(45, 25, up));
     if (!f.done || !shows || high > 700 || gapTo(f.mid, eye) > 700 + high) continue;
     f.lights.forEach((l, i) => {
@@ -16858,7 +16878,9 @@ function stampIn(spot) {
       }
     }
   }
-  p.trees = p.trees.filter(t => aside(norm(t.pos), spot.at) * R > 5.5);
+  const under = t => aside(norm(t.pos), spot.at) * R <= 5.5, left = (p.trees.left || []).concat(p.trees.filter(under)).filter(t => matAt(norm(t.pos)) === TREE);
+  p.trees = p.trees.filter(t => !under(t));
+  p.trees.left = left;   // (they are drawn still: woodNow())
   gemsTrod(spot.at, (spot.long + 3) * 1.5 + 18);
 }
 
