@@ -7533,7 +7533,7 @@ function walk(dt) {
       // the slope is judged over a fixed 0.75 m so the limit is the same at any frame rate
       const next = norm(add(here, mul(way, .75))), rise = floorAt(next) - base, wall = Math.min(steepest(to), steepest(next));
       if (rise >= .75 * wall || lowAt(to, base, m.dir) || lowAt(next, base, m.dir)) return null;
-      if (deep(to) && !deep(m.dir) && !(planet.sea === 1 && sleeper && sleeper.pose && sleeper.woke !== null && !sleeper.ending && gapTo(m.dir, sleeper.pose.d) < 80)) { wet = true; return null; }   // (whoever has fallen into deep water makes for the shore)
+      if (deep(to) && !deep(m.dir) && bearsAt(to, base) === null && !(planet.sea === 1 && sleeper && sleeper.pose && sleeper.woke !== null && !sleeper.ending && gapTo(m.dir, sleeper.pose.d) < 80)) { wet = true; return null; }   // (whoever has fallen into deep water makes for the shore)
       // No step goes in under a tree or the ship. Someone already under one (set down there by the ship)
       // walks freely until they are out, or two trees close together would hold them where they stand.
       if (solid.some(([at, reach]) => aside(to, at) < reach && aside(m.dir, at) >= reach)) return null;
@@ -9682,7 +9682,8 @@ function arrive(at) {
   let d = norm([x, y, z]);
   // (a hut may stand there by now, or the link was taken up against its wall: then beside it)
   if (how === 'w') for (const [at, r] of town.solid) if (gapTo(at, d) < r + .5) d = outFrom(at, toward(at, d), r + .55);
-  const walking = how === 'w' && !deep(d);
+  const walking = how === 'w' && (!deep(d) || bearsAt(d, height - EYE + .6) !== null);
+  if (walking) d = besideWonder(d, height - EYE + .6);
   time = clamp(clock, 0, 1e7);
   sky.ahead = clamp(ahead, 0, 1e7);
   if (walking) me.h = height - EYE + .6;
@@ -16279,6 +16280,8 @@ function* layWonder() {
   yield;
   M.done();
   Q.lid = lidOf(M);
+  yield;
+  Q.sides = sidesOf(M);
 }
 // a crystal or a tower of rock that stood there, with the ground under it as it is round about
 function uproot(t) {
@@ -16570,7 +16573,7 @@ WONDERS.frozen = span => {
     },
     // What is heard of it: the wind over its mouth, low, as over a bottle's, and in it higher the narrower it gets; every sound comes back off the walls; and now and then the ice
     // sings, as it does on a lake
-    voice(out) { const near = ac.createGain(), E = pipeEcho(near, .052, .52, 1700); near.connect(hull); return { bands: [1, 2, 3.02].map(k => bandOf('wind', out, { hz: 90 * k, q: 13 })), air: bandOf('wind', out, { type: 'lowpass', hz: 500, q: 0 }), E, near, sings: time + 6 + 10 * Math.random(), gone: E.gone }; },
+    voice(out) { const near = ac.createGain(), E = pipeEcho(near, .052, .52, 1700); near.connect(hull); return { bands: [1, 2, 3.02].map(k => bandOf('wind', out, { hz: 90 * k, q: 13 })), air: bandOf('wind', out, { type: 'lowpass', hz: 500, q: 0 }), E, near, hear: near, sings: time + 6 + 10 * Math.random(), gone: () => { E.gone(); near.disconnect(); } }; },
     sounds(V, [x, y, z], Q, t) {
       const [u, v] = T.uv(x, y), r = R(u), speed = me.slide ? len(me.slide.v) : 0, over = Math.hypot(...[x, y].map((a, i) => a - T.xy(-52, 0)[i]));
       const inn = smooth(-62, 12, u) * smooth(74, 64, u) * smooth(r * 1.6, r * .95, Math.abs(v)) * (z < F(u) + 2.2 * r ? 1 : 0), gust = planet.atmo ? .55 + .45 * Math.sin(time * .43) * Math.sin(time * .19 + 1) : 0, hz = note(1) / 4 * clamp(9 / r, .5, 1.6) ** .6, loud = gust * (.14 * smooth(110, 15, over) + inn * (.24 + .85 * smooth(6, 24, speed)));
@@ -17122,6 +17125,8 @@ WONDERS.ocean = span => {
       if (was && was[1] * y < 0 && Math.abs(y - was[1]) < 12 && x > -26 && x < 26 && z < 33 && fast > 3) { T.passed = { t: time, much: smooth(4, 34, fast) * smooth(-2, 6, 34 - z), n: ((T.passed || { n: -1 }).n + 1) % 8, fresh: true }; T.birds = time; }
       T.was = [x0, y, z];
     },
+    // (what one treads on up there: not the sea that is under it)
+    under: (x, y, h) => (h > 30 ? GRASS : ROCK),
     voice(out) { return { bands: [1, 2.01, 3.03].map(k => bandOf('wind', out, { hz: 80 * k, q: 16 })), fall: bandOf('fall', out, { type: 'lowpass', hz: 2600, q: 0, slow: 1.1 }) }; },
     sounds(V, [x0, y, z], Q, t) {
       const q = T.passed, since = q ? time - q.t : 1e9, much = since >= 0 && since < 6 ? q.much * Math.min(since / .12, 1) * Math.exp(-since / 1.7) : 0, near = smooth(75, 14, Math.hypot(hand * x0 - 0, y, Math.max(z - 14, 0) * .7)), gust = planet.atmo ? .5 + .5 * Math.sin(time * .31) * Math.sin(time * .17 + 2) : 0;
@@ -17978,7 +17983,8 @@ WONDERS.airless = span => {
       const out = [], G = planet.K.g * SLIDE.pull, h = .1;
       let a = .1, v = 26, t = 0, p = null;
       for (; t < 40 && !(a < -Math.PI && broken(a)); t += h) { out.push([a, t]); v = Math.sqrt(Math.max(v * v + 2 * G * r * (Math.cos(a) - Math.cos(a - v * h / r)) + 2 * WHEEL.push[0] * .4 * v * h, 150)); a -= v * h / r; }
-      const at = a => { const z = -Math.cos(a) * (r - .4); return [Math.sin(a) * (r - .4), lean * (z + mid), z]; };
+      // (they hang a metre over where one goes, radially from the world, wonderLine(): up in the top half that would be in the plate, so there the way is taken a metre further in)
+      const at = a => { const q = r - .4 - Math.max(-Math.cos(a), 0), z = -Math.cos(a) * q; return [Math.sin(a) * q, lean * (z + mid), z]; };
       const run = out.map(([a, t]) => { const [x, y, z] = at(a); return { d: placeOn(Q, hand * x, y), h: base + mid + z, t }; });
       let [x, y, z] = at(a), vx = -Math.cos(a) * v, vz = -Math.sin(a) * v;
       for (let i = 0; i < 50; i++) { x += vx * h; z += vz * h; vz -= G * h; t += h; const d = placeOn(Q, hand * x, y); if (base + mid + z < heightAt(d) + .5) break; run.push({ d, h: base + mid + z, t }); }
@@ -18220,8 +18226,23 @@ function leavesHollow(s) {
   const bed = bedAt(m.dir);
   if (m.h < bed + .05) { m.h = bed; s.on = true; s.n = facesHere(m.dir); } else if (s.on && m.h > bed + .3) { s.on = false; s.air = 0; s.hopped = false; }
 }
+// A link may have been taken where something solid stands now (from before it did): then whoever opens it is put down at the nearest place beside that. d: where the link says; h: the height of the feet
+function besideWonder(d, h) {
+  const held = q => { if (!nearWonder(q)) return false; const z = bearsAt(q, h) ?? heightAt(q), [x, y] = liesOn(planet.wonder, q); return lidsAt(x, y).some(([lo, hi]) => lo < z + 1.2 && hi > z + .8); };
+  if (!held(d)) return d;
+  const e = levelAt(d)[0];
+  for (let m = .5; m < 40; m += .5) for (let k = 0; k < 16; k++) { const q = outFrom(d, veer(e, d, k * Math.PI / 8), m); if (!held(q) && !deep(q)) return q; }
+  return d;
+}
 // whether it keeps d, and m metres round it, for itself: nothing is put down there, no herd grazes there and no line of lights goes through
 function keptBy(d, m = 0) { const Q = planet.wonder; if (!Q || dot(d, Q.d) < Math.cos((Q.r + m) / planet.R)) return false; const [x, y] = liesOn(Q, d); return Q.T.keeps(x, y, m); }
+// Whether a giant who went round the point mid from D would walk through it (itsRound())
+function roundMeets(D, mid) {
+  if (!planet.wonder) return false;
+  const turns = cross(mid, D), lies = dot(mid, D), n = Math.ceil(2 * Math.PI * planet.R * len(turns) / 6);
+  for (let i = 0; i < n; i++) { const a = i / n * 2 * Math.PI, c = Math.cos(a); if (keptBy(norm(add(add(mul(D, c), mul(turns, Math.sin(a))), mul(mid, lies * (1 - c)))), 14)) return true; }
+  return false;
+}
 // Whether anything of it stands in the way there of a beast, or of whoever rides one: no higher over the ground than such a one is, and more than it steps over. And whether a beast keeps away: where one can go
 // about under it (free) only from that, and elsewhere from all of it
 function barsBeast(d) {
@@ -18232,6 +18253,59 @@ function barsBeast(d) {
 const keepsOff = d => (planet.wonder && planet.wonder.T.free ? barsBeast(d) : keptBy(d));
 // How fast the air rises at p because of it, m/s (airRises())
 function wonderAir(p) { const Q = planet.wonder; return Q && Q.T.air && dot(norm(p), Q.d) > Q.cos ? Q.T.air(liesOn(Q, p)) : 0; }
+// Nor does the eye come so near a side of it that the picture, which begins a hand's breadth before it, would cut that open and show what is behind. Where one is stopped goes by
+// squares of LID, which is not near enough for this: here it is the sides as they are drawn. sidesOf(): which of them lie over each square of so many metres, and round it
+const EYE_OFF = .36, PLOT = 2;
+function sidesOf(M) {
+  const P = M.at, T = M.tri, L = planet.wonder.lid, last = planet.wonder.mesh.cast, light = new Set(M.loose), nx = Math.ceil(L.nx * LID / PLOT) + 2, ny = Math.ceil(L.ny * LID / PLOT) + 2, from = new Int32Array(nx * ny + 1);
+  const each = fn => {
+    for (let t = 0; t < last; t += 3) {
+      if (light.has(t)) continue;
+      const a = P[T[t]], b = P[T[t + 1]], c = P[T[t + 2]], to = (v, o, n) => clamp(Math.floor((v - o) / PLOT) + 1, 0, n - 1);
+      const i0 = to(Math.min(a.x, b.x, c.x) - 1, L.x0, nx), i1 = to(Math.max(a.x, b.x, c.x) + 1, L.x0, nx), j1 = to(Math.max(a.y, b.y, c.y) + 1, L.y0, ny);
+      for (let j = to(Math.min(a.y, b.y, c.y) - 1, L.y0, ny); j <= j1; j++) for (let i = i0; i <= i1; i++) fn(j * nx + i, t);
+    }
+  };
+  each(k => { from[k + 1]++; });
+  for (let k = 0; k < nx * ny; k++) from[k + 1] += from[k];
+  const at = from.slice(), all = new Int32Array(from[nx * ny]);
+  each((k, t) => { all[at[k]++] = t; });
+  return { nx, ny, from, all, out: outward(P, T, last) };
+}
+// which way the outside is: 1 if the corners of a side go round it leftward seen from there
+function outward(P, T, last) { let sum = 0; for (let t = 0; t < last; t += 3) sum += dot(P[T[t]].w, cross(P[T[t + 1]].w, P[T[t + 2]].w)); return sum < 0 ? -1 : 1; }
+// the place of the three-cornered side a, b, c that is nearest to p
+function nearestOn(p, a, b, c) {
+  const u = sub(b, a), v = sub(c, a), w = sub(p, a), d1 = dot(u, w), d2 = dot(v, w);
+  if (d1 <= 0 && d2 <= 0) return a;
+  const d3 = d1 - dot(u, u), d4 = d2 - dot(u, v), d5 = d1 - dot(u, v), d6 = d2 - dot(v, v);
+  if (d3 >= 0 && d4 <= d3) return b;
+  if (d6 >= 0 && d5 <= d6) return c;
+  const z = d1 * d4 - d3 * d2, y = d5 * d2 - d1 * d6, x = d3 * d6 - d5 * d4;
+  if (z <= 0 && d1 >= 0 && d3 <= 0) return add(a, mul(u, d1 / (d1 - d3)));
+  if (y <= 0 && d2 >= 0 && d6 <= 0) return add(a, mul(v, d2 / (d2 - d6)));
+  if (x <= 0 && d4 >= d3 && d5 >= d6) return add(b, mul(sub(c, b), (d4 - d3) / (d4 - d3 + d5 - d6)));
+  return add(a, add(mul(u, y / (x + y + z)), mul(v, z / (x + y + z))));
+}
+function offSides(p) {
+  const Q = planet.wonder, S = Q.sides, L = Q.lid, { mid, at, tri } = Q.mesh, corner = t => { const k = tri[t] * POINT; return [at[k], at[k + 1], at[k + 2]]; };
+  // (out of a corner between two of them it is a few goes)
+  for (let n = 0; n < 4; n++) {
+    const [x, y] = liesOn(Q, p), i = Math.floor((x - L.x0) / PLOT) + 1, j = Math.floor((y - L.y0) / PLOT) + 1, k = j * S.nx + i, e = sub(p, mid);
+    if (i < 0 || j < 0 || i >= S.nx || j >= S.ny) return p;
+    let far = 1, near = null, face = null, off = 0;
+    for (let q = S.from[k]; q < S.from[k + 1]; q++) {
+      const t = S.all[q], a = corner(t), b = corner(t + 1), c = corner(t + 2), o = nearestOn(e, a, b, c), v = sub(e, o), m = len(v);
+      if (m > far + 1e-4) continue;
+      const f = mul(norm(cross(sub(b, a), sub(c, a))), S.out), d = dot(v, f);
+      // (where two of them meet, it is before or behind them as it is to the one that looks at it the more squarely)
+      if (m < far - 1e-4 || Math.abs(d) > Math.abs(off)) { far = Math.min(m, far); near = o; face = f; off = d; }
+    }
+    if (!near || off >= 0 && far >= EYE_OFF - .001 || off < 0 && off > -.5 * far) return p;
+    p = add(add(mid, near), off >= 0 && far > .01 ? mul(sub(e, near), EYE_OFF / far) : mul(face, EYE_OFF));
+  }
+  return p;
+}
 // A frame of it: the eye is kept out of it, and once you have been there it is on the chart
 function wonderStep(dt) {
   const Q = planet.wonder;
@@ -18243,7 +18317,12 @@ function wonderStep(dt) {
   const on = Q.far < Q.r + 24 && mode === 'walk' && !me.slide && !me.mount, up = on && me.vr === 0 && Q.trod !== undefined ? me.h - Q.trod - .12 : 0;
   if (up > .1 && up < 1.2) { const by = mul(me.dir, -up); me.off = add(me.off, by); cam.pos = add(cam.pos, by); }
   Q.trod = on ? me.h : undefined;
-  if (Q.far < Q.r + 30 && !(me.slide && me.slide.rolls)) { const hit = outOf(cam.pos, .35); if (hit) cam.pos = hit[0]; }
+  if (Q.far < Q.r + 30 && !(me.slide && me.slide.rolls)) {
+    // (on foot the body goes with the eye, or it would be further in the wall at every step and the eye would have to be fetched from there)
+    const p = cam.pos, hit = mode === 'walk' ? null : outOf(p, .35);
+    cam.pos = offSides(hit ? hit[0] : p);
+    if (mode === 'walk' && !me.hang && cam.pos !== p) { const by = sub(cam.pos, p), up = norm(p); me.dir = norm(add(mul(me.dir, planet.R + me.h), sub(by, mul(up, dot(by, up))))); }
+  }
   if (Q.far < Q.r + 24) { dry.o = liesOn(Q, cam.pos); dry.a = axesAt(Q, dry.o[0], dry.o[1]); }
   // (whoever jumps up under what hangs there has it on his head, and comes down again)
   if (mode === 'walk' && !me.slide && me.vr > 0 && nearWonder(me.dir)) { const [x, y] = liesOn(Q, me.dir), roof = lidsAt(x, y).find(([lo, hi]) => lo < me.h + 1.95 && lo > me.h + .9 && hi > me.h + 1.4); if (roof) { me.h = Math.max(roof[0] - 1.95, floorAt(me.dir)); me.vr = -.01; } }
@@ -18290,18 +18369,27 @@ const wonderWas = record => /\|left=[-\w]*\.w/.test(typeof record === 'string' ?
 let wonderVoice = null;
 function wonderSounds() {
   const Q = planet.wonder, T = Q.T, on = ac && ac.state === 'running' && document.hasFocus() && Q.far < 420;
-  if (wonderVoice && (wonderVoice.of !== Q || wonderVoice.ac !== ac)) { wonderVoice.out.gain.setTargetAtTime(0, wonderVoice.ac.currentTime, .3); const old = wonderVoice; setTimeout(() => { old.out.disconnect(); if (old.gone) old.gone(); }, 2500); wonderVoice = null; }
+  if (wonderVoice && (wonderVoice.of !== Q || wonderVoice.ac !== ac)) hushWonder();
   if (!T.voice) return;
   if (!wonderVoice) { if (!on) return; const out = ac.createGain(); out.connect(outside); wonderVoice = { of: Q, ac, out, ...T.voice(out) }; }
   for (const g of [wonderVoice.out, wonderVoice.hear]) if (g) g.gain.setTargetAtTime(on ? 1 : 0, ac.currentTime, .3);   // (hear: what comes up through one's boots, where there is no air)
   if (on) T.sounds(wonderVoice, liesOn(Q, cam.pos), Q, ac.currentTime);
+}
+// And let go of, with whatever in it goes round and round: also when the world is left or nobody is listening (lull()), or it would sound on where none of it is
+function hushWonder() {
+  const V = wonderVoice;
+  if (!V) return;
+  wonderVoice = null;
+  for (const g of [V.out, V.hear]) if (g) g.gain.setTargetAtTime(0, V.ac.currentTime, .3);
+  setTimeout(() => { V.out.disconnect(); if (V.gone) V.gone(); for (const b of Object.values(V).flat()) if (b && b.end) b.end(); }, 2500);
 }
 // (a band of what goes on and on, and how loud: steady() plays the recording into it)
 function bandOf(name, to, { type = 'bandpass', hz = 300, q = 1, pace = .5, slow = 1 } = {}) {
   const f = ac.createBiquadFilter(), g = ac.createGain();
   f.type = type; f.frequency.value = hz; f.Q.value = q; g.gain.value = 0;
   const into = ac.createGain(); into.connect(f).connect(g).connect(to); steady(name, into, pace, slow);
-  return { f, g, set(vol, hz_, t = ac.currentTime, lag = .15) { g.gain.setTargetAtTime(vol, t, lag); if (hz_) f.frequency.setTargetAtTime(hz_, t, lag); } };
+  const end = () => { const b = beds.get(into); if (b) { b[3].forEach(q => q.stop()); beds.delete(into); } };
+  return { f, g, end, set(vol, hz_, t = ac.currentTime, lag = .15) { g.gain.setTargetAtTime(vol, t, lag); if (hz_) f.frequency.setTargetAtTime(hz_, t, lag); } };
 }
 // what sounds in there again a moment later, and that again: an echo so long, s, of all that is heard outside, into `to`
 function pipeEcho(to, long, back = .5, hz = 1500) {
@@ -18468,7 +18556,7 @@ const FINDS_ROOM = {
   // the one that is lost to sight soonest and leads to the most.)
   *lamps(S, G) {
     const { p, off } = G, near = (d, m) => !off(d, S.at, m), brooks = (p.streams || []).flatMap(T => T.at).filter(q => near(q.d, 390)), doors = G.list.filter(q => q.what === 'door' && near(q.d, 380)), goals = [...doors.map(q => [q.d, 5, 7]), ...p.beacons.filter(b => near(b.dir, 380)).map(b => [b.dir, 3.5, 15])], stay = [...p.beacons.map(b => [b.dir, 11]), ...p.finds.map(f => [norm(f.pos), 12]), ...G.list.flatMap(q => (q.at ? q.at.map(o => [o.d, 24]) : [[q.d, 5]]))].filter(([d]) => near(d, 400));
-    const ok = d => { const m = matAt(d); return m !== TREE && m !== CRYSTAL && m !== SPIRE && m !== LAVA && heightAt(d) > G.dry && stay.every(([q, m]) => off(q, d, m)) && brooks.every(q => off(q.d, d, q.half + 1.6)); };
+    const ok = d => { const m = matAt(d); return m !== TREE && m !== CRYSTAL && m !== SPIRE && m !== LAVA && heightAt(d) > G.dry && stay.every(([q, m]) => off(q, d, m)) && brooks.every(q => off(q.d, d, q.half + 1.6)) && !keptBy(d, 2); };
     let best = null;
     for (let t = 0; t < 12 && !(best && best.score > 7.5); t++) {
       yield;
@@ -20120,7 +20208,7 @@ function bedDown() {
 // fewest steep places on it, and nothing there to be found under its feet
 function itsRound(signal) {
   const R = planet.R, D = signal.dir, e = levelAt(D)[0], things = [...planet.finds.map(f => norm(f.pos)), ...planet.beacons.filter(b => b !== signal).map(b => b.dir)];
-  let best = null;
+  let best = null, spare = null;
   for (const far of [90, 130, 180, 240]) for (let k = 0; k < 24; k++) for (const way of [1, -1]) {
     const mid = mul(outFrom(D, veer(e, D, k * Math.PI / 12), far), way), turns = cross(mid, D), wide = len(turns), lies = dot(mid, D), n = Math.ceil(2 * Math.PI * R * wide / 9);
     let cost = 0, was = null;
@@ -20131,8 +20219,9 @@ function itsRound(signal) {
       was = h;
     }
     cost = cost / n - far * .0004;
-    if (!best || cost < best.cost) best = { cost, mid };
+    if (!best || cost < best.cost) { if (!roundMeets(D, mid)) best = { cost, mid }; else spare = spare || { mid }; }
   }
+  best = best || spare;
   return sleeperAt(D, norm(cross(best.mid, D)), signal, best.mid);
 }
 
@@ -21774,6 +21863,8 @@ function* wayOver(S, from, to) {
   // (how high the land stands about it, where its arms would be in it)
   const walls = c => { if (top[c] > -1e8) return top[c]; const x = c & 63, y = c >> 6 & 63; if (x < 1 || x > 62 || y < 1 || y > 62) return top[c] = highOf(c); let h = highOf(c); for (const k of by) h = Math.max(h, highOf(c + k)); return top[c] = h; };
   for (const [d, m] of goesRound(S)) if (m > 2.6) { const [e, g] = levelAt(d), r = m + 11; for (let x = -r; x <= r; x += 7) for (let y = -r; y <= r; y += 7) { const far = Math.hypot(x, y), c = walkCell(norm(add(mul(d, R), add(mul(e, x), mul(g, y))))); if (far < r) more[c] = Math.max(more[c], 60 * smooth(r, m, far)); } }
+  // (nor through the one great thing: wide enough of it for its arms)
+  if (planet.wonder) { const { d, r } = planet.wonder, [e, g] = levelAt(d), far = r + 22; for (let x = -far; x <= far; x += 6, yield) for (let y = -far; y <= far; y += 6) { const q = norm(add(mul(d, R), add(mul(e, x), mul(g, y)))); if (keptBy(q, 20)) more[walkCell(q)] = 60; } }
   yield;
   const c0 = walkCell(from), c1 = walkCell(to), left = c => R * Math.acos(clamp(dot(at(c), to), -1, 1)), put = (c, f) => { const b = Math.floor(f / 6); (rows[b] || (rows[b] = [])).push(c); };
   cost[c0] = 0; put(c0, left(c0));
@@ -21807,7 +21898,7 @@ function standsBy(S, b, from) {
   for (const m of [44, 50, 57, 66, 78]) for (let k = -8; k < 8; k++) {
     const a = k * Math.PI / 8, d = outFrom(b.dir, veer(way, b.dir, a), m), f = toward(d, b.dir), h = [bedAt(d)];
     for (const r of [9, 18, 27]) for (let i = 0; i < 9; i++) h.push(bedAt(outFrom(d, veer(f, d, i * .698), r)));
-    const low = Math.min(...h), hand = heightAt(outFrom(d, f, 24)), c = Math.max(...h) - low + .16 * m + 8 * Math.abs(a) + (p.sea && low < .8 ? 9 + 2 * clamp(-low, 0, 8) : 0) + (p.sea && hand < .4 ? 5 : 0) + .4 * Math.max(Math.abs(hand - h[0]) - 2, 0) + keep.reduce((s, [q, w]) => s + (gapTo(q, d) < reach + w ? 9 : 0), 0);
+    const low = Math.min(...h), hand = heightAt(outFrom(d, f, 24)), c = Math.max(...h) - low + .16 * m + 8 * Math.abs(a) + (p.sea && low < .8 ? 9 + 2 * clamp(-low, 0, 8) : 0) + (p.sea && hand < .4 ? 5 : 0) + .4 * Math.max(Math.abs(hand - h[0]) - 2, 0) + keep.reduce((s, [q, w]) => s + (gapTo(q, d) < reach + w ? 9 : 0), 0) + (keptBy(d, reach) ? 40 : 0);
     if (!best || c < best.c) best = { c, d, b, face: b.dir };
   }
   return best;
@@ -23297,6 +23388,7 @@ function ease(p, v, t, k) {
 // wind's with them when the page is no longer the one looked at, or its picture is lost.
 function lull(all) {
   if (!ac) return;
+  hushWonder();
   for (const g of [place.note, place.firs, place.veins, drive.out, ...(all ? [hum] : [])]) ease(g.gain, 0, ac.currentTime, .3);
   for (const g of [surf.level, ...(radio.ac === ac ? [radio.g, radio.w, radio.dread] : []), ...(all ? [wind] : []), ...(voiced ? [voiced.g] : []), ...(falling ? [falling.g] : []), ...(reeds && reeds.ac === ac ? [reeds.out] : []), ...(scraped ? [scraped.a.g, scraped.b.g] : [])]) g.gain.setTargetAtTime(0, ac.currentTime, .3);
 }
