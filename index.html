@@ -20320,7 +20320,7 @@ function itsHour(dt) {
   // (all read, the day draws to its end once more, and the sun goes as it lies down)
   if (S.yours && !S.sets) { S.sets = true; S.hour = null; }
   // (as you take hold of it, down where you do not see the sun, the night goes by, to the side where it rises)
-  if (me.hang && S.sets && !planet.visit) { S.sets = false; S.hour = null; }
+  if (me.hang && S.sets && !planet.visit && !S.yours) { S.sets = false; S.hour = null; }
   const goal = S.yours ? lerp(HOUR.waits + .04, -.17, S.ending ? smooth(0, 26, time - S.ending.at) : 0) : S.woke === null || time < S.woke ? HOUR.waits : lerp(HOUR.waits, HOUR.walks, smooth(2, 30, time - S.woke)), now = skyTime();
   if (!S.hour || Math.abs(time - S.hour.at) > .3) {
     const high = t => Math.asin(clamp(dot(S.pose.d, sunDir(t)), -1, 1));
@@ -20780,6 +20780,8 @@ function takesStep(S, dt) {
     if (!Y.lend) Y.lift = 0;
     if (low && mode === 'walk' && gapTo(me.dir, S.d) < 60 && !(t < Y.aims)) { const to = reachTo(S, me.dir); Y.aims = t + 1.2; if (!S.bowAt || !Y.lend) S.bowAt = to; else if (gapTo(norm(S.bowAt), norm(to)) > 6) Y.bowTo = to; }
   } else if (!Y.still) return;   // (it comes to a stand first)
+  // (whoever has meanwhile got off it by himself, or leapt, or caught hold by hand, or gone off, is let be)
+  else if (me.hang && me.hang.air || (W.step || W.runs && me.hang ? !me.hang || W.runs && !me.hang.borne : W.way > 0 && (mode !== 'walk' || me.mount || gapTo(me.dir, S.d) > 70))) ends();
   else if (W.way > 0) {
     if (W.runs) {
       if (me.hang) { if (t - W.since > me.hang.borne.takes) { me.hang.borne = null; me.hang.hold = W.to; Y.low = false; Y.up = true; ends(); } return; }
@@ -20915,7 +20917,7 @@ function minds(S, dt) {
   if (Y.since > t) Y.since = t - 9;   // (the clock was set back)
   if (Y.alone && (me.hang || foot && far < 80)) { Y.alone = false; is(Y.mind, { low: true }); }
   if (far < Y.gap) { Y.gap = far; Y.came = t; }   // (how near you have come to it, and when)
-  if (Y.read !== signals) {
+  if (Y.read !== signals && S.signal.got) {   // (by a link, with its own light still to be read, it stays where it is)
     Y.read = signals; Y.met = false;
     if (surveyed()) is('rests', { low: false, work: null });
     else { const from = leads.of === planet ? leads.from : S.d, b = planet.beacons.filter(b => !b.got && !b.dark).sort((a, c) => dot(c.dir, from) - dot(a.dir, from))[0]; if (!Y.to || Y.to.b !== b) { is(Y.alone ? 'waits' : 'looks', { to: { b }, route: null }); Y.work = findsWay(S, b); if (!Y.alone) groan(S.pose.head, .13, 3); } }
@@ -20937,6 +20939,7 @@ function minds(S, dt) {
   }
   // All read: to where it can lie, on its way or at the end of it, and down
   else if (Y.mind === 'rests') {
+    if (!Y.takes) Y.low = false;   // (let down on the way, it does not stay bent for that)
     if (!Y.lair) { Y.lair = lairOf(S); Object.assign(Y, { to: { b: Y.lair, d: Y.lair.dir }, route: [Y.lair.dir], at: 0, there: gapTo(Y.lair.dir, S.d) < 8 }); keep(); }
     if (Y.still && Y.there && !Y.takes && !Y.bend && t - Y.since > 3) { liesDown(S); return; }
   }
@@ -21028,7 +21031,8 @@ function isAbout(seed, at) {
   const was = typeof kept[seed] === 'string' ? kept[seed].split('|')[0].split('.') : [], link = String(at || '').split('&')[1];
   if (dream.never || hillFrom(was[4]) || planet.quiet) return null;
   const [own, ...place] = link ? link.split('_') : [was[6], was[7]], P = placeOfIt(place.join('_'));
-  return P && /^\d$/.test(own || '') ? { own: +own, P } : null;
+  const far = P ? Math.hypot(P[0], P[1], P[2]) : 0;   // (a place that is no place, or a heading that is no number: none)
+  return far > 1 && far < 1e6 && Number.isFinite(P[3]) && /^\d$/.test(own || '') ? { own: +own, P } : null;
 }
 const withIt = () => { const S = sleeper; return S && S.yours && dream.on && !S.ending && !planet.visit && dot(S.d, cam.pos) > 0 ? `&with=${planet.beacons.indexOf(S.signal)}_${itsPlace(S)}` : ''; };
 const placeIn = q => q.get('at') && q.get('at') + (q.get('with') ? `&${q.get('with')}` : '');
@@ -21037,9 +21041,9 @@ function standsAgain({ own, P: [x, y, z, a, low] }) {
   if (!planet.beacons[own]) return;
   const p = planet, d = norm([x, y, z]), [e, g] = levelAt(d), f = add(mul(e, Math.cos(a * Math.PI / 180)), mul(g, Math.sin(a * Math.PI / 180))), S = sleeper = Object.assign(sleeperAt(d, f, p.beacons[own]), { world: p.seed, wakes: time, sets: false, done: WAKING.length }), many = S.kind.gait.legs.length, T = 4 * many;
   S.woke = time - 99; S.trod = T;
-  isYours(S, T, Object.fromEntries(Array.from({ length: 2 * many + 6 }, (_, i) => [T - 2 * many + i, { d, f, v: 0, w: 0 }])), { still: true, mind: 'waits', alone: true, bend: low, low: !!low, dawns: null, goes: 0 });
+  isYours(S, T, Object.fromEntries(Array.from({ length: 2 * many + 6 }, (_, i) => [T - 2 * many + i, { d, f, v: 0, w: 0 }])), { still: true, mind: 'waits', to: { b: {} }, alone: true, bend: low, low: !!low, dawns: null, goes: 0 });
   for (let n = T - 2 * many + 1; n <= T; n++) { setsFoot(S, n); S.spots.get(n).dug = true; }
-  S.pose = poseOf(S, 99);
+  S.pose = poseOf(S, 99); S.over = S.pose.top;   // (it may be drawn before it has made a step)
 }
 
 // ---- the quiet world
