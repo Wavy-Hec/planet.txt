@@ -14637,7 +14637,8 @@ function flies(b, want, turns, dt, most = .95) {
   b.rolls = (b.bank - was) / dt;
   const push = clamp(clamp(len(flat) * Math.max(Math.cos(a), .4), 8.2, 28) - b.v, -2.3 * dt, 2.9 * dt);
   b.v += push; b.pushes = lerp(b.pushes || 0, push / dt, 1 - Math.exp(-dt * 4));
-  b.rise += clamp(clamp(rise, -14, 4.4) - b.rise, -6 * dt, 5 * dt);
+  const zoom = .6 * Math.max(b.v - 13, 0);   // (going fast, they can turn some of it into height)
+  b.rise += clamp(clamp(rise, -14, 4.4 + zoom) - b.rise, -6 * dt, (5 + zoom) * dt);
   b.turns = G * Math.tan(b.bank) / b.v;
   b.way = veer(b.way, up, b.turns * dt);
   b.p = add(b.p, add(mul(b.way, b.v * dt), mul(up, b.rise * dt)));
@@ -14652,7 +14653,8 @@ function feelsAir(b, dt) {
 const crestAt = (d, level = 2) => { const [f, u, v] = cubeUV(d), size = TB << level, n = S / size; return planet.tops[level][f][(clamp(Math.floor((v + .5) / size), 0, n - 1) * n + clamp(Math.floor((u + .5) / size), 0, n - 1)) * 2]; };
 // how high over the datum one has to be who goes that way from d; and by a hill that has got up a good deal higher
 function clears(d, way, room) {
-  const S = sleeper, low = Math.max(crestAt(d), crestAt(outFrom(d, way, 15)), crestAt(outFrom(d, way, 30))) + room;
+  // (and further on, less what there is time to climb on the way there)
+  const S = sleeper, low = Math.max(crestAt(d), crestAt(outFrom(d, way, 15)), crestAt(outFrom(d, way, 30)), crestAt(outFrom(d, way, 50)) - 6, crestAt(outFrom(d, way, 75)) - 14) + room;
   return S && S.pose && dream.on && !S.still && dot(S.pose.d, d) > 0 ? Math.max(low, landAt(S.pose.d) + 118 * smooth(150, 75, gapTo(S.pose.d, d))) : low;
 }
 
@@ -14900,6 +14902,8 @@ function together(dt) {
   for (const b of all) {
     const high = len(b.p) - R, low = clears(b.d, b.way, 10), rise = dot(b.want, b.d);
     if (high < low) b.want = add(b.want, mul(b.d, Math.max((low - high) * .8 - Math.max(rise, 0), 0)));
+    // (and however you dive, they come down no faster than they can pull out of)
+    b.want = add(b.want, mul(b.d, Math.max(-Math.sqrt(6 * Math.max(high - low + 7, 0)) - dot(b.want, b.d), 0)));
     feelsAir(b, dt);
     flies(b, b.want, b.turning, dt);
     beating(b, dt);
@@ -15108,9 +15112,9 @@ const theirHour = () => { const s = dot(norm(cam.pos), sunDir()); return s > -.0
 function meets() {
   const S = skein, Y = S.you, first = !(opts.taught & 128);
   if (!Y.on || time - Y.since < 1 || time - S.last < 45 && time >= S.last || shower.now > .25 || snow.now > .6) return;
-  const W = S.roads[S.on], near = goesNow(W) > .6 ? len(sub(onRoad(W, skyTime()), cam.pos)) : 1e9;
-  if (near < (Y.over < 42 ? 170 : first ? 600 : 210) && Y.over > 10) return turnsToYou();
-  if (Y.over > (Y.lit ? 14 : 42) && (first ? dot(Y.d, sunDir()) > -.06 || theirHour() : theirHour() && lot_(Math.floor(Y.since)) < .45 && !(time - S.last < 230))) comesAcross();
+  const W = S.roads[S.on], is = goesNow(W), near = is > .02 ? len(sub(onRoad(W, skyTime()), cam.pos)) : 1e9;
+  if (is > .6 && near < (Y.over < 42 ? 170 : first ? 600 : 210) && Y.over > 10) return turnsToYou();
+  if (Y.over > (Y.lit ? 14 : 42) && (first ? dot(Y.d, sunDir()) > -.06 || theirHour() : theirHour() && lot_(Math.floor(Y.since)) < .45 && !(time - S.last < 230))) near < SIGHT ? turnsToYou() : comesAcross();
 }
 // Where they pass low over the land, whatever eats there lifts its head
 function lookUp() {
@@ -15137,9 +15141,9 @@ function skeinStep(dt) {
   if (!S.K || mode === 'title' || mode === 'loading' || foggy()) { S.how = 'road'; return; }
   if (!(dt > 0)) return;
   sees_(dt);
-  S.shows = S.how === 'road' ? 1 : Math.min(S.shows + dt / 2.5, 1);
+  if (S.how !== 'road') S.shows = Math.min(S.shows + dt / 2.5, 1);
   if (S.how === 'road') {
-    nearest(); meets();
+    nearest(); S.shows = goesNow(S.roads[S.on]); meets();
     // (and before the ship they scatter)
     if (mode === 'fly' && S.shows > .5 && S.roads[S.on] && len(ship.vel) > 9 && len(sub(S.birds[0].p, cam.pos)) < 130) { turnsToYou(); goesOn(); }
     if (S.how === 'road') { if (S.roads[S.on]) { if (gapTo(S.birds[0].d, norm(cam.pos)) < 160) lookUp(); skeinSounds(); } return; }
@@ -15157,7 +15161,7 @@ function skeinStep(dt) {
   const far = Math.min(...S.birds.map(b => len(sub(b.p, cam.pos))));
   S.joins = Y.on && far < 55 && dot(Y.way, S.lead.way) > .5 && time - S.since > 4 ? S.joins + dt : 0;
   if (S.joins > 1.2) { S.aim = S.lead.way; joinsYou(); }
-  else if (far > SIGHT || time - S.since > 200) { nearest(); if (far > SIGHT * 1.5 || !goesNow(S.roads[S.on]) || len(sub(onRoad(S.roads[S.on], skyTime()), cam.pos)) > SIGHT) S.how = 'road'; }
+  else if (far > SIGHT && S.roads.every(W => goesNow(W) < .02 || len(sub(onRoad(W, skyTime()), cam.pos)) > SIGHT)) S.how = 'road';
 }
 // which of the roads runs nearest to you now
 function nearest() {
