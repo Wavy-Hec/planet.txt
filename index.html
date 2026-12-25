@@ -6499,7 +6499,8 @@ const ui = { note: '', msg: '', until: 0, minor: false, held: null, help: false,
 // What has been found is kept in the browser, by seed, so a planet you come back to is as you left it:
 // one character for each signal, a dot, one for each of the other things, a dot and whether you have stood
 // in its landform, a dot and the order its signals were read in (one figure each, '-' where that is not
-// known), a dot and where its giant lies (hillCode()), a dot and when it lay down there, in seconds; then the world's
+// known), a dot and where its giant lies (hillCode()), a dot and when it lay down there, in seconds, a dot and which signal is the giant's own, where that
+// was not the last, and while it is about, a dot and where it stands (itsRest()); then the world's
 // name, its kind and the time of the last find, which is what the journal lists.
 // Where the browser gives no storage (a private window) nothing is kept.
 const kept = Object.create(null);
@@ -6516,11 +6517,11 @@ recall();
 function keep() {
   if (planet.visit) return;   // (wakeVisit())
   recall();   // another tab may have found something since, on another planet or on this one
-  const [sig = '', fnd = '', stood = '', , lay = '', since = ''] = typeof kept[planet.seed] === 'string' ? kept[planet.seed].split('|')[0].split('.') : [];
+  const [sig = '', fnd = '', stood = '', , lay = '', since = '', own = '', its = ''] = typeof kept[planet.seed] === 'string' ? kept[planet.seed].split('|')[0].split('.') : [], rest = itsRest(lay, since, own, its);
   const marks = (list, old) => list.map((x, i) => (x.got || old[i] === '1' ? 1 : 0)).join('');
   // (signals read in another tab meanwhile were read when this one cannot say)
   const read = marks(planet.beacons, sig), n = read.split('1').length - 1, order = planet.order.length === n ? planet.order : Array(n).fill(null);
-  kept[planet.seed] = [`${read}.${marks(planet.finds, fnd)}.${planet.mark.got || stood === '1' ? 1 : 0}.${order.map(i => (i === null ? '-' : i)).join('')}${planet.hill ? `.${hillCode(planet.hill)}.${planet.since}` : lay ? `.${lay}${since && `.${since}`}` : ''}`,
+  kept[planet.seed] = [`${read}.${marks(planet.finds, fnd)}.${planet.mark.got || stood === '1' ? 1 : 0}.${order.map(i => (i === null ? '-' : i)).join('')}${rest}`,
     planet.words ? planet.words.name : planet.name, planet.K.label, Math.floor(Date.now() / 1000), ...linesDone(kept[planet.seed])].join('|') + leftBehind();
   try { localStorage.setItem('planet.txt', JSON.stringify(kept)); } catch (e) { /* no storage */ }
 }
@@ -7375,7 +7376,7 @@ function fly(dt) {
   // And whoever has never yet set foot on a world, and has stopped somewhere up there away from any signal, is not left hanging: it goes on with him from any height
   // (once there has been a hand on the helm: a view that was sent to him stays as it was sent)
   const lost = !(opts.taught & 4) && s.idle > 4 && s.idle < time - s.since - 1 && len(s.vel) < 3 && !planet.beacons.some(b => !b.got && len(sub(s.pos, b.base)) < 60);
-  if ((lost || s.cruise && s.idle > 1.6 && alt < 120) && !s.guide && !(s.setting > 0) && signals < planet.beacons.length && !foggy() && (!sleeper || sleeper.woke === null && (dream.on || dream.never))) s.guide = wayDown(s.pos);
+  if ((lost || s.cruise && s.idle > 1.6 && alt < 120) && !s.guide && !(s.setting > 0) && signals < planet.beacons.length && !foggy() && (!sleeper || sleeper.yours || sleeper.woke === null && (dream.on || dream.never))) s.guide = wayDown(s.pos);
   // out in the dark, with the planet out of the picture and nobody at the helm, the nose comes back to it
   if (!s.guide && s.idle > 2.5 && alt > planet.R * .7 && dive < Math.cos(Math.asin(planet.R / len(s.pos)) + .5)) s.fwd = steer(s, s.fwd, mul(out, -1), .5, dt);
   const push = s.setting > 0 ? [0, 0, 0] : s.guide ? ahead : add(add(ahead, mul(right, held('d') - held('a') + stick.x)), mul(s.up, held(' ') - held('c')));
@@ -7675,7 +7676,7 @@ function facts(at = () => null) {
   return list.map((line, k) => (typeof line === 'function' ? line(k) : line));
 }
 // where the k-th signal read stands, where that is known
-const readAt = k => { const i = planet.order[k]; return i === null || i === undefined ? null : planet.beacons[i].dir; };
+const readAt = k => { const i = planet.order[k]; return i === null || i === undefined ? null : planet.beacons[i].told || planet.beacons[i].dir; };   // (told: where it was as it was read, if it has walked off since)
 // how long something lasts, as the day's line has it: seconds, minutes and seconds, or hours and minutes; and how
 // often something comes round, in minutes, or hours and minutes
 const lasts = t => { const s = Math.round(t); return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ''}` : often(s); };
@@ -9517,7 +9518,7 @@ async function take(raw) {
   let seed = null, at = null;
   if (back) {
     const q = new URLSearchParams(`${back.search.slice(1)}&${back.hash.slice(1)}`), words = q.get('w') && await unpacked(q.get('w'));
-    seed = words ? learn(words) : q.get('seed'); at = q.get('at');
+    seed = words ? learn(words) : q.get('seed'); at = placeIn(q);
     if (at) shower.hold = q.has('rain') ? 0 : 75;
   } else seed = learn(raw || '');
   if (!seed) return say('there are no words in it', 4);
@@ -9642,7 +9643,7 @@ function shareLink() {
   const world = homeLink();
   if (mode === 'title') return world;
   const place = norm(cam.pos).map(v => v.toFixed(4)), d = norm(place.map(Number)), [e, g] = levelAt(d), f = norm(cam.fwd);
-  const at = [mode === 'walk' ? 'w' : 'f', ...place, Math.round(Math.atan2(dot(f, g), dot(f, e)) * 180 / Math.PI),
+  const at = [mode === 'walk' && !(me.hang && sleeper.yours) ? 'w' : 'f', ...place, Math.round(Math.atan2(dot(f, g), dot(f, e)) * 180 / Math.PI),
     Math.round(Math.asin(clamp(dot(f, d), -1, 1)) * 180 / Math.PI), Math.round(len(cam.pos) - planet.R), time.toFixed(1)];
   let roll = 0;
   if (mode === 'fly') {
@@ -9653,7 +9654,7 @@ function shareLink() {
   const ahead = sky.ahead.toFixed(1);
   if (+ahead) at.push(roll, ahead); else if (roll) at.push(roll);
   // (rain: whether the showers have come in for whoever takes it, where there are any to see: a first landing is kept dry)
-  return world + '&at=' + at.join(',') + (rains() && shower.hold < 8 && nearRain(d) ? '&rain' : '');
+  return world + '&at=' + at.join(',') + withIt() + (rains() && shower.hold < 8 && nearRain(d) ? '&rain' : '');
 }
 // l: on a phone the link goes to the system's own sharing, elsewhere it is copied; where a page may do
 // neither it is put in the address bar to be copied from there.
@@ -9837,7 +9838,7 @@ function drawKeys(cols, x0, y0, end = 1e9) {
 //
 // Nothing but the world, and for a moment what there is to press here and now: near an animal that trusts you or the ship
 // for as long as you are, and otherwise when it first comes up and then not again for a while.
-const STAYS = { climb: 1e9, ride: 1e9, board: 1e9, 'lift off': 1e9, land: 4, 'get off': 3.5, 'call ship': 5 };
+const STAYS = { climb: 1e9, 'get on': 1e9, 'get down': 6, ride: 1e9, board: 1e9, 'lift off': 1e9, land: 4, 'get off': 3.5, 'call ship': 5 };
 const prompt_ = { word: '', since: -1e9, last: {} };
 function drawPrompt(cols, low) {
   const free = !touched && !pad_.on && document.pointerLockElement !== canvas, f = fDoes(), does = touched && !pad_.on || ui.chart || ui.journal || f === 'board' && Math.abs(bearing(ship.pos)) > .7 || f === 'land' && Math.abs(time - ship.since) < 5 ? '' : f;   // (nobody who has just got out is shown the way back in, unless he looks at the ship, nor the way out who has just got in)
@@ -9903,6 +9904,7 @@ function press(k) {
   if (k === 'i') ui.stats = !ui.stats;
   if (k === 'x') view.raw = !view.raw;
   if (k === 'v' && mode === 'fly') setTo('behind', opts.behind ? 0 : 1);
+  if (k === 'v' && ridesOn()) { reel.idle = reel.n < 0 ? BACK_AFTER - .02 : 0; reel.n = -1; }
   if (k === 'm') mute();
   if (k === '-' || k === '_' || k === '=' || k === '+') {
     sizeBy(k === '-' || k === '_' ? -1 : 1);
@@ -9915,7 +9917,8 @@ function press(k) {
     if (me.slide && !me.slide.on && !graspable()) return;   // (not out of the air)
     if (me.slide) getsUp();
     const beast = ridable();
-    if (me.hang) dropOff();
+    if (me.hang) { if (sleeper && sleeper.yours && aboard()) takesYou(sleeper, -1); else dropOff(); }
+    else if (offersYou()) takesYou(sleeper, 1);
     else if (graspable()) grasp();
     else if (me.mount) dismount();
     else if (beast) mount(beast);
@@ -10354,7 +10357,7 @@ function leadsNow() {
   const L = leads, t = time - L.at, R = planet.R, out = [];
   if (L.of !== planet || t < 0) return out;
   if (!L.to) {
-    const left = planet.beacons.filter(b => !b.got && !b.dark).sort((a, b) => dot(b.dir, L.from) - dot(a.dir, L.from))[0];
+    const left = signals === 2 && sleeper && !sleeper.signal.got && !foggy() ? sleeper.signal : planet.beacons.filter(b => !b.got && !b.dark).sort((a, b) => dot(b.dir, L.from) - dot(a.dir, L.from))[0];
     if (!left) { L.of = null; return out; }
     Object.assign(L, { to: left.dir, way: toward(L.from, left.dir), far: R * Math.acos(clamp(dot(L.from, left.dir), -1, 1)) });
     // (and the one it goes to is heard to answer)
@@ -18958,14 +18961,14 @@ function coatOf(d) {
 // ground's zero, x to its right and z ahead. wave(a, late): a swing to one side and back once in a round of its feet, a
 // share of the round on, and none while it stands.
 function poseOf(S, t) {
-  const R = planet.R, K = S.kind, G = K.gait, many = G.legs.length, T = Math.max(t - RISE, 0) / G.beat, k = Math.floor(T), u = T - k, on = smooth(0, many, T);
-  const [d, f, r] = S.along(madeWay(G, T)), last = (n, i) => n - ((n - 1 - i) % many + many) % many, deep = K.deep;
+  const R = planet.R, K = S.kind, G = K.gait, many = G.legs.length, Y = S.yours, T = Y ? Y.T : Math.max(t - RISE, 0) / G.beat, k = Math.floor(T), u = T - k, on = Y ? Y.goes : smooth(0, many, T);
+  const [d, f, r] = Y ? atStep(S, T) : S.along(madeWay(G, T)), last = (n, i) => n - ((n - 1 - i) % many + many) % many, deep = K.deep;
   const at = (h, x = 0, z = 0) => add(add(mul(d, R + h), mul(r, x)), mul(f, z)), wave = (a, late = 0) => Math.sin(2 * Math.PI * (T / many + a - late)) * on;
   // the ground under some of its feet: it goes from one stand of them to the next as each comes down
-  const under = some => { const mean = n => some.reduce((s, i) => s + S.spot(last(n, i)).h, 0) / some.length; return lerp(mean(k), mean(k + 1), smooth(0, 1, u)); };
+  const under = some => { const mean = n => some.reduce((s, i) => s + S.spot(last(n, i)).h, 0) / some.length, by = lerp(mean(k), mean(k + 1), smooth(0, 1, u)); return Y ? lerp(by, evenly(mean(k - 1), mean(k), mean(k + 1), u), smooth(Y.first, Y.first + 2, T)) : by; };
   // Asleep it lies folded up in the ground with its back up, and heaves itself out of it
   const sink = keyed(t, [1.5, deep], [4.2, deep * .53], [5.2, deep * .53], [8.6, 0]), heave = t > 0 && t < 9 ? .28 * (S.calm || 1) * smooth(0, 1, t) * smooth(9, 7, t) : 0;
-  const feet = G.legs.map((L, i) => {
+  const feet = Y ? feetOf(S, T) : G.legs.map((L, i) => {
     const n = last(k, i), a = T - n, from = S.spot(n), to = S.spot(n + many), stands = many - G.swing, q = clamp((a - stands) / G.swing, 0, 1), g = q * q * (3 - 2 * q), F = L.foot, walks = smooth(0, .25, T);
     const lift = many > 2 ? .4 * smooth(stands - .3, stands, a) * smooth(.4, 0, q) * walks : smooth(stands - .4, stands, a) * smooth(stands + .55, stands + .05, a) * walks;
     // (on four feet it gets its fore feet out from under it first, one and then the other, and stands up on them)
@@ -18976,17 +18979,21 @@ function poseOf(S, t) {
     const back = add(mul(fore, -Math.cos(tilt)), mul(base, Math.sin(tilt))), top = add(mul(base, Math.cos(tilt)), mul(fore, Math.sin(tilt)));
     return { j: L.j, L, q, toe, heel: add(toe, mul(back, F.long)), ankle: add(add(toe, mul(back, F.ankle)), mul(top, F.rise)) };
   });
-  const c = { S, K, G, t, T, k, u, on, d, f, r, at, wave, sink, feet, under, lead: k & 1 ? 1 : -1, up1: smooth(8, 13, t), up2: smooth(4, 10, t), tremble: [Math.sin(t * 31) * heave, Math.sin(t * 27 + 1) * heave], breath: .4 * Math.sin(t * .9) * smooth(2, 0, t), wring: S.wring || 0 };
+  const b = Y ? bent(S, t) : t;
+  const c = { S, K, G, t: b, mild: Y ? lerp(1, .5, Y.mild) : 1, T, k, u, on, d, f, r, at, wave, sink, feet, under, lead: k & 1 ? 1 : -1, up1: smooth(8, 13, b), up2: smooth(4, 10, b), tremble: [Math.sin(t * 31) * heave, Math.sin(t * 27 + 1) * heave], breath: .4 * Math.sin(t * .9) * smooth(2, 0, t), wring: S.wring || 0 };
   // how high its hips can be for some of its feet to reach the ground: h, or less, and it comes down to that gently
+  let nth = 0;
   c.reached = (h, some, hipOf) => {
+    const asked = h;
     for (const o of some) {
       const v = sub(hipOf(o.L, 0), o.ankle), y = dot(v, d), far = (o.L.up + o.L.low) * .985, most = Math.sqrt(Math.max(far * far - dot(v, v) + y * y, 9)) - y, q = Math.max(3 - Math.abs(h - most), 0);
       h = Math.min(h, most) - q * q / 12;
     }
-    return h;
+    return Y ? lowered(S, T, nth++, asked, h) : h;
   };
   c.leg = (o, hip) => {
-    const { L, ankle, heel, toe } = o, F = L.foot, way = norm(sub(toe, heel)), knee = joint(hip, ankle, L.up, L.low, add(mul(f, L.bend), mul(r, L.j * L.out))), [a, b, e, g] = L.thick;
+    if (Y) tucks(o, hip, d, f);
+    const { L, ankle, heel, toe } = o, F = L.foot, way = norm(sub(toe, heel)), knee = joint(hip, ankle, L.up, L.low, add(add(mul(f, L.bend), mul(r, L.j * L.out)), mul(d, Y ? liftsKnee(L, sub(ankle, hip), d, f) : 0))), [a, b, e, g] = L.thick;
     o.knee = knee;
     return [[hip, a, knee, b], [knee, e, add(ankle, mul(d, .6)), g], [add(heel, mul(way, -F.ext[0])), F.wide[0], add(toe, mul(way, F.ext[1])), F.wide[1]]];
   };
@@ -19008,6 +19015,7 @@ function poseOf(S, t) {
 // Those that go on two feet: their hips, which turn with their legs, and their trunk from there to the chest. sp is up along the
 // trunk, sh along the shoulders, which turn against the hips, and from(o, a, b, c) goes a up it, b to its front and c to its right.
 function upright(c, { lean, spine, dips, sways, rolls = .05, tips = 0 }) {
+  dips *= c.mild; sways *= c.mild; rolls *= c.mild;
   const { G, S, t, d, f, r, at, u, on, lead, wring } = c, swing = Math.cos(Math.PI * u) * lead * on, dip = Math.cos(2 * Math.PI * u) * on, bed = c.under([0, 1]), shakes = wring * Math.sin(time * 9), H = G.hips;
   const leans = keyed(t, [0, 1.1], [1.5, 1.1], [4.2, 1.24], [5.4, 1.2], [8.8, .95], [13, lean]) + .035 * dip, sway = sways * Math.sin(Math.PI * u) * lead * on + c.tremble[0] + 1.1 * shakes;
   const turned = .1 * swing, hipOf = (L, h) => at(bed + h - c.sink + c.tremble[1], sway + L.j * L.side * Math.cos(turned), L.j * L.side * Math.sin(turned));
@@ -19027,7 +19035,7 @@ function armOf(s, hand, l1, l2, out, [a, b, w, e], long, tips = null, back = 0) 
 // The hands of one as it rises: each comes down on the ground, holds it up and lets go. held: how far it does; else it goes where free says
 function handsDown(c, j, hand, wide, ahead) {
   const { S, t, r } = c, held = j > 0 ? keyed(t, [2, 0], [3.2, 1], [8.8, 1], [10.6, 0]) : keyed(t, [3.4, 0], [4.6, 1], [9.3, 1], [11.4, 0]);
-  if (!held) return hand;
+  if (!held) return S.yours ? overLand(S, j, hand) : hand;
   const spot = norm(add(mul(S.d, planet.R), add(mul(S.f, ahead), mul(r, j * wide)))), down = mul(spot, planet.R + (S.level ? 0 : heightAt(spot)) + 2.6);
   return add(add(mul(hand, 1 - held), mul(down, held)), mul(c.d, 6 * Math.sin(Math.PI * held) * (t < 7 ? 1 : .3)));
 }
@@ -19045,9 +19053,9 @@ function bears(c) {
     // the arms swing against the legs; the right hand goes up to the edge of the hill
     const fore = -j * swing, a = .32 * fore + .1, s = add(chest, add(mul(sh, j * 10.6), mul(sp, -1.6))), grip = j > 0 ? smooth(9.5, 13, t) : 0;
     const free = handsDown(c, j, add(s, mul(norm(add(add(mul(d, -Math.cos(a)), mul(f, Math.sin(a))), mul(r, j * .16))), 30 - 2.2 * Math.max(fore, 0))), 12, 15), hand = add(mul(free, 1 - grip), mul(on(W * .94, .5, 4), grip));
-    const out = norm(add(mul(add(mul(f, -1), mul(r, j * .5)), 1 - grip), mul(add(mul(d, -.75), mul(r, j * 1.3)), grip)));
+    const out = norm(add(mul(add(mul(f, -1), mul(r, j * .5)), 1 - grip), mul(add(mul(d, -.75), mul(r, j * 1.3)), grip))), lent = j < 0 && lends(c, hand, on(-W * .8, hill.topAt(-W * .8, 2) + 2.5, 2), mul(r, -13), 4.2);
     hands.push({ j, s, hand });
-    pieces.push(...armOf(s, hand, 15, 15.5, out, [3.7, 2.8, 3, 3.3], 7.4, mul(add(mul(hill.ce, -.6), mul(hill.cu, .8)), grip * 1.4), 2 * grip));
+    pieces.push(...armOf(s, lent ? lent.at : hand, 15, 15.5, out, [3.7, 2.8, 3, 3.3], 7.4, lent ? mul(norm(add(f, mul(r, lent.s))), 4 * lent.much) : mul(add(mul(hill.ce, -.6), mul(hill.cu, .8)), grip * 1.4), lent ? 3.7 * lent.much : 2 * grip));
   }
   pieces.push(...B.legs(), ...hill.gate(-6, 11, 9, 3.3), hill.stands(13, 1, 13, 2.8, .08, 0, .12), hill.piece);
   return { pieces, top: on(-5.8, hill.topAt(-5.8, 8.8) + .1, 8.8), falls: [[on(-W * .84, -1, 5), 1.4], [on(W * .5, -1, -W * .66), 1], [on(-W * .7, -1, -W * .45), .8]], hands, head: hd, face: B.ft };
@@ -19057,7 +19065,7 @@ function wades(c) {
   const { d, f, r, up1, feet, S } = c, late = Math.sin(2 * Math.PI * (c.T - .16)) * c.on, B = upright(c, { lean: 1.12, spine: 7, dips: 1.5, sways: 1.5, rolls: .03 }), { pelvis } = B;
   const g = (z, y, x = 0) => add(add(add(pelvis, mul(f, z)), mul(d, y)), mul(r, x)), hill = c.hill(g(-4, 8.6), .05, .5 * B.roll), out = lerp(.25, 1, up1);
   // the neck in an S, and the head at the end of it, that hangs back and then darts after the body as a bird's does
-  const n0 = g(7, 2.5), n1 = g(6 + 9.5 * out, 6 * out), n2 = g(6 + 11 * out - .8 * late, 14.5 * out), n3 = g(6 + 6.5 * out - 1.4 * late, 22 * out), hd = g(6 + 9 * out - 1.9 * late, 27 * out);
+  const n0 = g(7, 2.5), [n1, n2, n3, hd] = neckTo(c, n0, [g(6 + 9.5 * out, 6 * out), g(6 + 11 * out - .8 * late, 14.5 * out), g(6 + 6.5 * out - 1.4 * late, 22 * out), g(6 + 9 * out - 1.9 * late, 27 * out)], g(-1, 21.5), 2.6, 2.4);
   const pieces = [[g(-7, 1.4), 3.4, g(0, 2), 5.6], [g(0, 2), 5.6, n0, 3.6], [n0, 3, n1, 2.2], [n1, 2.2, n2, 1.7], [n2, 1.7, n3, 1.5], [n3, 1.5, hd, 1.4], headed(c, hd, 2.1, 2, 3.2), [g(-8, 1.5), 2.6, g(-16, -1.5), .8], ...B.legs()];
   // three long toes forward on each foot, spread, and one back; the knees are worn boulders, and there is another half way up from them
   for (const o of feet) for (const j of [-1, 1]) { const way = norm(sub(o.toe, o.heel)), root = sub(o.ankle, mul(d, 1)); pieces.push([root, 1.15, add(root, mul(norm(add(add(way, mul(cross(way, d), j * .75)), mul(d, -.03))), 7.6)), .6]); }
@@ -19071,10 +19079,11 @@ function wades(c) {
 // Those that go on four: their haunches a and their shoulders b, each as high as its own feet let it be. Heavy as they are they
 // lean over to the feet that stand, and the shoulders go down as a fore foot comes to bear. It gets up on its fore feet first.
 function onFours(c, back, front, { sways, dips }) {
+  dips *= c.mild; sways *= c.mild;
   const { G, S, t, at, wave, feet } = c, hind = feet.filter(o => o.L.z < 0), fore = feet.filter(o => o.L.z > 0), wrings = c.wring * Math.sin(time * 9), sag = 1.4 * c.wring;
   const x = sways * wave(0, .08) + c.tremble[0] + 1.3 * wrings, x2 = sways * wave(0, .14) + c.tremble[0] - .9 * wrings;
   const place = (some, z, h, x, dip) => { const bed = c.under(some.map(o => feet.indexOf(o))) - c.sink + c.tremble[1] + c.breath, hipOf = (L, h) => at(bed + h, x + L.j * L.side, z), high = c.reached(h - dip - sag, some, hipOf); return { mid: at(bed + high, x, z), hipOf: L => hipOf(L, high) }; };
-  const a = place(hind, back, keyed(t, [1.5, .16 * G.hips], [5, .22 * G.hips], [9, .34 * G.hips], [13, G.hips]), x, dips * Math.sin(4 * Math.PI * (c.T / 4 - .1)) * c.on);
+  const a = place(hind, back, keyed(behind(c), [1.5, .16 * G.hips], [5, .22 * G.hips], [9, .34 * G.hips], [13, G.hips]), x, dips * Math.sin(4 * Math.PI * (c.T / 4 - .1)) * c.on);
   const b = place(fore, front, keyed(t, [1.5, .12 * G.front], [3.4, .2 * G.front], [5.2, .42 * G.front], [9.4, .9 * G.front], [12, G.front]), x2, dips * Math.sin(4 * Math.PI * (c.T / 4 + .16)) * c.on);
   const on = norm(sub(b.mid, a.mid)), mix = k => add(mul(a.mid, 1 - k), mul(b.mid, k)), legs = () => feet.flatMap(o => c.leg(o, (o.L.z < 0 ? a : b).hipOf(o.L)));
   return { a: a.mid, b: b.mid, hip: L => (L.z < 0 ? a : b).hipOf(L), on, mix, legs };
@@ -19090,6 +19099,8 @@ function lumbers(c) {
     const curve = k => add(add(mul(p0, (1 - k) ** 2), mul(over, 2 * k * (1 - k))), mul(add(lies, mul(way, -5)), k * k)), mixed = (p, q) => add(add(mul(p, 1 - bow), mul(q, bow)), mul(d, 3 * Math.sin(Math.PI * bow)));
     n1 = mixed(n1, curve(.3)); n2 = mixed(n2, curve(.58)); n3 = mixed(n3, curve(.84)); hd = mixed(hd, lies);
   }
+  if (c.S.yours) { n2 = overLand(c.S, 2, n2); n3 = overLand(c.S, 3, n3); hd = overLand(c.S, 4, hd); }
+  [n1, n2, n3, hd] = neckTo(c, g(6, .3), [n1, n2, n3, hd], g(10, 23), 5, 2.4);
   const pieces = [
     [add(a, mul(f, -3)), 7.6, mix(.5), 9], [mix(.5), 9, add(b, mul(f, 2)), 7.8], [add(a, mul(r, -9.4)), 5.2, add(a, mul(r, 9.4)), 5.2], [add(b, mul(r, -10)), 5.4, add(b, mul(r, 10)), 5.4],
     [g(4, .5), 5.8, n1, 4.4], [n1, 4.4, n2, 3.6], [n2, 3.6, n3, 3], [n3, 3, add(hd, mul(S.gaze, -2.5)), 2.2], headed(c, hd, 3.3, 4.3, 6.6), [add(a, mul(f, -8)), 3.6, add(add(a, mul(f, -21)), add(mul(d, -9), mul(r, 2.5 * wave(0, .35)))), 1],
@@ -19105,7 +19116,7 @@ function ploughs(c) {
   const { S, d, f, r, wave, up1 } = c, B = onFours(c, -16, 12.5, { sways: 1.6, dips: .8 }), { a, b, mix } = B, hill = c.hill(add(b, add(mul(d, 5), mul(f, -5))), .3, .05 * wave(0, .12)), { on } = hill, nod = wave(0, .32), late = Math.sin(4 * Math.PI * (c.T / 4 - .02)) * c.on;
   const hd = add(add(add(b, mul(f, lerp(6, 16, up1))), mul(d, lerp(-3, .4, up1) + late)), mul(r, 1.1 * nod)), H = headed(c, hd, 8.4, 6.9, 6.4, .04 * nod, .06), hu = norm(sub(H[2], H[0])), hf = norm(sub(S.gaze, mul(hu, dot(S.gaze, hu)))), hs = cross(hf, hu), h = (x, y, z) => add(add(add(hd, mul(hs, x)), mul(hu, y)), mul(hf, z));
   const pieces = [[add(a, mul(f, -2.5)), 7.7, mix(.5), 9.2], [mix(.45), 9.2, add(b, mul(d, -.6)), 10.4], [add(b, mul(r, -10.6)), 6.2, add(b, mul(r, 10.6)), 6.2], H, ...B.legs()];
-  for (const j of [1, -1]) { const p = [[4.2, -5, 2.6], [13, -15, 9], [18.6, -17, 22], [14.5, -4, 36]].map(([x, y, z]) => h(j * x, y, z * lerp(.5, 1, up1))); pieces.push([p[0], 2.9, p[1], 2.4], [p[1], 2.4, p[2], 1.6], [p[2], 1.6, p[3], .16]); }
+  for (const j of [1, -1]) { const p = [[4.2, -5, 2.6], [13, -15, 9], [18.6, -17, 22], [14.5, -4, 36]].map(([x, y, z]) => h(j * x, y, z * lerp(.5, 1, up1))); pieces.push([p[0], 2.9, p[1], 2.4], [p[1], 2.4, p[2], 1.6], [p[2], 1.6, p[3], .16]); if (j < 0) tuskTo(c, p, h(0, 9.8, -1)); }
   // the ice down its back: two great ones before, with the signal between them, and the others after, lower and lower
   const ice = (x, z, tall, w, tip, aside) => hill.stands(x, z, tall, w, .3, tip, aside);
   pieces.push(ice(-4.6, 3.5, 20, 3.3, .05, -.22), ice(5, 2.4, 15, 2.7, .1, .28), ice(.4, -7, 16, 3, -.22, .04), ice(-1, -14, 13, 2.6, -.4, -.06));
@@ -19123,8 +19134,9 @@ function stokes(c) {
   ], hands = [];
   for (const j of [1, -1]) {
     const fore = -j * swing, a = .3 * fore + .12, s = add(chest, add(mul(sh, j * 13.2), mul(sp, -1))), hand = handsDown(c, j, add(s, mul(norm(add(add(mul(d, -Math.cos(a)), mul(f, Math.sin(a))), mul(r, j * .22))), 30.5)), 15, 17);
+    const lent = j < 0 && lends(c, hand, on(-W * .78, H * .42, 3), mul(r, -13), 6.2);
     hands.push({ j, s, hand });
-    pieces.push(...armOf(s, hand, 16, 16, norm(add(mul(f, -.7), mul(r, j))), [4.6, 3.5, 4.2, 5.2], 8, null, 1.5));
+    pieces.push(...armOf(s, lent ? lent.at : hand, 16, 16, norm(add(mul(f, -.7), mul(r, j))), [4.6, 3.5, 4.2, 5.2], 8, lent ? mul(f, 4 * lent.much) : null, lent ? lerp(1.5, 4, lent.much) : 1.5));
   }
   pieces.push(...B.legs());
   // (three stones on the edge of the crater; the signal is in it)
@@ -19146,6 +19158,7 @@ function knuckles(c) {
       for (const k of ['toe', 'heel', 'ankle']) o[k] = add(o[k], move);
     }
   }
+  { const o = c.feet.find(o => o.L.z > 0 && o.j < 0), lent = lends(c, o.ankle, on(-W * .8, hill.topAt(-W * .8, 6) + 3, 6), mul(r, -15), 5.2); if (lent) { const move = sub(lent.at, o.ankle); for (const k of ['toe', 'heel', 'ankle']) o[k] = add(o[k], move); } }
   const pieces = [[add(a, mul(f, -1)), 7.2, mix(.5), 9.6], [mix(.45), 9.6, add(b, mul(d, -1)), 11.4], [add(b, mul(r, -14)), 6.2, add(b, mul(r, 14)), 6.2], [add(a, mul(r, -7)), 5, add(a, mul(r, 7)), 5], headed(c, hd, 5.6, 6.2, 5.4), ...B.legs()];
   // the wood along its back, tallest over the shoulders
   for (const [x, z, h, w] of [[7.5, 10, 17, 3.7], [-8.5, 3.5, 22, 4.4], [6.5, -4, 19, 4], [-4, -10, 15, 3.4], [4, -16.5, 11, 2.8]]) pieces.push(hill.stands(x, z, h, w, .08, -.12, x * .02));
@@ -19154,12 +19167,13 @@ function knuckles(c) {
 }
 
 function strides(c) {
-  const { d, f, r, t, up1, feet } = c, B = upright(c, { lean: -.06, spine: 21, dips: .9, sways: 1.3, rolls: .03 }), { from, pelvis, chest, sh, sp, hipSide } = B, late = Math.cos(2 * Math.PI * (c.u - .15)) * c.on;
-  const hill = c.hill(add(chest, add(mul(f, 13.2), mul(d, -11 + .5 * late))), 0, .3 * B.roll), { on, W, mid } = hill, hd = add(chest, add(mul(d, lerp(2, 11.6, up1)), mul(f, .5 - .5 * late)));
+  const { d, f, r, t, up1, feet, S: S_ } = c, B = upright(c, { lean: -.06, spine: 21, dips: .9, sways: 1.3, rolls: .03 }), { from, pelvis, chest, sh, sp, hipSide } = B, late = Math.cos(2 * Math.PI * (c.u - .15)) * c.on;
+  const down = S_.yours ? smooth(0, 1, S_.yours.bend) : 0, hill = c.hill(add(chest, add(mul(f, 13.2), mul(d, -11 + .5 * late - 8 * down))), 0, .3 * B.roll), { on, W, mid } = hill, hd = add(chest, add(mul(d, lerp(2, 11.6, up1)), mul(f, .5 - .5 * late)));
+  if (S_.yours) S_.yours.palm = on(3.5, hill.topAt(3.5, 2.5) + 1.1, 2.5);
   const pieces = [[add(pelvis, mul(hipSide, -5.6)), 1.9, add(pelvis, mul(hipSide, 5.6)), 1.9], [from(pelvis, 0, 0), 3.4, from(pelvis, 11, -.6), 2.8], [from(pelvis, 11, -.6), 2.8, from(chest, 1, 0), 4.6], [from(chest, 0, 0, -7.6), 2.4, from(chest, 0, 0, 7.6), 2.4], [chest, 2, hd, 1.7], headed(c, hd, 5.8, 5.8, 5.8)], hands = [];
   for (const j of [1, -1]) {
     // the right hand under it, the left round the side of it
-    const s = add(chest, add(mul(sh, j * 8), mul(sp, -.8))), holds = on(j > 0 ? W * .5 : -W * .93, j > 0 ? -W * .94 : -W * .42, j > 0 ? 1 : 3), k = smooth(9.6, 12.6, t), free = handsDown(c, j, add(s, mul(d, -27)), 9, 14), hand = add(mul(free, 1 - k), mul(holds, k));
+    const s = add(chest, add(mul(sh, j * 8), mul(sp, -.8))), holds = on(j > 0 ? W * .5 : -W * .93, j > 0 ? -W * .94 : -W * .42, j > 0 ? 1 : 3), k = S_.yours ? 1 : smooth(9.6, 12.6, t), free = handsDown(c, j, add(s, mul(d, -27)), 9, 14), hand = add(mul(free, 1 - k), mul(holds, k));
     hands.push({ j, s, hand });
     pieces.push(...armOf(s, hand, 14.6, 14.6, norm(add(add(mul(r, j), mul(d, -.7)), mul(f, -.4))), [2.3, 1.8, 1.8, 2.3], 6.5, mul(norm(sub(mid, hand)), .5 * k), 1.2 * k));
   }
@@ -19220,13 +19234,15 @@ function itsRound(signal) {
 // What a foot of it does where it comes down: the ground is pressed in a metre, and stays so; what stood there is gone
 // under it; dust, snow or spray is thrown up round it; and it is heard, and felt
 function footfall(S, spot) {
+  if (spot.same) return;
   const at = mul(spot.at, planet.R + Math.max(spot.h, planet.sea ? 0 : -1e9));
   if (!planet.sea || spot.h > -.5) stampIn(spot);
   const tread = S.kind.gait.tread;
   throwUp(S, at, .4 + .6 * tread);
-  stomp(at, tread);
+  const quiet = S.yours ? treadsNow(S) : 1;
+  stomp(at, tread * quiet);
   const far = len(sub(cam.pos, at));
-  if (far < 180) S.shake = { t: time, by: .24 * tread * (1 - far / 180) ** 2 };
+  if (far < 180) S.shake = { t: time, by: .24 * tread * quiet * quiet * (1 - far / 180) ** 2 };
   // the blow lifts whoever stands near it off the ground; and nobody is left under it, however they came there
   const near = gapTo(me.dir, spot.at);
   if (mode !== 'walk' || me.mount) return;
@@ -19236,9 +19252,9 @@ function footfall(S, spot) {
 // As a foot comes down on you it shoves you out from under it, over its last half second
 const CLEAR = 8;   // how far from the middle of it you end, m
 function shove(S, dt) {
-  if (S.ending) return;
-  const t = time - S.woke - RISE, beat = S.kind.gait.beat, k = Math.floor(t / beat), left = (k + 1) * beat - t;
-  if (mode !== 'walk' || me.mount || t < 0 || left > .5) return;
+  if (S.ending || S.yours && S.yours.still) return;
+  const Y = S.yours, beat = Y ? Y.beat : S.kind.gait.beat, t = Y ? Y.T * beat : time - S.woke - RISE, k = Math.floor(t / beat), left = (k + 1) * beat - t;
+  if (mode !== 'walk' || me.mount || t < 0 || left > .5 || Y && S.spot(k + 1).same) return;
   const spot = S.spot(k + 1), far = gapTo(me.dir, spot.at), reach = CLEAR * smooth(.5, .05, left);
   if (far >= reach) return;
   if (!S.out || S.out.n !== spot.n) S.out = { n: spot.n, way: wayOut(S, spot) };
@@ -19458,6 +19474,7 @@ function sleeperStep(dt) {
   const S = sleeper;
   if (!S) return;
   if (S.world !== planet.seed) { sleeper = null; return; }
+  if (S.yours && time - S.woke < 30) S.woke = time - 30;   // (the clock was set back: arrive())
   if (S.woke === null && time >= S.wakes) S.woke = time;
   const t = S.woke === null ? time - S.wakes : time - S.woke;
   // It looks where it is going, a little down and slowly from side to side; or at you, if you are near and before it (and not on its head)
@@ -19465,15 +19482,15 @@ function sleeperStep(dt) {
   const idle = norm(add(add(P.f, mul(P.d, -.22)), mul(P.r, .3 * Math.sin(time * .23)))), seen = t > 11 && far < 175 && far > 14 && dot(at, P.f) > .2 && (mode === 'walk' || mode === 'fly');
   const want = t < 10 ? P.face : seen ? norm(add(at, mul(P.d, .06))) : idle;
   if (S.roams && !S.ending) { seeks(S, dt); if (S.aim) S.gaze = norm(sub(S.aim, P.head)); }
-  else S.gaze = norm(add(S.gaze, mul(sub(want, S.gaze), 1 - Math.exp(-dt * (t < 10 ? 4 : 1.1)))));
-  if (!S.ending) feels(S, dt, t);
-  if (S.signal.got && !S.ending && t > RISE) liesDown(S);
+  else if (!S.yours) S.gaze = norm(add(S.gaze, mul(sub(want, S.gaze), 1 - Math.exp(-dt * (t < 10 ? 4 : 1.1)))));
+  if (!S.ending) { if (S.yours) minds(S, dt); else feels(S, dt, t); }
+  if (S.signal.got && !S.ending && !S.yours && t > RISE) { if (S.roams || surveyed()) liesDown(S); else staysWithYou(S); }
   const E = S.ending, e = E ? time - E.at : 0;
   if (!S.still) S.pose = E ? restingPose(S) : poseOf(S, t);
   // the signal goes with it, and with the signal its beam, its call, its mark on the chart and the way to it on the bar
   if (dream.on) { S.signal.base = S.pose.top; S.signal.dir = norm(S.pose.top); }
-  // (reached before it could be drawn, it is a signal like any other)
-  else if (S.signal.got) { sleeper = null; dream.none = planet.seed; return; }
+  // (reached before it could be drawn, it is a signal like any other, and what sleeps lies under the next)
+  else if (S.signal.got) { sleeper = null; return; }
   const act = ([, what, a, secs]) => {
     const base = mul(S.d, planet.R + (E ? E.bed : S).spot(0).h);
     if (what === 'voice') groan(S.pose.head, a, secs);
@@ -19502,8 +19519,9 @@ function sleeperStep(dt) {
   // its birds call as they burst out of its firs, and now and then after
   if (t > 1.6 && planet.sea < 2 && !S.roams && time > (S.cries || 0)) { cry(S.pose.top, .1); S.cries = time + (t < 5 ? .3 + Math.random() * .5 : 4 + Math.random() * 7); }
   // every half minute or so it calls again
-  if (t > 40 && !E && Math.floor(t / 34) !== S.calls) { S.calls = Math.floor(t / 34); groan(S.pose.head, .35, 4.5); }
-  if (!me.hang && held(' ') && mode === 'walk' && me.vr !== 0 && me.h > floorAt(me.dir) + .7 && graspable()) grasp();
+  if (t > 40 && !E && !S.yours && Math.floor(t / 34) !== S.calls) { S.calls = Math.floor(t / 34); groan(S.pose.head, .35, 4.5); }
+  if (S.yours && !me.hang) landsOn(S);
+  if (!me.hang && held(' ') && mode === 'walk' && me.vr !== 0 && me.h > floorAt(me.dir) + .7 && !(S.yours && (kite.open || time - (S.yours.left || -9) < 1.2)) && graspable()) grasp();
   // (and whoever walks up to the head the mesa has laid down for them is on it)
   if (!me.hang && S.bow > .95 && !me.mount && (held('w') || stick.y < -.4) && graspable()) { const [d, i] = bodyAt(cam.pos); if (d < 1.3 && i === S.kind.headAt) grasp(); }
   if (me.hang) hangOn(dt); else keepOut(dt);
@@ -19608,6 +19626,7 @@ const GRIP = { still: 44, climb: 21, back: 4.2, pace: 3.6, stroll: 4.6, reach: 3
 // leap, of 15 m from a ledge, and to lose your hold is to float down.
 // Returns how fast you slide there, m/s; what is left of your pace; how much faster your grip goes; and what comes off under your hands.
 function skinAt(p, n) {
+  if (sleeper.yours) return { slides: 0, pace: 1, tires: 0, sheds: '' };
   const K = sleeper.kind, z = zoneAt(sub(p, mul(n, LEAN))), i = me.hang.hold.i;
   if (K.n === 2) { const weed = smooth(.4, .9, z), shell = smooth(.15, .6, -z); return { slides: 1.1 * weed, pace: 1 - .55 * weed, tires: 1 - .4 * weed - .9 * shell, holds: shell, sheds: weed > .4 ? 'weed' : planet.atmo && time % 5 < .5 ? 'water' : '' }; }
   if (K.n === 3) return { slides: 0, pace: 1, tires: .9, sheds: /pillar|butte/.test(K.parts[i]) ? 'sand' : '', breaks: /pillar|butte/.test(K.parts[i]) };
@@ -19657,7 +19676,7 @@ const SUIT = [.72, .7, .64], DARK = [.16, .15, .15], RED = [.62, .16, .07];
 function layClimber() {
   const h = me.hang, c = sub(h.body, cam.pos), up = norm(h.body), n = h.n, tired = 1 - me.grip, t = time;
   const fore = h.stands ? up : norm(sub(up, mul(n, dot(up, n) * .999))), out = h.stands ? mul(toward(up, add(up, me.fwd)), -1) : n, side = cross(fore, out), lit = sunOn(me.dir, me.h - heightAt(me.dir));
-  const quake = smooth(.42, .85, tired) * .035, at = (x, y, z) => add(c, add(add(mul(side, x + quake * Math.sin(t * 43 + y * 9)), mul(fore, y + quake * Math.sin(t * 37 + x * 7))), mul(out, z)));
+  const sits = h.stands ? smooth(0, 1, reel.sits) : 0, quake = smooth(.42, .85, tired) * .035, at = (x, y, z) => add(c, add(add(mul(side, x + quake * Math.sin(t * 43 + y * 9)), mul(fore, y - .62 * sits + quake * Math.sin(t * 37 + x * 7))), mul(out, z)));
   const P = (a, ra, b, rb, col, glow = 0) => piece(a, ra, b, rb, col, 254, lit, glow, SHIP, up, -1e5);
   P(at(0, -.26, 0), .2, at(0, .26, .02), .23, SUIT);
   P(at(0, -.08, .24), .16, at(0, .3, .25), .16, DARK);
@@ -19683,6 +19702,12 @@ function layClimber() {
     const a = at(j * .25, .3, .02), hip = at(j * .12, -.3, .02);
     if (h.stands) {
       const go = h.moving ? 1 : 0;
+      if (sits) {
+        const to = (a, b) => at(...mix3(a, b, sits)), near = j < 0, elbow = to([j * .33, 0, .06], near ? [j * .36, .03, -.12] : [j * .4, .03, .16]), knee = to([j * .13, -.62, -.12], near ? [j * .19, -.1, -.34] : [j * .17, -.3, -.4]);
+        P(a, .09, elbow, .08, SUIT); P(elbow, .08, to([j * .3, -.28, -.08], near ? [j * .17, -.02, -.4] : [j * .43, -.3, .3]), .08, SUIT);
+        P(hip, .12, knee, .1, SUIT); P(knee, .1, to([j * .13, -1.02, 0], near ? [j * .18, -.38, -.6] : [j * .2, -.38, -.84]), .09, DARK);
+        continue;
+      }
       P(a, .09, at(j * .33, 0, .06 + .16 * s * go), .08, SUIT); P(at(j * .33, 0, .06 + .16 * s * go), .08, at(j * .3, -.28, -.08 + .3 * s * go), .08, SUIT);
       P(hip, .12, at(j * .13, -.62, -.12 - .22 * s * go), .1, SUIT); P(at(j * .13, -.62, -.12 - .22 * s * go), .1, at(j * .13, -1.02 + lift * go, -.24 * s * go), .09, DARK);
       continue;
@@ -19861,6 +19886,7 @@ function hangOn(dt) {
   const m = me, h = m.hang, S = sleeper, wring = S.wring || 0;
   if (h.air) return afloat(dt);
   if (h.over) return crosses(dt);
+  if (h.borne) return borne(dt);
   let p = placeOf(h.hold);
   const up = norm(p), n = h.n = faceAt(p), flat = dot(n, up), stands = flat > (h.stands ? .5 : .62), K = S.kind, skin = skinAt(p, n);
   h.stands = stands;
@@ -19888,6 +19914,7 @@ function hangOn(dt) {
   const goes = l * (1 - .7 * over), fore = norm(h.wall ? flatTo(h.wall) : add(mul(a, goes), mul(rise, (stands ? .001 : 1.15 - goes) * (1 - away)))), side = cross(fore, n);
   const asked = amount > .15 ? norm(add(mul(fore, f), mul(side, r))) : null;
   if (held(' ') && !h.sprung && K.n === 7 && !planet.atmo && m.grip > .05) { h.sprung = true; learns(32); return leap(see, n, up); }
+  if (S.yours && stands && held(' ') && !h.sprung) return jumpsOff(p, dt, asked);
   if (held(' ') && !h.sprung && h.lunge <= 0 && !stands && asked && m.grip > .05) { h.lunge = .34; h.way = asked; learns(32); m.grip -= skin.slides > .5 ? .06 : GRIP.lunge; if (soundsNow() && !play('hand', .45)) puff(300, .8, .1, .01, .16); }
   if (planet.walks === 'quiet' && asked && f > 0) { const to = overTo(p, see, n, up); if (to) { h.over = { from: h.hold, at: time, takes: .5 + .07 * len(sub(placeOf(to), p)) }; h.hold = to; h.stands = false; h.wall = null; return crosses(dt); } }
   h.sprung = !!held(' ');
@@ -19970,7 +19997,7 @@ function afloat(dt) {
 function eyeOn(dt, p, see, up, n, stands) {
   const m = me, h = m.hang, S = sleeper, wall = smooth(.6, .15, dot(n, up)), from = add(p, mul(n, .5)), high = m.pitch > 0 ? m.pitch * (.5 + .45 * smooth(.95, 1.45, m.pitch)) : m.pitch;
   h.back = lerp(h.back || ARM, S.sweep ? 13 : h.air ? 8.5 : stands ? 6 : 7.4, 1 - Math.exp(-dt * 1.6));
-  const looking = yaw => add(mul(veer(m.fwd, up, yaw), Math.cos(high)), mul(up, Math.sin(high))), at = way => add(add(p, mul(way, -h.back)), add(mul(up, .9 + .4 * Math.max(high, 0)), mul(n, stands ? 0 : lerp(1.5, 2.8, clamp(dot(way, n), 0, 1)) + (S.sweep ? 3 : 0))));
+  const looking = yaw => add(mul(veer(m.fwd, up, yaw), Math.cos(high)), mul(up, Math.sin(high))), at = way => add(add(p, mul(way, -h.back)), add(mul(up, (S.yours && stands ? 2.2 : .9) + .4 * Math.max(high, 0)), mul(n, stands ? 0 : lerp(1.5, 2.8, clamp(dot(way, n), 0, 1)) + (S.sweep ? 3 : 0))));
   // (how many ninths of the way to there are clear of the stone)
   const clear = to => { let k = 1; while (k <= 9 && bodyAt(add(mul(from, 1 - k / 9), mul(to, k / 9)))[0] > .4) k++; return k - 1; };
   // (of eleven ways to turn, the least that leaves room for it and has more before it than a wall)
@@ -19978,7 +20005,7 @@ function eyeOn(dt, p, see, up, n, stands) {
     // (and has the hand in it, when one comes over)
     const hand = S.sweep && S.pose.feet.find(o => o.L.z > 0 && o.j === S.sweep.j).toe;
     let least = 1e3, to = 0;
-    for (const a of [0, .4, -.4, .8, -.8, 1.2, -1.2, 1.7, -1.7, 2.3, -2.3]) {
+    for (const a of S.yours && stands ? [0] : [0, .4, -.4, .8, -.8, 1.2, -1.2, 1.7, -1.7, 2.3, -2.3]) {
       const way = looking(a), eye = at(way);
       let air = 0;
       for (const [b, k] of [[0, 5], [0, 13], [.5, 9], [-.5, 9]]) air += clamp(bodyAt(add(eye, mul(veer(way, up, b), h.back + k)))[0], -1, 4);
@@ -19990,7 +20017,8 @@ function eyeOn(dt, p, see, up, n, stands) {
   h.yaw = (h.yaw || 0) + (h.turn - (h.yaw || 0)) * (1 - Math.exp(-dt * 2.4));
   let looks = looking(h.yaw), eye = at(looks), push = 0;
   // (with stone in its way it goes round outside it, and looks in at you)
-  while (push < 6 && clear(eye) < 9) { push += 2; eye = add(eye, mul(n, 2)); }
+  if (S.yours && stands) eye = drawsNear(h, from, eye, up, clear(eye) / 9, dt);
+  else while (push < 6 && clear(eye) < 9) { push += 2; eye = add(eye, mul(n, 2)); }
   h.push = (h.push || 0) + (push - (h.push || 0)) * (1 - Math.exp(-dt * 6));
   if (h.push > .05) looks = norm(sub(mul(looks, h.back), mul(n, h.push * .8)));
   for (let k = 0; k < 3; k++) { const d = bodyAt(eye)[0]; if (d < 1.3) eye = add(eye, mul(faceAt(eye), 1.3 - d)); }
@@ -20014,11 +20042,11 @@ function keepOut(dt) {
   if (m.drift) {
     if (m.vr !== 0) { const d = norm(add(mul(m.dir, planet.R), mul(m.drift, dt))); m.dir = d; m.fwd = toward(d, add(d, m.fwd)); } else m.drift = null;
   }
-  if (!S || !S.pose || S.woke === null || mode !== 'walk' || m.hang || dot(S.pose.d, m.dir) < 0 || m.h < floorAt(m.dir) + 1.2) return;
+  if (!S || !S.pose || S.woke === null || mode !== 'walk' || m.hang || dot(S.pose.d, m.dir) < 0 || m.h < floorAt(m.dir) + 1.2 && !(S.yours && !m.mount && !m.slide)) return;
   const [d] = bodyAt(cam.pos);
   if (d > .9) return;
-  const p = add(cam.pos, mul(faceAt(cam.pos), Math.min(.9 - d, 14 * dt)));
-  m.dir = norm(p); m.h = Math.max(len(p) - planet.R - EYE, floorAt(m.dir)); m.fwd = toward(m.dir, add(m.dir, m.fwd));
+  const p = add(cam.pos, mul(faceAt(cam.pos), Math.min(.9 - d, 14 * dt))), stood = m.vr === 0 && m.h < floorAt(m.dir) + .3;
+  m.dir = norm(p); m.h = stood ? floorAt(m.dir) : Math.max(len(p) - planet.R - EYE, floorAt(m.dir)); m.fwd = toward(m.dir, add(m.dir, m.fwd));
   cam.pos = p;
 }
 // It feels you: every quarter of a minute or so of being climbed it growls, stops, and shakes itself
@@ -20120,7 +20148,7 @@ function soundHill(S, much) {
 
 // ---- when it wakes
 //
-// Read every signal of a world but one, and the hill the last of them stands on is no hill. It lies there until you come to
+// Read two of a world's signals, and the hill the next of them stands on is no hill. It lies there until you come to
 // it, and then it gets up. The shapes it is drawn with take the driver as long again to build as half of all the rest, so
 // they are built only once there is one to draw, aside, while the game goes on with the scene it has (build()); and a
 // world where there is nowhere for it to lie has none, and its last signal is one like the others.
@@ -20172,14 +20200,21 @@ function bedBy(b) {
   if (!best || best.cost >= 24) look(Array.from({ length: 4000 }, (_, i) => { const y = 1 - (i + .5) / 2000, q = Math.sqrt(1 - y * y); return [q * Math.cos(i * 2.4), y, q * Math.sin(i * 2.4)]; }).filter(d => heightAt(d) > 2).map(d => [gapTo(d, b.dir) * .2, d]));
   return best && best.cost < 24 ? best.d : null;
 }
+// which of them it lies under: the one the light goes on to from the second that was read (leadsNow()), whatever has been read since; or, where that
+// one has been read and nothing got up, the one it goes on to now
+function itsLight() {
+  const B = planet.beacons, order = planet.order, next = (k, ok) => { const from = B[order[k]] ? B[order[k]].dir : norm(cam.pos); return B.filter(ok).sort((a, b) => dot(b.dir, from) - dot(a.dir, from))[0]; }, first = next(1, b => b !== B[order[0]] && b !== B[order[1]]);
+  return first.got ? next(signals - 1, b => !b.got) : first;
+}
 function dreams() {
   const p = planet;
   answers();
   if (mode === 'loading' || mode === 'title' || p.visit && !sleeper) return;
   if (foggy()) return haunts();
+  stirs();
   if (!sleeper) {
-    if (dream.never || dream.none === p.seed || p.hill || p.beacons.length < 3 || p.beacons.length - signals !== 1) return;
-    const last = p.beacons.find(b => !b.got), bed = bedBy(last);
+    if (dream.never || dream.none === p.seed || p.hill || p.beacons.length < 3 || signals < 2 || surveyed()) return;
+    const last = itsLight(), bed = bedBy(last);
     if (!bed) { dream.none = p.seed; return; }
     last.dir = bed; last.base = mul(bed, p.R + heightAt(bed));
     sleeper = Object.assign(itsRound(last), { world: p.seed, wakes: time + 1e7 });
@@ -20195,6 +20230,76 @@ function dreams() {
   if (dot(S.d, cam.pos) > 0 && (mode === 'walk' ? far < 74 : far < 90 && len(cam.pos) - p.R < heightAt(S.d) + 60 && len(ship.vel) < 45)) S.wakes = time + 1.4;
 }
 
+// ---- before it
+//
+// Nobody says so, but something is here. Now and then, on foot, there is a sign of it, the stronger the nearer you are to where it lies: the ground trembles once and
+// the beasts look up, a ring runs over still water, the birds over there go up all at once, a few stones come loose, or something breathes, very low. Five or six times
+// till it wakes, never the same twice running, and only where there is what it takes for it to be seen, so that nobody takes it for a fault of the picture
+const stir = { of: null, n: 0, next: 0, last: '', at: null, side: 0, rings: [] };
+const STIRS = {
+  trembles(k) {
+    quake = { t: time, by: .008 + .022 * k * k };
+    for (const H of living.breed ? living.herds : []) if (gapTo(H.mid, me.dir) < 150) for (const b of H.beasts) if (time > b.flee) { b.mode = 'look'; b.until = time + 2.5 + 2 * Math.random(); }
+    // (without air it is felt all the same)
+    if (ac && ac.state === 'running' && document.hasFocus()) { puff(44, .9, .1 + .2 * k * k, .8, 3.2, master); if (planet.atmo) play('grind', .05 + .1 * k, { rate: .34, hz: 500, side: .5 * Math.sin(stir.side) }); }
+    return true;
+  },
+  // (still water before you: the sea close in, or a lake)
+  ring(k) {
+    if (planet.sea !== 1 || shower.now > .05) return false;
+    for (let i = 0; i < 24; i++) {
+      const d = outFrom(me.dir, veer(me.fwd, me.dir, (i % 6 - 2.5) * .16), 13 + 6 * Math.floor(i / 6));
+      if (heightAt(d) > -.5 || [6, -6].some(m => heightAt(outFrom(d, me.fwd, m)) > -.25) || hidden(cam.pos, mul(d, planet.R + .1))) continue;
+      const p = mul(d, planet.R + .03);
+      stir.rings = [[0, 1.7], [.8, 2.4], [1.9, 1.5]].map(([late, big]) => ({ p, t: time + late, big: big * (.75 + .5 * k) }));
+      if (soundsNow()) { puff(52, .9, .1 + .14 * k, .5, 2.4, master); play('lake', .16, { rate: .7, side: Math.sin(bearing(p)) * .6 }); }
+      return true;
+    }
+    return false;
+  },
+  birds() {
+    const F = living.breed && living.flocks.filter(F => F.since < 0 && dot(F.home, me.dir) > 0 && gapTo(F.home, me.dir) > 26 && gapTo(F.home, me.dir) < 170 && Math.abs(bearing(mul(F.home, planet.R))) < .75 && !hidden(cam.pos, mul(F.home, planet.R + groundAt(F.home) + 5))).sort((a, b) => dot(b.home, stir.at) - dot(a.home, stir.at))[0];
+    if (!F) return false;
+    for (let k = 0; k < 30; k++) { const d = outFrom(F.home, veer(levelAt(F.home)[0], F.home, Math.random() * 6.28), 40 + 55 * Math.random()); if (walkable(d) && slopeAt(d) < .45) { F.to = d; break; } }
+    F.since = time; F.lasts = 12 + 8 * Math.random();
+    flutter(mul(F.home, planet.R + groundAt(F.home) + 2), F.n);
+    if (soundsNow()) puff(48, .9, .08, .6, 2.4, master);
+    return true;
+  },
+  // (down a slope you look at)
+  stones(k) {
+    for (let i = 0; i < 18; i++) {
+      const d = outFrom(me.dir, veer(me.fwd, me.dir, (i % 3 - 1) * .3), 7 + 2.4 * Math.floor(i / 3)), down = gradeAt(d), l = len(down);
+      if (l < .45 || UPRIGHT.has(matAt(d)) || deep(d) || planet.sea && heightAt(d) < .4) continue;
+      const way = mul(down, -1 / l), side = cross(way, d), ink = coatOf(d).slice(0, 3).map(v => .12 + .8 * v ** (1 / 2.2));
+      for (let j = 0; j < 9 + 6 * k; j++) { const v = 1.6 + 2.4 * Math.random(); thrown.push({ p: add(mul(d, planet.R + heightAt(d) + .15), mul(side, 1.6 * (Math.random() - .5))), v: add(add(mul(way, v), mul(d, .5 - l * v * .8)), mul(side, .5 * (Math.random() - .5))), d, t: time + .9 * Math.random(), long: 1.6 + 1.2 * Math.random(), c: ['*', ':', '.'], ink, own: false, r: .03 + .03 * Math.random(), clod: ink.map(c => c ** 2.2), hold: .05, falls: .4 }); }
+      if (soundsNow()) { puff(50, .9, .08 + .1 * k, .5, 2.2, master); if (planet.atmo) play('stones', .2 + .12 * k, { rate: 1.05 + .2 * Math.random(), hz: 5200, side: Math.sin(bearing(mul(d, planet.R))) * .6 }); }
+      return true;
+    }
+    return false;
+  },
+  breath(k) {
+    if (!soundsNow() || !planet.atmo) return false;
+    play('steam', .05 + .16 * k, { rate: .3, hz: 240 + 260 * k, side: .7 * Math.sin(stir.side) }) || puff(120, .7, .05 + .08 * k, 1.6, 4.5);
+    puff(40, 1, .05 + .1 * k, 1.8, 4.5, master);
+    return true;
+  },
+};
+function stirs() {
+  const p = planet, s = stir, t = time;
+  while (s.rings.length && t >= s.rings[0].t) ringsLeft.push(s.rings.shift());
+  if (s.of !== p.beacons || s.next > t + 240) Object.assign(s, { of: p.beacons, n: 0, next: t + 48 + 24 * Math.random(), last: '', rings: [] });
+  if (mode !== 'walk' || me.hang || me.mount || me.slide || yonder.on || yonder.looks || ui.chart || time < ui.until || t < s.next || s.n > 5 || sleeper && sleeper.woke !== null) return;
+  if (p.hill || p.visit || p.quiet || dream.never || dream.none === p.seed || p.beacons.length < 3 || surveyed()) return;
+  // (where it lies, or will: under the third from here, as the light would lead)
+  let at = sleeper && sleeper.d;
+  if (!at) { at = me.dir; for (let left = p.beacons.filter(b => !b.got), n = signals; n < 3 && left.length; n++) { left.sort((a, b) => dot(b.dir, at) - dot(a.dir, at)); at = left.shift().dir; } }
+  s.at = at; s.side = bearing(mul(at, p.R));
+  const k = smooth(1000, 90, p.R * Math.acos(clamp(dot(at, me.dir), -1, 1))), names = Object.keys(STIRS).filter(n => n !== s.last).sort(() => Math.random() - .5), did = names.find(n => STIRS[n](k));
+  s.next = t + (did ? lerp(105, 50, k) * (.8 + .5 * Math.random()) : 6);
+  if (did) { s.last = did; s.n++; }
+}
+
 // Its hour. It gets up to lift its firs back into the sun. On a world so small the edge of the night is near: from 19 m over
 // the ground, where the sun is 15 degrees under the horizon, you see it. So the day draws to its end while you are on your
 // way to it, it walks in the dark with the light on its shoulders, and whoever climbs it climbs out into the sunrise; and
@@ -20204,8 +20309,14 @@ const HOUR = { waits: .06, walks: -.262 };   // how high the sun is where it lie
 function itsHour(dt) {
   const S = sleeper, p = planet;
   if (foggy()) return itsDay(dt);
-  if (!S || !S.pose || !dream.on || S.still || S.ending || mode === 'title' || mode === 'loading') return null;
-  const goal = S.woke === null || time < S.woke ? HOUR.waits : lerp(HOUR.waits, HOUR.walks, smooth(2, 30, time - S.woke)), now = skyTime();
+  if (!S || !S.pose || !dream.on || S.still || mode === 'title' || mode === 'loading') return null;
+  if (S.yours && !surveyed()) return dayWithIt(S, dt);
+  if (S.ending && !S.yours) return null;
+  // (all read, the day draws to its end once more, and the sun goes as it lies down)
+  if (S.yours && !S.sets) { S.sets = true; S.hour = null; }
+  // (as you take hold of it, down where you do not see the sun, the night goes by, to the side where it rises)
+  if (me.hang && S.sets && !planet.visit) { S.sets = false; S.hour = null; }
+  const goal = S.yours ? lerp(HOUR.waits + .04, -.17, S.ending ? smooth(0, 26, time - S.ending.at) : 0) : S.woke === null || time < S.woke ? HOUR.waits : lerp(HOUR.waits, HOUR.walks, smooth(2, 30, time - S.woke)), now = skyTime();
   if (!S.hour || Math.abs(time - S.hour.at) > .3) {
     const high = t => Math.asin(clamp(dot(S.pose.d, sunDir(t)), -1, 1));
     let best = null, was = high(now - 70), low = was, lowAt = now;
@@ -20229,7 +20340,7 @@ function itsHour(dt) {
 let quake = null;
 function answers() {
   if (dream.due && time > dream.due) {
-    const k = signals / planet.beacons.length;
+    const k = .4 + .2 * Math.min(signals, 2);
     dream.due = 0;
     if (!sleeper || sleeper.woke === null) {
       if (ac && ac.state === 'running' && document.hasFocus()) { groan(mul(norm(cam.pos), planet.R - 60), .12 + .5 * k * k, 3.2 + 2 * k); puff(46, .9, .06 + .3 * k * k, .7, 3, master); }
@@ -20273,6 +20384,658 @@ function layHill(d) {
   return mul(d, R + heightAt(d) + .1);
 }
 const hillCode = d => d.map(v => Math.round(v * 9999)).join('_'), hillFrom = s => (/^-?\d+_-?\d+_-?\d+$/.test(s || '') ? norm(s.split('_').map(Number)) : null);
+
+// ---- it is yours
+//
+// Its light read, and others left to read, it does not lie down again. The light goes on to the next as always; it lifts its head and looks after
+// it, turns, and walks there, with you on its back. It stops short of it, bends down, and waits. From then on it goes wherever the light goes, with you
+// on it or beside you, and stops where you come up to it. When the last light is read it lies down for good.
+//
+// Its steps are no longer counted off along a round but laid as it goes. A foot that is in the air has to know where it comes down, so there are
+// waymarks a few steps ahead of it, one to a step: where it will stand, which way it faces, how far it goes in a step there and how much it turns in
+// one, and from each to the next the one goes over into the other. What it wants comes in only at the end of them (waymark()).
+//
+// S.yours. T: how many steps it has made, and how much of the next; k: as many whole ones; beat: the seconds to one; goes: how much it is in its
+// stride, 0 standing to 1; pace: how far it strides out, 0 as it did on its round to 1 (STRIDES); ways, last: the waymarks by the step, and the last there
+// is; still: it stands. mind: what it is about, 'looks' after the light, 'goes' or 'waits', and since when; to: where it goes, {b: the light, d: the place,
+// face: what it turns to there}; route, at: the way there, and how much of it is behind it; work: the same while it is being found
+const STRIDES = { temperate: [28, 2.4], ocean: [31, 2.6], arid: [9.8, 1.04], frozen: [10.6, 1.05], molten: [23, 2.1], overgrown: [9.8, 1.02], airless: [42, 3.5] };   // how far it goes in a step when it strides out, m, and how long that takes it, s
+const TURNS_IN = [.42, .25];   // how much it turns in a step at the most, radians, on two feet and on four
+
+// Where one has got to, u of a step on from the waymark a, as its pace and its turning go over into those of the next one, b: up, ahead and to its right
+function onward(a, b, u) {
+  let x = 0, y = 0;
+  for (let i = 0; i < 4; i++) { const s = (i + .5) / 4 * u, q = a.w * s + (b.w - a.w) * s * s / 2, v = (a.v + (b.v - a.v) * s) * u / 4; x += v * Math.cos(q); y += v * Math.sin(q); }
+  const e = Math.atan2(y, x), way = veer(a.f, a.d, e), side = cross(way, a.d), m = Math.hypot(x, y) / planet.R, c = Math.cos(m), s = Math.sin(m);
+  const d = norm(add(mul(a.d, c), mul(way, s))), f = norm(veer(sub(mul(sub(mul(way, c), mul(a.d, s)), Math.cos(e)), mul(side, Math.sin(e))), d, a.w * u + (b.w - a.w) * u * u / 2));
+  return [d, f, cross(f, d)];
+}
+const atStep = (S, T) => { const W = S.yours.ways, j = Math.floor(T); return onward(W[j], W[j + 1] || W[j], T - j); };
+const offBy = (f, d, to) => Math.atan2(dot(to, cross(f, d)), dot(to, f));   // (how far one that faces f has to turn to its right to face `to`)
+
+// From now on it is. The step it is in the middle of is still one of its round
+function staysWithYou(S) {
+  const G = S.kind.gait, many = G.legs.length, T = Math.max(time - S.woke - RISE, 0) / G.beat, k = Math.floor(T), bends = -dot(S.round, S.d) / (len(cross(S.round, S.d)) * planet.R);
+  const ways = {};
+  for (let j = k; j <= k + 1; j++) { const [d, f] = S.along(madeWay(G, j)), v = G.step * Math.min(j / many, 1); ways[j] = { d, f, v, w: bends * v }; }
+  for (let n = k - many; n <= k + 1; n++) S.spot(n);
+  for (const n of [...S.spots.keys()]) if (n > k + 1) S.spots.delete(n);
+  isYours(S, T, ways, { goes: smooth(0, many, T), dawns: planet.visit ? null : time });
+  S.wring = S.shakes = S.halt = 0; S.held = false;
+  S.signal.told = S.signal.dir;
+  stepsOn(S);
+  keep();
+}
+function isYours(S, T, ways, more) {
+  const G = S.kind.gait, many = G.legs.length;
+  S.yours = {
+    T, first: T, k: Math.floor(T), beat: G.beat, goes: 0, pace: 0, ways, last: Math.max(...Object.keys(ways)), still: false, halts: false, there: false, heels: G.legs.map(() => 1), rolls: G.legs.map(() => 1), keep: [],
+    mind: 'looks', since: time, to: null, route: null, at: 0, work: null, read: -1, met: false, alone: false, lair: null, look: null, turns: [0, 0], up_: {}, gap: 1e9, came: time,
+    bend: 0, lend: 0, lift: 0, mild: 0, palm: null, reach: null, takes: null, low: false, up: false, aims: 0, bowTo: null, lows: null, asks: null, dawns: null, ...more,
+  };
+  S.spot = n => S.spots.get(n) || S.spots.get(n - many) || S.spots.get(n - 2 * many);
+}
+// As a foot comes down, the step after the next is settled: how far the waymarks reach, and which feet have a place to come down on, two steps ahead on four feet and
+// one on two
+function stepsOn(S) {
+  const Y = S.yours, many = S.kind.gait.legs.length, on = many > 2 ? 2 : 1;
+  Y.keep = keepsOff(S);
+  while (Y.last < Y.k + on * 2) waymark(S);
+  for (let n = Y.k + 1; n <= Y.k + on; n++) if (!S.spots.has(n)) setsFoot(S, n);
+  for (const n of S.spots.keys()) if (n < Y.k - 2 * many) S.spots.delete(n);
+  lowsAhead(S);
+}
+// How low it has its hips: at the end of a long stride the foot it leaves behind it hardly reaches the ground, and it would drop at each step, and whoever stands on it with it.
+// So it goes down to what the worst of a step asks for, and the beginning of the next one, in as much time as there is till then, and up again as slowly. (lows: from what to what
+// and by when, and how fast it was going down as that was settled)
+function lowsAhead(S) {
+  const Y = S.yours, t = time - S.woke, T = Y.T, was = Y.lows, at = [T, ...[.03, .12, .19, .22, .26, .38, .5, .62, .67, .72, .8, .87, .92, .95, .97, 1, 1.06, 1.14, 1.2, 1.23, ...(S.kind.gait.legs.length > 2 ? [1.34, 1.44, 1.5] : [])].map(u => Y.k + u).filter(u => u > T)];
+  const all = at.map(x => { Y.asks = []; Y.T = x; poseOf(S, t); return Y.asks; }), L = Y.lows = { at: T, by: 0, from: all[0].map((a, i) => (was ? lowNow(was, i, T) : a)), goes: all[0].map((_, i) => (was ? (lowNow(was, i, T + .01) - lowNow(was, i, T - .01)) * 50 : 0)), to: all[0].map((_, i) => Math.max(...all.map(a => a[i])) + .05) };
+  Y.T = T; Y.asks = null;
+  for (const u of [1.3, 1.05, .9, .78, .6, .45, .3, .2, .12]) { L.by = T + u * (Y.k + 1 - T); if (all.every((a, n) => a.every((x, i) => lowNow(L, i, at[n]) > x - .04))) break; }
+}
+function lowNow(L, i, T) { const D = L.by - L.at, s = clamp((T - L.at) / D, 0, 1), q = s * s * (3 - 2 * s); return lerp(L.from[i], L.to[i], q) + s * (1 - s) * (1 - s) * D * L.goes[i]; }
+// (from the middle between a and b to the middle between b and c, without a kink)
+const evenly = (a, b, c, u) => .5 * (1 - u) ** 2 * a + (.5 + u * (1 - u)) * b + .5 * u * u * c;
+// (asked: how high they would be of themselves; h: how high they can be now. But never so low that the leg that stands high has no room left to bend: then the one in the hole is
+// stretched a little)
+function lowered(S, T, i, asked, h) {
+  const Y = S.yours, least = asked * .7;
+  if (Y.asks) { Y.asks[i] = Math.max(Y.asks[i] || 0, Math.min(asked - h, asked - least)); return h; }
+  return Math.max(Y.lows ? Math.min(h, asked - lowNow(Y.lows, i, T) * smooth(.6, .95, asked / S.kind.gait.hips)) : h, least);
+}
+// how much the knee of a leg goes up as its foot is lifted as high as its hip and ahead of it (behind it, for one that bends the other way): else it would turn over there
+const liftsKnee = (L, v, d, f) => .9 * smooth(.5, .2, -dot(v, d) / (L.up + L.low)) * smooth(0, .5, L.bend * dot(v, f) / Math.max(len(v), .1));
+// A foot that is set a long way up goes along under its hip, not through it, where the leg would turn over: it is kept below a bow round the hip, gently as it comes near
+function tucks(o, hip, d, f) {
+  const v = sub(o.ankle, hip), m = .3 * (o.L.up + o.L.low), over = dot(v, d) - m * ((dot(v, f) / (1.6 * m)) ** 2 - 1), by = over > 1.5 ? over : Math.max(over + 1.5, 0) ** 2 / 6;
+  if (by) for (const k of ['ankle', 'heel', 'toe']) o[k] = sub(o[k], mul(d, by));
+}
+// The next waymark. It makes for the way it has found (route), a place on it some way ahead; it turns the more the further off that is to one side, and goes the
+// slower the more it has to turn, so that what lies behind it is turned to on the spot; and it comes to a stop at the end of it, and turns to the light
+function waymark(S) {
+  const Y = S.yours, G = S.kind.gait, a = Y.ways[Y.last], top = lerp(G.step, STRIDES[planet.walks][0], Y.pace), most = TURNS_IN[G.legs.length > 2 ? 1 : 0];
+  let v = 0, w = 0;
+  if ((Y.mind === 'goes' || Y.mind === 'rests') && Y.route) {
+    const left = gapTo(a.d, Y.to.d);
+    if (left < 9 || left < 22 && dot(toward(a.d, Y.to.d), a.f) < 0) Y.there = true;
+    while (Y.at < Y.route.length - 1 && gapTo(Y.route[Y.at], a.d) < 40 + 40 * Y.pace) Y.at++;
+    let off = Y.there && !Y.to.face ? 0 : offBy(a.f, a.d, toward(a.d, Y.there ? Y.to.face : Y.route[Y.at]));
+    if (Y.there) off = Math.sign(off) * Math.max(Math.abs(off) - 1.7, 0);
+    // (as much of it as is left once the turning it is in has run out: so it does not turn too far)
+    w = Math.abs(off) < .03 && Y.there ? 0 : clamp(off - a.w * .5, -most, most);
+    // (with care where the land goes up or down before it; and no faster than it can still come to rest from in what is left)
+    const h = [0, 13, 26, 39].map(m => bedAt(m ? outFrom(a.d, a.f, m) : a.d)), rough = Math.max(...h) - Math.min(...h);
+    v = Y.there ? 0 : Math.min(top * clamp(1.5 - Math.abs(off) / .8, 0, 1) * lerp(1, .5, smooth(10, 24, rough)), .6 * top * (Math.sqrt(.25 + 3.33 * Math.max(left - a.v / 2, 0) / top) - .5));
+  }
+  v = clamp(v, a.v - .6 * top, a.v + .45 * top); w = clamp(w, a.w - .6 * most, a.w + .6 * most);
+  const b = { v: v < .3 ? 0 : v, w }, [d, f] = onward(a, b, 1);
+  Y.ways[++Y.last] = Object.assign(b, { d, f });
+  delete Y.ways[Y.last - 12];
+}
+// What it goes round: where, and how wide that is, m
+function keepsOff(S) {
+  const p = planet, out = p.beacons.filter(b => b !== S.signal).map(b => [b.dir, 8]), here = S.pose.d, near = d => dot(d, here) > 0 && gapTo(d, here) < 90;
+  if (ship.parked || ship.aloft || ship.coming) out.push([ship.coming ? ship.coming.at.spot : norm(ship.pos), 5]);
+  for (const f of p.finds) out.push([norm(f.pos), f.what === 'stones' ? HENGE + 2 : 3.5]);
+  for (const q of p.left || []) if (!q.gone) for (const o of q.at || [q]) out.push([o.d, q.what === 'ribs' ? 9 : 3]);
+  for (const H of living.breed ? living.herds : []) if (near(H.mid)) for (const b of H.beasts) out.push([b.d, 2.5]);
+  if (mode === 'walk' && !me.hang) out.push([me.dir, 3]);
+  return out;
+}
+const asideBy = (d, f, m) => (m ? outFrom(d, norm(cross(f, d)), m) : d);   // (so far to the right of the way f)
+// Where its n-th footfall is to be: under its hip, as that will stand half way through the time the foot bears it; or a little beside that, where something is that it
+// would tread on, or a tree, or the ground is steep or far below where it stands. (swing: how much of a step it is in the air; high: how far it is lifted, over whatever lies between)
+function setsFoot(S, n) {
+  const Y = S.yours, G = S.kind.gait, many = G.legs.length, L = G.legs[((n - 1) % many + many) % many], F = L.foot, was = S.spot(n - many) || null, swing = Math.max(Math.min(many > 2 ? lerp(1, 1.45, Y.pace) : G.swing, n - Y.T - .02), .1);
+  const [d, f, r] = atStep(S, n + (many - swing) / 2), home = norm(add(mul(d, planet.R), add(mul(f, L.z), mul(r, L.j * L.track)))), face = q => toward(q, add(q, f)), sole = F.long * .5 + 1;
+  if (was && gapTo(was.home || was.at, home) < 1.6 && dot(was.on, face(home)) > .99) { S.spots.set(n, { ...was, n, same: true }); return; }
+  const others = [1, 2, 3].slice(0, many - 1).map(i => S.spot(n - i)).filter(q => q), level = others.length ? others.reduce((a, q) => a + q.h, 0) / others.length : bedAt(d);
+  const near = Y.keep.filter(([q, m]) => dot(q, home) > 0 && gapTo(q, home) < m + sole + 9);
+  const lands = q => { const on = face(q), out = cross(on, q); return { at: q, on, toes: soleAt(q, out, on, F.toe - 1), heel: soleAt(q, out, on, F.toe - F.long - .4) }; };
+  let best = null;
+  // (the last of them only where it would come down in a hole)
+  for (const [x, z] of [[0, 0], [2.5, 0], [-2.5, 0], [0, 3], [0, -3], [4.5, 2.5], [-4.5, 2.5], [4.5, -2.5], [-4.5, -2.5], [0, 6], [0, -6], [6.5, 0], [-6.5, 0], [0, -9], [0, 9], [6, -9], [-6, -9], [0, -12], [9, 0], [-9, 0]]) {
+    if (best && best.c < 3.5 && Math.hypot(x, z) > 8) break;
+    const q = x || z ? norm(add(mul(home, planet.R), add(mul(r, x), mul(f, z)))) : home, t = lands(q);
+    t.c = .3 * Math.hypot(x, z) + near.reduce((c, [o, m]) => c + 3 * Math.max(m + sole - gapTo(o, q), 0), 0) + (UPRIGHT.has(matAt(q)) ? 1.2 : 0) + .5 * Math.max(Math.abs(t.toes - t.heel) - 1.5, 0) + .4 * Math.max(Math.abs(t.toes - level) - 5, 0);
+    if (!best || t.c < best.c) best = t;
+    if (best.c < .4) break;
+  }
+  const { at, on, toes, heel } = best, far = was ? gapTo(was.at, at) : 0;
+  // (how high it is to be lifted if it goes so far out to one side; and where that is more than a leg can, it goes round)
+  const most = .32 * (L.up + L.low), over = b => {
+    let o = 0;
+    for (let q = .2; q < .85; q += .08) { const d = asideBy(norm(mix3(was.at, at, q * q * (3 - 2 * q))), on, b * Math.sin(Math.PI * q) ** 2); o = Math.max(o, (Math.max(bedAt(d), bedAt(outFrom(d, on, F.toe))) - lerp(was.h, toes, smooth(.15, .85, q)) + 1.2) / Math.sin(Math.PI * q) ** 1.6); }
+    return o;
+  };
+  let lift = was ? over(0) : 0, bow = 0;
+  for (const b of [4, -4, 8, -8, 12, -12]) { if (lift < most) break; const o = over(b); if (o < lift - 1) { lift = o; bow = b; } }
+  S.spots.set(n, { n, j: L.j, at, on, home, h: toes, tips: clamp(Math.atan2(toes - heel, F.long - .6), -.7, .7), wide: F.wide[1] + .9, long: F.long * .5 + 2.4, swing, bow, high: Math.min(Math.max(G.high * smooth(0, 12, far), lift), most) });
+}
+// Its feet, as poseOf() has them
+function feetOf(S, T) {
+  const Y = S.yours, G = S.kind.gait, many = G.legs.length, k = Math.floor(T), R = planet.R;
+  return G.legs.map((L, i) => {
+    const n = k - ((k - 1 - i) % many + many) % many, a = T - n, from = S.spot(n), next = S.spots.get(n + many), to = next && !next.same ? next : null, F = L.foot, swing = to && to.swing || G.swing, stands = many - swing;
+    const q = to ? clamp((a - stands) / swing, 0, 1) : 0, g = q * q * (3 - 2 * q), up = Math.sin(Math.PI * q) ** 1.6, dug = from.h - S.digs * (from.same || from.dug ? 1 : smooth(0, .34 / Y.beat, a)), to_ = to || from;
+    const heel = Y.heels[i] ? (many > 2 ? .4 * smooth(stands - .3, stands, a) * smooth(.4, 0, q) : smooth(stands - .4, stands, a) * smooth(stands + .55, stands + .05, a)) * Y.heels[i] : 0;
+    let base, fore;
+    if (to && to.s !== undefined) { const [up, on, side] = S.along(lerp(from.s, to.s, g)); fore = on; base = norm(add(mul(up, R), mul(side, L.j * (L.track - .8 * Math.sin(Math.PI * q))))); }
+    else { base = to ? norm(mix3(from.at, to.at, g)) : from.at; fore = to ? toward(base, add(base, mix3(from.on, to.on, g))) : from.on; if (q) base = asideBy(base, fore, to.bow * Math.sin(Math.PI * q) ** 2 - L.j * .8 * Math.sin(Math.PI * q)); }
+    const h = lerp(dug, to_.h, smooth(.15, .85, q)) + (to ? to.high ?? G.high : 0) * up, tilt = heel * .75 - .28 * up * smooth(.4, .9, q) - lerp(from.tips, to_.tips, smooth(.2, .9, q));
+    const toe = add(mul(base, R + h + F.up), mul(fore, F.toe)), back = add(mul(fore, -Math.cos(tilt)), mul(base, Math.sin(tilt))), top = add(mul(base, Math.cos(tilt)), mul(fore, Math.sin(tilt)));
+    return { j: L.j, L, q, toe, heel: add(toe, mul(back, F.long)), ankle: add(add(toe, mul(back, F.ankle)), mul(top, F.rise)) };
+  });
+}
+
+// A hand that hangs down is taken up, by and by, where the land would be in its way, and so is a head that hangs low (j: which of them; by: how much, now)
+function overLand(S, j, p) { const U = S.yours.up_, u = U[j] || (U[j] = { by: 0 }), d = norm(p); if (!S.yours.asks) { u.at = d; u.low = len(p) - planet.R; } return add(p, mul(d, u.by)); }
+
+// ---- the ride, seen from outside
+//
+// Sit back up there and touch nothing, and you see it go: from behind and above, from the ground as it comes up and steps over, from the side
+// against the light, and over your own shoulder, where you sit at the front of its hill. It is the picture alone that is taken from there: your
+// eye and your ears, and all that goes by them, stay with you, and the first key or turn of the mouse has you back. (v shows it at once.)
+//
+// Each of these: secs, how long at the most; sets(), where to stand for it, the i-th time round (null: nowhere, and the next one is tried); goes(),
+// where the eye is and what it looks at, t seconds on (null: that was all of it); and ease, how many seconds the eye takes to come after.
+const BACK_AFTER = 5.5, reel = { idle: 0, sits: 0, to: null, n: -1, since: 0, base: null, pos: null, aim: null, eyes: null };
+const SHOTS = [
+  // from behind and above, over the hill to where it is going
+  { secs: 13, ease: 1.1, sets: (P, H, i) => ({ side: i % 2 ? -1 : 1 }), goes: (P, H, b, t) => [
+    add(P.top, add(mul(P.d, .3 * H), add(mul(P.f, -1.3 * H), mul(P.r, b.side * (.75 - .05 * t) * H)))),
+    add(P.top, add(mul(P.f, .45 * H), mul(P.d, -.32 * H)))] },
+  // from the ground, near its way, a man's height up. It comes, and goes by
+  { secs: 16, ease: 0, sets(P, H) {
+    for (const far of [1.7, 1.45, 2, 1.2]) for (const off of [.42, -.42, .6, -.6]) {
+      const q = outFrom(outFrom(P.d, P.f, far * H), P.r, off * H);
+      if (deep(q) || [TREE, CRYSTAL, SPIRE, LAVA].includes(matAt(q)) || slopeAt(q) > .7 || keptBy(q, 3)) continue;
+      const at = mul(q, planet.R + Math.max(heightAt(q), planet.sea ? 0 : -1e9) + 2.2);
+      if (opens(at, P.top) && opens(at, P.head)) return { at };
+    }
+    return null;
+  }, goes(P, H, b) {
+    const by = sub(b.at, mul(P.d, len(b.at))), past = dot(sub(P.top, b.at), P.f);
+    return past > .9 * H || bodyAt(b.at)[0] < 8 || len(by) < 1 ? null : [b.at, add(mul(add(P.top, P.head), .5), mul(P.d, -.12 * H))];
+  } },
+  // its face, from before it
+  { secs: 10, ease: .5, sets: (P, H, i) => ({ side: i % 2 ? 1 : -1 }), goes(P, H, b, t) {
+    const [, w, , l] = P.pieces[sleeper.kind.headAt], far = 14 + 2.7 * Math.max(w, l), at = add(P.head, add(mul(P.f, far * (1 - .02 * t)), add(mul(P.r, b.side * far * (.72 - .02 * t)), mul(P.d, 1.5))));
+    return bodyAt(at)[0] > 5 && opens(at, P.head) ? [at, add(P.head, mul(P.d, .8))] : null;
+  } },
+  // from the side the sun is not on, level with its knees
+  { secs: 13, ease: .9, sets(P, H) { const s = sunDir(), side = dot(s, P.r) > 0 ? -1 : 1; return { side: Math.abs(dot(s, P.d) - .25) < .4 ? side : -side }; }, goes(P, H, b, t) {
+    const q = outFrom(outFrom(P.d, mul(P.r, b.side), 1.65 * H), P.f, (.5 - .07 * t) * H), low = Math.max(...[0, 14, 30].map(m => groundAt(outFrom(q, mul(P.r, -b.side), m))));
+    const at = mul(q, planet.R + low + .22 * H), aim = add(mul(P.top, .55), mul(P.d, .45 * (planet.R + groundAt(P.d) + .2 * H)));
+    return opens(at, P.top) ? [at, add(aim, mul(P.f, .1 * H))] : null;
+  } },
+  // and over your shoulder, to where you both are going
+  { secs: 11, ease: 0, sets(P, H, i) {
+    const p = me.hang.body;
+    if (!me.hang.stands || me.hang.borne) return null;
+    for (const [f, r] of [[4.6, 1.6], [4.6, -1.6], [3.4, .8], [3.4, -.8], [2.6, 2.6], [2.6, -2.6]]) {
+      const on = add(mul(P.f, -f), add(mul(P.r, i % 2 ? r : -r), mul(P.d, 2.7)));
+      if ([.3, .6, 1, 1.15].every(k => bodyAt(add(p, mul(on, k)))[0] > .55)) return { f: -f, r: i % 2 ? r : -r };
+    }
+    return null;
+  }, goes(P, H, b) {
+    const p = me.hang.body, at = add(p, add(mul(P.f, b.f), add(mul(P.r, b.r), mul(P.d, 2.7))));
+    return bodyAt(at)[0] > .4 ? [at, add(p, add(mul(P.f, 6), mul(P.d, -1.2)))] : null;
+  } },
+];
+// whether nothing of the land is between the two
+function opens(a, b) {
+  for (let k = 1; k < 12; k++) { const p = mix3(a, b, k / 12); if (len(p) - planet.R < groundAt(norm(p)) + 1.5) return false; }
+  return true;
+}
+const ridesOn = () => mode === 'walk' && !!sleeper && !!sleeper.yours && sleeper.yours.mind === 'goes' && !sleeper.yours.still && !sleeper.yours.takes && !!me.hang && !me.hang.air && !ui.chart;
+const touches = () => !!(look.x || look.y || Math.hypot(stick.x, stick.y) > .15 || [...keys].some(k => /^([wasdcfqe ]|shift|arrow\w+)$/.test(k)));   // (a picture saved or a link made is of what you see)
+// Before the picture is drawn: whether it is taken from out there now, and from where. eyes: yours, and that one
+function filmed(dt) {
+  const R = reel, S = sleeper, h = me.hang, on = ridesOn() && !touches();
+  R.eyes = null;
+  R.sits = clamp(R.sits + (on && R.idle > BACK_AFTER && h.stands && !h.borne ? dt / 1.4 : -dt / .4), 0, 1);
+  if (!on) {
+    // (on the way there still: where it is, it stays)
+    if (R.to) { if (h && h.borne) { h.borne = null; h.hold = holdAt(h.body); } R.to = null; }
+    R.idle = 0; R.n = -1; return;
+  }
+  const was = R.idle, P = S.pose, H = len(P.top) - planet.R - groundAt(P.d), t = () => time - R.since;
+  R.idle += dt;
+  if (R.idle < BACK_AFTER) return;
+  // whoever sits back walks to the front of the hill, and sits down there with the land before him
+  if (was < BACK_AFTER && !h.borne && (h.stands || /hill|gate|tree|ice/.test(S.kind.cut[h.hold.i][0]))) {
+    const to = onItsBack(S, h.body), at = h.hold, far = len(sub(placeOf(to), h.body));
+    if (far > 2 || !h.stands) { carries(() => placeOf(at), () => placeOf(to), Math.max(far / 2.4, .8), 0, wayAbout(S, h.body, placeOf(to))); R.to = to; }
+  }
+  if (R.to && h.borne && time - h.borne.since > h.borne.takes) { h.borne = null; h.hold = R.to; R.to = null; }
+  if (h.stands) { const up = norm(h.body); me.fwd = toward(up, add(up, mix3(me.fwd, P.f, 1 - Math.exp(-dt / 1.3)))); me.pitch *= Math.exp(-dt / 1.3); }
+  if (STILL.matches) return;
+  let now = R.n >= 0 && t() < SHOTS[R.n % SHOTS.length].secs ? SHOTS[R.n % SHOTS.length].goes(P, H, R.base, t()) : null;
+  for (let i = 0; !now && i < SHOTS.length; i++) {
+    const shot = SHOTS[++R.n % SHOTS.length];
+    R.since = time; R.pos = R.aim = null;
+    R.base = shot.sets(P, H, Math.floor(R.n / SHOTS.length));
+    now = R.base && shot.goes(P, H, R.base, 0);
+  }
+  if (!now) { R.n = -1; return; }
+  const { ease } = SHOTS[R.n % SHOTS.length];
+  R.pos = R.pos && ease ? mix3(R.pos, now[0], 1 - Math.exp(-dt / ease)) : now[0];
+  R.aim = R.aim && ease ? mix3(R.aim, now[1], 1 - Math.exp(-dt / .35)) : now[1];
+  const low = planet.R + groundAt(norm(R.pos)) + 1.4, pos = len(R.pos) < low ? mul(norm(R.pos), low) : R.pos;
+  R.eyes = [{ ...cam }, { ...cam, pos, fwd: norm(sub(R.aim, pos)), up: norm(pos) }];
+}
+// Gives the picture that eye, or yours back; each keeps what was worked out for it (drawScene())
+const seesFrom = i => { const E = mode === 'walk' && reel.eyes; if (E) { E[1 - i] = { ...cam }; Object.assign(cam, E[i]); } };
+
+// ---- up, and down again
+//
+// It takes you up. Bent down it stands as it did when it was half way out of the ground (bent()), and holds out to you what each of them can: the bearer its left hand,
+// the kiln a fist, the walking wood a paw, the wader and the mesa their head, the tusker its tusks; and the wanderer, that has its arms full, sets the hill down. You step onto that, it
+// gets up, and you step over onto its back. Down again it is the same the other way round.
+//
+// S.yours.bend: how far down it is, 0 to 1; lend: how far it holds that out; lift: how far up, 0 on the ground at S.bowAt, 1 by its back; palm: where whoever stands on it stands. takes: what is
+// going on, {way: 1 up, -1 down; step; since}. BENDS: how far back on its way up it is when it is right down, seconds after waking; and where on the ground before it can reach,
+// metres to its right and ahead, from, to; and how far off you that is to be, for the size of it
+const BENDS = { temperate: [7, -21, -5, 9, 22, 6], ocean: [7, -13, 13, 13, 25, 6], arid: [9.5, -17, 17, 20, 36, 11], frozen: [5.4, -16, -12, 34, 38, 5], molten: [7, -21, -6, 10, 22, 8], overgrown: [7, -29, -14, 10, 27, 7], airless: [7, 0, 0, 0, 0, 12] };
+const bent = (S, t) => lerp(Math.min(t, RISE), BENDS[planet.walks][0], smooth(0, 1, S.yours.bend));
+// what is held out: between where it would be of itself (own) and the way from the ground up to its back (up), out by so much on that way (aside). high: how far over it you stand
+function lends(c, own, up, aside, high) {
+  const S = c.S, Y = S.yours;
+  if (!Y || !(Y.lend > 0) || !S.bowAt) return null;
+  const much = smooth(0, 1, Y.lend), s = smooth(0, 1, Y.lift), at = mix3(own, add(mix3(add(S.bowAt, mul(c.d, 2.6)), up, s), mul(aside, Math.sin(Math.PI * s))), much);
+  Y.palm = add(at, mul(c.d, high));
+  return { at, much, s };
+}
+// a neck that brings its head there: from its root, over, and down to it; and where it is to be over its own back it goes up first and round. You stand on the head, out from where the neck
+// comes to it (reach: the way that comes)
+function neckTo(c, root, own, up, high, out) {
+  const Y = c.S.yours, q = lends(c, own[3], up, add(mul(c.f, 10), mul(c.d, 7)), high);
+  if (!q) return own;
+  const v = sub(q.at, root), l = len(v), most = c.K.n === 3 ? 46 : 36, to = l > most ? add(root, mul(v, most / l)) : q.at;
+  const bow = add(mix3(add(mul(root, .35), mul(to, .65)), add(mul(root, .5), mul(to, .5)), q.s), add(mul(c.d, lerp(9, 17, q.s)), mul(c.f, 17 * q.s))), on = k => add(add(mul(root, (1 - k) ** 2), mul(bow, 2 * k * (1 - k))), mul(to, k * k));
+  Y.reach = norm(sub(to, bow));
+  Y.palm = add(add(to, mul(c.d, high)), mul(toward(c.d, add(c.d, Y.reach)), out));
+  return [.3, .58, .84, 1].map((k, i) => (i < 3 ? mix3(own[i], on(k), q.much) : to));
+}
+// the tusker's: one of its tusks (p: the places along it, from the root to the tip), that you go up along as it lifts its head, to its brow (top)
+function tuskTo(c, p, top) {
+  const Y = c.S.yours;
+  if (!Y) return;
+  const way = [mix3(p[2], p[3], .62), p[2], p[1], top].map((q, i) => (i < 3 ? add(q, mul(c.d, [1.7, 2.6, 3.4][i])) : q)), s = smooth(0, 1, Y.lift) * 2.999, i = Math.floor(s);
+  Y.palm = mix3(way[i], way[i + 1], s - i);
+}
+// (how far down it is on its hind legs: the tusker kneels before)
+const behind = c => (c.S.yours && c.K.n === 4 ? lerp(c.t, 10.4, smooth(0, 1, c.S.yours.bend)) : c.t);
+// where on the ground before it that is to come down: beside where you are, never on you, nor so that its arm would lie over you; or as near to that as it can reach
+function reachTo(S, d) {
+  // (the wanderer: where it has its hill)
+  if (S.kind.n === 7) { const m = norm(S.pose.pieces[S.kind.hillAt][0]); return mul(m, planet.R + heightAt(m)); }
+  const [, x0, x1, z0, z1, off] = BENDS[planet.walks], R = planet.R, r = cross(S.f, S.d), v = sub(d, S.d), X = dot(v, r) * R, Z = dot(v, S.f) * R;
+  let best = null;
+  for (let i = 0; i <= 5; i++) for (let k = 0; k <= 4; k++) {
+    const x = lerp(x0, x1, i / 5), z = lerp(z0, z1, k / 4), far = Math.hypot(X - x, Z - z), t = clamp((x * .5 * (X - x * .5) + z * Z) / Math.max(x * x * .25 + z * z, 1), 0, 1), over = Math.hypot(X - x * .5 * (1 + t), Z - z * t);
+    const c = (far < off ? 3 * (off - far) : far - off) + 2 * Math.max(off - over, 0) + .02 * Math.hypot(x, z);
+    if (!best || c < best.c) best = { c, at: norm(add(mul(S.d, R), add(mul(r, x), mul(S.f, z)))) };
+  }
+  return mul(best.at, R + Math.max(heightAt(best.at), planet.sea ? -.4 : -1e9));
+}
+// whether it is there for you to get on: a part of it in your hand's reach, or what it holds out before you
+function offersYou() {
+  const S = sleeper, Y = S && S.yours;
+  return !!Y && mode === 'walk' && !me.hang && !me.mount && !S.ending && Y.mind !== 'rests' && (graspable() || Y.lend > .8 && !Y.lift && !!S.bowAt && gapTo(me.dir, norm(S.bowAt)) < BENDS[planet.walks][5] + 5);
+}
+// whether you are up on it, and not on your way up a leg by your hands
+const aboard = () => !!me.hang && !sleeper.ending && (me.hang.stands || me.h - floorAt(me.dir) > 14 || /hill|gate|tree|ice/.test(sleeper.kind.cut[me.hang.hold.i][0]));
+// (that it lets you down is said where it has stopped by a light. f does it anywhere)
+const letsOff = S => (!S.yours.takes && S.yours.there && S.yours.bend > .6 ? 'get down' : '');
+// f, by any part of it: it takes you up. f on its back: it lets you down
+function takesYou(S, way) {
+  const Y = S.yours;
+  if (Y.takes || Y.mind === 'rests') return;
+  Y.takes = { way, step: 0, since: time };
+  if (way > 0) S.bowAt = reachTo(S, me.dir);
+  // (with a leg in your hands and what it could hold out to you far round on the other side, you run up by the leg)
+  Y.takes.runs = way > 0 && S.kind.n !== 7 && graspable() && gapTo(me.dir, norm(S.bowAt)) > BENDS[planet.walks][5] + 12;
+  // (on its way, it stops for that)
+  if (Y.mind === 'goes' && !Y.there) Object.assign(Y, { mind: 'waits', since: time, to: { b: Y.to.b, meets: true }, met: true });
+}
+// Whoever is on the way, from a to b, both of which may move: so long, in a bow so high; and then goes with b. Or by way of c, over the stone, on hands and feet
+function borne(dt) {
+  const m = me, h = m.hang, b = h.borne, k = clamp((time - b.since) / b.takes, 0, 1), s = smooth(0, 1, k), p0 = b.from(), p1 = b.to();
+  let p = b.by ? mix3(mix3(p0, b.by, s), mix3(b.by, p1, s), s) : add(mix3(p0, p1, s), mul(norm(p1), b.high * Math.sin(Math.PI * k))), q = p;
+  // (never through the stone)
+  for (let i = 0; i < 3; i++) { const c = bodyAt(q)[0] - 1; if (c < 0 || b.hugs && c < 8) q = sub(q, mul(faceAt(q), c)); }
+  b.off = b.off ? mix3(b.off, sub(q, p), 1 - Math.exp(-dt * 9)) : sub(q, p);
+  h.body = p = add(p, b.off);
+  const up = norm(p), right = cross(m.fwd, up);
+  m.dir = up; m.fwd = toward(up, add(up, add(m.fwd, mul(right, look.x * SENS + (held('arrowright') - held('arrowleft')) * dt * 1.6))));
+  m.pitch = clamp(m.pitch - look.y * SENS + (held('arrowup') - held('arrowdown')) * dt * 1.2, -1.5, 1.5);
+  h.moving = k > 0 && k < 1; h.ph += dt * (h.moving ? b.hugs ? 13 : 6 : 0); m.grip = 1;
+  h.n = b.hugs ? norm(mix3(h.n, faceAt(p), 1 - Math.exp(-dt * 6))) : up; h.stands = !b.hugs || dot(h.n, up) > .6;
+  eyeOn(dt, p, add(mul(m.fwd, Math.cos(m.pitch)), mul(up, Math.sin(m.pitch))), up, h.n, h.stands);
+  for (let i = 0; i < 4; i++) { const c = bodyAt(cam.pos)[0]; if (c > .35) break; cam.pos = add(cam.pos, mul(faceAt(cam.pos), .4 - c)); }
+}
+function carries(from, to, takes, high, by, hugs) { if (!me.hang) me.hang = { hold: holdAt(from()), n: norm(from()), body: from(), arm: null, lunge: 0, stands: true, slid: 0, ph: 0, beat: 0, sprung: true }; me.hang.borne = { from, to, takes, high, by, hugs, since: time }; }
+// (by way of where: out past the rim of the hill, on the side of p, and in over it)
+function overRim(S, p) { const [mid, W] = S.pose.pieces[S.kind.hillAt], d = S.pose.d, v = sub(p, mid); return add(add(mid, mul(norm(sub(v, mul(d, dot(v, d)))), W * 2.3)), mul(d, 12)); }
+// (or round what stands between the two)
+function wayAbout(S, a, b) { for (let k = 1; k < 8; k++) if (bodyAt(mix3(a, b, k / 8))[0] < .6) { const d = S.pose.d, m = mix3(a, b, .5); return add(m, add(mul(norm(sub(m, mul(d, dot(m, d)))), 12), mul(d, 5))); } }
+// The place on its back that whoever comes from p steps to: well before the middle of the hill, level, and with nothing standing in the view ahead
+function onItsBack(S, p) {
+  const P = S.pose, hill = S.kind.hillAt, [mid, W, up, H] = P.pieces[hill], cu = sub(up, mid), stands = P.pieces.filter((_, i) => /gate|tree|ice/.test(S.kind.cut[i][0]));
+  let best = null;
+  for (const m of [.3, .5, .7]) for (let k = -4; k <= 4; k++) {
+    const a = k * .3; let q = add(add(mid, mul(cu, H + 2)), add(mul(P.f, m * W * Math.cos(a) / S.kind.long), mul(P.r, m * W * Math.sin(a))));
+    for (let i = 0; i < 14; i++) { const d = bodyAt(q)[0]; q = d > 1.3 ? sub(q, mul(cu, Math.min(d - 1.08, 2))) : add(q, mul(faceAt(q), 1.08 - d)); }
+    const near = Math.min(4, ...[0, 5, -2.5, -4.5, -6.5].flatMap(z => { const o = add(q, add(mul(P.f, z), mul(S.d, z < 0 ? -z / 4 : 0))); return stands.map(([a, ra, b, rb]) => coned(o, a, b, ra, rb) - (z > 0 ? 1 : 0)); }));
+    const c = 9 * (1 - dot(faceAt(q), S.d)) + 1.4 * Math.max(3 - near, 0) + .05 * len(sub(q, p)) - 1.5 * m * Math.cos(a);
+    if (!best || c < best.c) best = { c, q };
+  }
+  return holdOn(best.q, hill, false);
+}
+// The eye of whoever stands on it draws nearer where a stone of the gate comes between, and goes back by and by: as it stepped round that, the picture jumped at every sway.
+// (room: how much of the way back there is clear)
+function drawsNear(h, from, eye, up, room, dt) {
+  h.room = h.room === undefined || room < h.room ? room : h.room + (room - h.room) * (1 - Math.exp(-dt / 3));
+  return add(add(mul(from, 1 - h.room), mul(eye, h.room)), mul(up, 1.7 * (1 - h.room)));
+}
+// One frame of taking you up or letting you down
+function takesStep(S, dt) {
+  const Y = S.yours, W = Y.takes, t = time, n = S.kind.n, by = (k, to, secs) => { Y[k] = clamp(Y[k] + clamp(to - Y[k], -dt / secs, dt / secs), 0, 1); }, next = () => { W.step++; W.since = t; };
+  // bent down as long as it waits for you, and what it holds out lies before you
+  if (!W) {
+    const low = Y.still && Y.low && !me.hang;
+    // (and breathes out as it goes down)
+    if (low && !Y.bend && soundsNow() && planet.atmo) play('steam', .16 / (1 + len(sub(cam.pos, S.pose.head)) / 60), { rate: .34, hz: 420, side: Math.sin(bearing(S.pose.head)) * .6 });
+    // (and never down upon you: where a leg or its belly comes near, it stays as it is)
+    const [near, i] = low && mode === 'walk' && Y.bend < 1 ? bodyAt(cam.pos) : [9, 0], room = /hand|fist|paw|head|crust|neck|tusk|tip/.test(S.kind.parts[i]) ? 1 : smooth(1.6, 7, near);
+    by('bend', Y.still && Y.low ? 1 : 0, 2.8 / Math.max(room, .001)); by('lend', low && Y.bend > .4 ? 1 : 0, 1.6 / Math.max(room, .001));
+    if (!Y.lend) Y.lift = 0;
+    if (low && mode === 'walk' && gapTo(me.dir, S.d) < 60 && !(t < Y.aims)) { const to = reachTo(S, me.dir); Y.aims = t + 1.2; if (!S.bowAt || !Y.lend) S.bowAt = to; else if (gapTo(norm(S.bowAt), norm(to)) > 6) Y.bowTo = to; }
+  } else if (!Y.still) return;   // (it comes to a stand first)
+  else if (W.way > 0) {
+    if (W.runs) {
+      if (me.hang) { if (t - W.since > me.hang.borne.takes) { me.hang.borne = null; me.hang.hold = W.to; Y.low = false; Y.up = true; ends(); } return; }
+      runs(mul(me.dir, planet.R + me.h + 1.1));
+    } else if (W.step === 0) {
+      if (!Y.lend) Y.lift = 0;
+      by('bend', 1, 2.2); by('lend', Y.bend > .4 ? 1 : 0, 1.3);
+      if (me.hang || mode !== 'walk' || gapTo(me.dir, S.d) > 70) { Y.takes = null; return; }
+      if (Y.lend === 1 && Y.bend > .97 && Y.lift < .02 && Y.palm) {
+        const at = mul(me.dir, planet.R + me.h + 1.1);
+        // (up on the hill itself, where that is what was set down)
+        if (n === 7) runs(at); else { carries(() => at, () => Y.palm, clamp(len(sub(at, Y.palm)) / 14, .5, 1.6), 1.6, wayAbout(S, at, Y.palm)); starts(); }
+        next();
+      }
+    } else if (W.step === 1) { if (t - W.since > me.hang.borne.takes) { const at = me.hang.borne; if (n === 7) { me.hang.borne = null; me.hang.hold = W.to; } else at.from = at.to; next(); } }
+    else if (W.step === 2) {
+      Y.low = false; Y.up = true;
+      by('lift', 1, 3.4); by('bend', 0, 3.2);
+      if (Y.lift === 1) { if (n === 7) { ends(); return; } const to = onItsBack(S, me.hang.body); carries(() => Y.palm, () => placeOf(to), clamp(len(sub(placeOf(to), Y.palm)) / 14, .6, 1.8), 1.5); W.to = to; next(); }
+    } else if (t - W.since > me.hang.borne.takes) { me.hang.borne = null; me.hang.hold = W.to; ends(); }
+  } else {
+    if (W.step === 0) {
+      if (!Y.lend) { Y.lift = 1; S.bowAt = reachTo(S, W.at || outFrom(S.d, S.f, 30)); }
+      Y.up = false; by('lend', 1, 1.3);
+      if (!me.hang) { Y.takes = null; Y.low = true; return; }
+      if (Y.lend === 1) { if (n === 7) { W.step = 1; next(); return; } const at = me.hang.hold; carries(() => placeOf(at), () => Y.palm, clamp(len(sub(me.hang.body, Y.palm)) / 13, .6, 2.6), 2); next(); }
+    } else if (W.step === 1) { if (t - W.since > me.hang.borne.takes) { const at = me.hang.borne; at.from = at.to; next(); } }
+    else if (W.step === 2) {
+      by('lift', 0, 3.4); by('bend', 1, 3);
+      if (!Y.lift && Y.bend > .97) {
+        const d = beside_(S), at = mul(d, planet.R + floorAt(d) + 1.1), hold = me.hang.hold;
+        if (n === 7) carries(() => placeOf(hold), () => at, 1.5, 0, overRim(S, at), true); else carries(() => Y.palm, () => at, .7, 1.2);
+        W.at = d; next();
+      }
+    } else if (t - W.since > me.hang.borne.takes) { const d = W.at; me.hang = null; Object.assign(me, { from: cam.pos, since: t, dir: d, h: floorAt(d), vr: 0, go: [0, 0, 0], drift: null, fwd: toward(d, add(d, me.fwd)) }); Y.low = true; ends(); }
+  }
+  if (Y.bowTo && S.bowAt) { const v = sub(Y.bowTo, S.bowAt), l = len(v); S.bowAt = l < .3 ? Y.bowTo : add(S.bowAt, mul(v, Math.min(1, 11 * dt / l))); if (l < .3) Y.bowTo = null; }
+  // (up over the stone to its back, on hands and feet)
+  function runs(p) { const to = onItsBack(S, p), rim = overRim(S, p); carries(() => p, () => placeOf(to), clamp((len(sub(p, rim)) + len(sub(rim, placeOf(to)))) / 17, 1.4, 4.6), 0, rim, true); me.hang.n = faceAt(p); W.to = to; W.since = t; starts(); }
+  function starts() { Object.assign(me, { from: cam.pos, since: t, seated: false, sit: 0, go: [0, 0, 0], vr: 0, slide: null, slid: null }); }
+  function ends() { Y.takes = null; Y.since = t; }
+}
+// A jump on its back, or off it: with its own way on it, and yours; and with space held on the kite opens, as after any
+function jumpsOff(p, dt, asked) {
+  const m = me, h = m.hang, S = sleeper, up = norm(p), v = mul(sub(p, h.body), 1 / Math.max(dt, .004)), rises = dot(v, up), go = add(sub(v, mul(up, rises)), asked ? mul(asked, 5) : [0, 0, 0]);
+  S.yours.left = time;
+  m.hang = null; m.from = cam.pos; m.since = time; m.drift = null;
+  Object.assign(m, { dir: up, h: len(p) - planet.R - 1, go: sub(go, mul(up, dot(go, up))), vr: Math.max(rises, 0) + (planet.K.jump || 4.6) * 1.15, spent: false, up: .05 });
+}
+// and whoever comes down on it, from a jump or under the kite, is on it
+function landsOn(S) {
+  const m = me;
+  // (not at once again, with the kite open, on the side of the hill he has just jumped from)
+  if (mode !== 'walk' || m.mount || S.ending || time - (S.yours.left || -9) < (kite.open ? 3 : .4) || dot(S.pose.d, m.dir) < 0) return;
+  const falls = m.slide ? !m.slide.on && dot(m.slide.v, m.dir) < 1 : m.vr < 0;
+  if (!falls) return;
+  const p = mul(m.dir, planet.R + m.h + 1), [d, i] = bodyAt(p);
+  if (d > 1.2 || !/hill|head/.test(S.kind.cut[i][0]) || dot(faceAt(p), m.dir) < .6) return;
+  m.slide = m.slid = null; m.wide = 0; kite.open = false;
+  grasp();
+}
+// how hard its tread comes to you: up there each of them is felt, but no two alike, and not for minutes on end as it is on the ground beside it
+const treadsNow = S => (me.hang ? .34 : .8) * (.82 + .3 * Math.random());
+// The sky's clock while it is yours: what is left of the night goes by first, as it does for whoever climbs; then the sun that you climbed out to goes on up, whichever way it
+// walks, until it is day where it goes too; and from then on it keeps its own pace. How fast it is to run, or null
+function dayWithIt(S, dt) {
+  const Y = S.yours, high = t => Math.asin(clamp(dot(S.d, sunDir(t)), -1, 1)), now = skyTime();
+  if (Y.dawns === null) return null;
+  const h = high(now), by = high(now + 1) - h;
+  // (or, where it never gets so high, until it is as high as it goes)
+  if (h > .34 || Y.rose && by < .0008 || time - Y.dawns > 150) { Y.dawns = null; return null; }
+  Y.rose = by >= .0008;
+  // (as much as it walks away from the sun is made good)
+  const walked = Y.was ? (h - Y.was.h) / Math.max(time - Y.was.t, .001) - by * sky.rate : 0;
+  Y.sinks = (Y.sinks || 0) + (clamp(-walked, 0, .03) - (Y.sinks || 0)) * .05; Y.was = { h, t: time };
+  return clamp(by < .0008 ? 22 : clamp((.0135 + Y.sinks) / by, 1, 8), sky.rate - 14 * dt, sky.rate + 14 * dt);
+}
+// dry and level ground by what it holds out, for you to be set down on
+function beside_(S) { const o = norm(S.bowAt); let best = null; for (const m of S.kind.n === 7 ? [14, 17] : [4.5, 6.5]) for (let k = 0; k < 12; k++) { const d = outFrom(o, veer(S.f, S.d, k * .5236), m), c = Math.abs(heightAt(d) - heightAt(o)) + (walkable(d) ? 0 : 6) + (deep(d) ? 50 : 0) + .4 * Math.min(k, 12 - k) + (gapTo(d, S.d) < 14 ? 4 : 0); if (!best || c < best.c) best = { c, d }; } return best.d; }
+
+// The way there: over the cells of walkCell(), some thirteen metres each, the shortest that is not too wet nor over cliffs and goes round what it would tread on.
+// Found a little at a time, and drawn smooth. Returns the places along it
+function* wayOver(S, from, to) {
+  const N = 6 * 4096, R = planet.R, hips = S.kind.gait.hips, cost = new Float32Array(N).fill(1e9), prev = new Int32Array(N).fill(-1), more = new Float32Array(N), high = new Float32Array(N).fill(1e9), top = new Float32Array(N).fill(-1e9), dirs = [], rows = [];
+  const by = [1, 65, 64, 63, -1, -65, -64, -63], at = c => dirs[c] || (dirs[c] = faceDir(c >> 12, ((c & 63) + .5) * 16 - .5, ((c >> 6 & 63) + .5) * 16 - .5)), highOf = c => (high[c] < 1e8 ? high[c] : (high[c] = bedAt(at(c))));
+  // (how high the land stands about it, where its arms would be in it)
+  const walls = c => { if (top[c] > -1e8) return top[c]; const x = c & 63, y = c >> 6 & 63; if (x < 1 || x > 62 || y < 1 || y > 62) return top[c] = highOf(c); let h = highOf(c); for (const k of by) h = Math.max(h, highOf(c + k)); return top[c] = h; };
+  for (const [d, m] of keepsOff(S)) if (m > 2.6) { const [e, g] = levelAt(d), r = m + 11; for (let x = -r; x <= r; x += 7) for (let y = -r; y <= r; y += 7) { const far = Math.hypot(x, y), c = walkCell(norm(add(mul(d, R), add(mul(e, x), mul(g, y))))); if (far < r) more[c] = Math.max(more[c], 60 * smooth(r, m, far)); } }
+  yield;
+  const c0 = walkCell(from), c1 = walkCell(to), left = c => R * Math.acos(clamp(dot(at(c), to), -1, 1)), put = (c, f) => { const b = Math.floor(f / 6); (rows[b] || (rows[b] = [])).push(c); };
+  cost[c0] = 0; put(c0, left(c0));
+  let done = 0;
+  search: for (let b = 0; b < rows.length; b++) for (const row = rows[b] || [], i = { at: 0 }; i.at < row.length; i.at++) {
+    const c = row[i.at], d = at(c);
+    if (Math.floor((cost[c] + left(c)) / 6) !== b) continue;
+    if (c === c1) break search;
+    if (++done % 60 === 0) yield;
+    const x = c & 63, y = c >> 6 & 63, inner = x > 0 && x < 63 && y > 0 && y < 63, e = inner ? null : levelAt(d)[0], h = highOf(c);
+    for (let k = 0; k < 8; k++) {
+      const q = inner ? c + by[k] : walkCell(outFrom(d, veer(e, d, k * Math.PI / 4), 12.5));
+      if (q === c) continue;
+      const far = gapTo(at(q), d), h1 = highOf(q);
+      if (cost[c] + far > cost[q]) continue;
+      // (and what stands between the two)
+      const wall = Math.max(h, h1, bedAt(norm(add(d, at(q))))) - Math.min(h, h1), sum = cost[c] + far * (1 + (planet.sea && h1 < -1 ? .4 + 5 * smooth(.15, .7, -h1 / hips) : 0) + 7 * Math.max(wall / far - .35, 0) + 3 * Math.max(wall - 11, 0) + .14 * Math.max(walls(q) - h1 - 4, 0) + .5 * Math.max(walls(q) - h1 - 11, 0)) + more[q];
+      if (sum < cost[q] - .01) { cost[q] = sum; prev[q] = c; put(q, sum + left(q)); }
+    }
+  }
+  let way = [to];
+  for (let c = prev[c1], n = 0; c >= 0 && c !== c0 && n < 900; c = prev[c], n++) way.unshift(at(c));
+  way.unshift(from);
+  for (let n = 0; n < 14; n++) way = way.map((d, i) => (i && i < way.length - 1 ? norm(add(mul(d, 2), add(way[i - 1], way[i + 1]))) : d));
+  return way.slice(1);
+}
+// Where it stops by the light b, coming from there: some fifty metres short of it, on the evenest ground, dry, and with room to lie down on; for there it may have to
+function standsBy(S, b, from) {
+  const p = planet, way = toward(b.dir, from), keep = keepsOff(S).filter(([d]) => gapTo(d, b.dir) < 130 && gapTo(d, b.dir) > 3), reach = S.kind.sleeps[0] / Math.min(S.kind.long, 1);
+  let best = null;
+  for (const m of [44, 50, 57, 66, 78]) for (let k = -8; k < 8; k++) {
+    const a = k * Math.PI / 8, d = outFrom(b.dir, veer(way, b.dir, a), m), f = toward(d, b.dir), h = [bedAt(d)];
+    for (const r of [9, 18, 27]) for (let i = 0; i < 9; i++) h.push(bedAt(outFrom(d, veer(f, d, i * .698), r)));
+    const low = Math.min(...h), hand = heightAt(outFrom(d, f, 24)), c = Math.max(...h) - low + .16 * m + 8 * Math.abs(a) + (p.sea && low < .8 ? 9 + 2 * clamp(-low, 0, 8) : 0) + (p.sea && hand < .4 ? 5 : 0) + .4 * Math.max(Math.abs(hand - h[0]) - 2, 0) + keep.reduce((s, [q, w]) => s + (gapTo(q, d) < reach + w ? 9 : 0), 0);
+    if (!best || c < best.c) best = { c, d, b, face: b.dir };
+  }
+  return best;
+}
+
+// One frame of it: what it wants, and its steps
+function minds(S, dt) {
+  const Y = S.yours, t = time, G = S.kind.gait, many = G.legs.length, foot = mode === 'walk' && !me.hang, you = foot ? me.dir : norm(cam.pos), far = dot(you, S.d) > 0 ? gapTo(you, S.d) : 999, is = (mind, more) => Object.assign(Y, { mind, since: t, gap: 1e9 }, more);
+  if (S.sweep && t - S.sweep.t > 5.6) S.sweep = null;   // (a hand that was on its way goes back)
+  // another light has been read, or its own just now: it looks after what goes on from it, and finds the way there
+  if (Y.since > t) Y.since = t - 9;   // (the clock was set back)
+  if (Y.alone && (me.hang || foot && far < 80)) { Y.alone = false; is(Y.mind, { low: true }); }
+  if (far < Y.gap) { Y.gap = far; Y.came = t; }   // (how near you have come to it, and when)
+  if (Y.read !== signals) {
+    Y.read = signals; Y.met = false;
+    if (surveyed()) is('rests', { low: false, work: null });
+    else { const from = leads.of === planet ? leads.from : S.d, b = planet.beacons.filter(b => !b.got && !b.dark).sort((a, c) => dot(c.dir, from) - dot(a.dir, from))[0]; if (!Y.to || Y.to.b !== b) { is(Y.alone ? 'waits' : 'looks', { to: { b }, route: null }); Y.work = findsWay(S, b); if (!Y.alone) groan(S.pose.head, .13, 3); } }
+  }
+  if (Y.work) { const t0 = performance.now(); let n; do { n = Y.work.next(); } while (!n.done && performance.now() - t0 < 1.5); if (n.done) Y.work = null; }
+  // It sets out with you on it, or when you have gone off without it. If you are there it bends down to you, and has time
+  const ready = Y.route && !Y.takes, on = aboard() && !Y.takes, off = !me.hang && !Y.alone && (!foot || me.mount || kite.open || far > 62 && (far > Y.gap + 14 || t - Y.came > 14));
+  if (Y.mind === 'looks' && t - Y.since > 5.5) { if (me.hang || off) { if (ready) is('goes', { low: false }); } else is('waits', { low: true, there: false }); }
+  else if (Y.mind === 'waits') {
+    if (on && !Y.there && !(Y.to.meets && Y.low && !Y.up)) Y.low = false;
+    if (!Y.there && ready && (me.hang ? on && !Y.low : off && t - Y.since > 4 || Y.to.meets && t - Y.since > 26 && far > 34)) { if (Y.to.meets) { is('looks', { since: t - 4, to: { b: Y.to.b }, route: null }); Y.work = findsWay(S, Y.to.b); } else is('goes', { low: false }); }
+    // (bent down as long as you are by it, on foot or on its back; from far off it is to be seen)
+    if (Y.there || Y.to.meets) Y.low = !Y.up && (!!me.hang || foot && far < 95) && t - Y.since > 1.2;
+  }
+  // and where it comes upon you on foot it stops for you, once on each way
+  else if (Y.mind === 'goes') {
+    if (Y.there && Y.still) { is('waits', { up: false }); keep(); }
+    else if (foot && !me.mount && !me.slide && !Y.met && !Y.there && far < 125 && far > 30 && t - Y.since > 9) { const d = outFrom(you, toward(you, S.d), 25); if (heightAt(d) > (planet.sea ? -4 : -1e9)) Object.assign(Y, { met: true, to: { b: Y.to.b, d, face: you, meets: true }, route: [d], at: 0 }); }
+  }
+  // All read: to where it can lie, on its way or at the end of it, and down
+  else if (Y.mind === 'rests') {
+    if (!Y.lair) { Y.lair = lairOf(S); Object.assign(Y, { to: { b: Y.lair, d: Y.lair.dir }, route: [Y.lair.dir], at: 0, there: gapTo(Y.lair.dir, S.d) < 8 }); keep(); }
+    if (Y.still && Y.there && !Y.takes && !Y.bend && t - Y.since > 3) { liesDown(S); return; }
+  }
+  if (!me.hang) Y.up = false;
+  // it strides out where it has far to go
+  const left = Y.route && Y.mind === 'goes' ? gapTo(S.d, Y.to.d) : 0;
+  Y.pace += (smooth(35, 130, left) - Y.pace) * (1 - Math.exp(-dt / 3.5));
+  Y.beat = lerp(G.beat, STRIDES[planet.walks][1], Y.pace);
+  if (Y.still && !Y.there && (Y.mind === 'goes' || Y.mind === 'rests') && !Y.takes && !Y.bend && !Y.lend) walksOn(S);
+  if (!Y.still) {
+    Y.T += dt / Y.beat;
+    while (Y.k < Math.floor(Y.T)) { Y.k++; if (hasStopped(S)) { Y.halts = true; break; } stepsOn(S); }
+    // (it stands once the last foot is in the ground)
+    if (Y.halts && Y.T > Y.k + .16) { Y.still = true; Y.halts = false; for (const q of S.spots.values()) q.dug = true; }
+  }
+  // (how far a foot rolls up onto its toes goes by how far it is to go; that is known only as it is about to)
+  G.legs.forEach((L, i) => { const n = Y.k - ((Y.k - 1 - i) % many + many) % many, to = S.spots.get(n + many), want = to ? to.same ? 0 : smooth(1, 10, gapTo(S.spot(n).at, to.at)) : smooth(.1, .5, Y.ways[Math.min(Y.k + 2, Y.last)].v / G.step); const by = 1 - Math.exp(-dt * 8); Y.rolls[i] += (want - Y.rolls[i]) * by; Y.heels[i] += (Y.rolls[i] - Y.heels[i]) * by; });
+  const a = Y.ways[Y.k], much = Y.still ? 0 : Math.max(a.v / G.step, Math.abs(a.w) / TURNS_IN[many > 2 ? 1 : 0]);
+  Y.goes += (Math.min(much, 1) - Y.goes) * (1 - Math.exp(-dt / 1.1));
+  const [d, f] = atStep(S, Y.T);
+  S.d = d; S.f = f;
+  takesStep(S, dt);
+  S.bow = Math.max((S.bow || 0) - dt / 4, 0);
+  Y.mild += ((me.hang ? 1 : 0) - Y.mild) * (1 - Math.exp(-dt / 2));   // (it goes the softer with you on it)
+  for (const u of Object.values(Y.up_)) { const [e, g] = levelAt(u.at); let low = 0; for (const [x, y] of [[0, 0], [6, 0], [-6, 0], [0, 6], [0, -6]]) low = Math.max(low, groundAt(norm(add(mul(u.at, planet.R), add(mul(e, x), mul(g, y)))))); u.by += (Math.max(low + 9.5 - u.low, 0) - u.by) * (1 - Math.exp(-dt * 3)); }
+  looksAbout(S, dt);
+}
+// Where it looks: after the light as that goes; ahead of it as it walks, a little down, and slowly from side to side; and when it waits, at you or at the light. Its head
+// is heavy: it turns by and by, and no further round than its neck lets it
+function looksAbout(S, dt) {
+  const Y = S.yours, P = S.pose, d = S.d, f = S.f, eye = sub(cam.pos, P.head), far = len(eye), you = !me.hang && (mode === 'walk' || mode === 'fly') && far < 190 && far > 9;
+  let to = null;
+  if (Y.mind === 'looks' && leads.of === planet) { const L = leads, t = time - L.at, w = clamp(t * LEAD.fast, 0, L.far || 0) / planet.R; if (t > 0 && L.to && t < L.far / LEAD.fast + 1.5) to = sub(mul(add(mul(L.from, Math.cos(w)), mul(L.way, Math.sin(w))), planet.R + LEAD.high), P.head); else if (t <= 0) to = add(f, mul(d, .5)); }
+  else if (you && (Y.mind === 'waits' || Math.sin(time * .19) > .2)) to = eye;
+  else if (Y.mind === 'waits' && Y.to && Y.to.b.base) to = sub(add(Y.to.b.base, mul(Y.to.b.dir, 6)), P.head);
+  if (!to) to = add(add(f, mul(d, -.22)), mul(cross(f, d), .3 * Math.sin(time * .23)));
+  const v = norm(to), tusks = S.kind.n === 4, side = tusks ? .45 : 1.15, a = clamp(offBy(f, d, toward(d, add(d, v))), -side, side);
+  // (with tusks as long as those it cannot look down at you; but it lays them on the ground before you)
+  const low = tusks && Y.lend && S.bowAt ? smooth(0, 1, Y.lend) * (1 - smooth(0, .6, Y.lift)) : 0, e = lerp(clamp(Math.asin(clamp(dot(v, d), -1, 1)), tusks ? -.16 : -.75, .5), low ? Math.asin(clamp((1.5 - len(P.head) + len(S.bowAt)) / 32, -.8, .5)) + .29 : 0, low);
+  if (!Y.look) Y.look = [offBy(f, d, toward(d, add(d, S.gaze))), Math.asin(clamp(dot(S.gaze, d), -1, 1))];
+  Y.turns = [a, e].map((x, i) => lerp(clamp((x - Y.look[i]) * 1.7, -.9, .9), Y.turns[i], Math.exp(-dt * 4))); Y.look = Y.look.map((x, i) => x + Y.turns[i] * dt);
+  S.gaze = add(mul(veer(f, d, Y.look[0]), Math.cos(Y.look[1])), mul(d, Math.sin(Y.look[1])));
+  // (a head at the end of such a neck lies the way that comes, as it takes you up: the wader's bill first, the mesa's once it is off the ground)
+  const lies = Y.reach && Y.lend && !tusks ? smooth(0, 1, Y.lend) * (S.kind.n === 2 ? 1 : smooth(0, .35, Y.lift)) : 0;
+  if (lies) { const on = toward(d, add(d, Y.reach)), e = clamp(Math.asin(clamp(dot(Y.reach, d), -1, 1)), -.8, .6); S.gaze = norm(mix3(S.gaze, add(mul(on, Math.cos(e)), mul(d, Math.sin(e))), lies)); }
+}
+// Where it lies down for good: where it stands, if there is room and the ground is even and dry; or the nearest such place about it, or on its way, and if there is none, where bedBy() has one
+function lairOf(S) {
+  const Y = S.yours, p = planet, keep = [...p.beacons.filter(b => b !== S.signal).map(b => [b.dir, 9]), ...p.finds.map(f => [norm(f.pos), 5])], reach = S.kind.sleeps[0] / Math.min(S.kind.long, 1);
+  const cost = d => { const h = [bedAt(d)], e = levelAt(d)[0]; for (const r of [10, 20, 30]) for (let i = 0; i < 9; i++) h.push(bedAt(outFrom(d, veer(e, d, i * .698), r))); const low = Math.min(...h); return Math.max(...h) - low + (p.sea && low < .6 ? 14 - 2 * Math.max(low, -6) : 0) + (keep.some(([q, m]) => gapTo(q, d) < reach + m) ? 40 : 0) + (ship.parked && gapTo(norm(ship.pos), d) < reach + 6 ? 40 : 0); };
+  const about = [35, 70, 110, 160].flatMap(m => Array.from({ length: 10 }, (_, i) => outFrom(S.d, veer(S.f, S.d, i * .628), m))), on = [S.d, ...about, ...(Y.route || []).slice(Y.at).filter((_, i) => i % 2), ...(Y.to && Y.to.d ? [Y.to.d] : [])];
+  const best = on.map(d => [cost(d) + .06 * gapTo(d, S.d), d]).sort((a, b) => a[0] - b[0])[0];
+  if (best[0] < 30) return { dir: best[1] };
+  const bed = bedBy(p.beacons[p.order[p.order.length - 1]] || p.beacons[0]);
+  return { dir: bed || best[1] };
+}
+function* findsWay(S, b) { const Y = S.yours, from = Y.ways[Y.last].d, to = standsBy(S, b, from); yield; const way = yield* wayOver(S, from, to.d); Object.assign(Y, { to, route: way, at: 0, there: false }); }
+// whether it has come to stand: nothing more to go, and each foot under its hip
+function hasStopped(S) {
+  const Y = S.yours, G = S.kind.gait, a = Y.ways[Y.k];
+  if (a.v || a.w || (Y.mind === 'goes' || Y.mind === 'rests') && !Y.there || Y.ways[Y.last].v || Y.ways[Y.last].w || [1, 2].some(i => S.spots.has(Y.k + i) && !S.spots.get(Y.k + i).same)) return false;
+  const r = cross(a.f, a.d);
+  return G.legs.every((L, i) => { const many = G.legs.length, n = Y.k - ((Y.k - 1 - i) % many + many) % many, home = norm(add(mul(a.d, planet.R), add(mul(a.f, L.z), mul(r, L.j * L.track)))), was = S.spot(n); return gapTo(was.home || was.at, home) < 1.7; });
+}
+// from standing: what was laid ahead of it was all of standing there
+function walksOn(S) {
+  const Y = S.yours;
+  for (const n of [...S.spots.keys()]) if (n > Y.k) S.spots.delete(n);
+  for (const j of Object.keys(Y.ways)) if (+j > Y.k) delete Y.ways[j];
+  Y.last = Y.T = Y.k; Y.still = false;
+  stepsOn(S);
+}
+
+// ---- how it is kept, and sent
+//
+// Of a world left while it is about it is written where it stands and which way it faces, and it is there again when you come back, awake, and waits; and a link to a place it can be
+// seen from says the same. The code of that: the place as hillCode() has it, the heading in degrees (levelAt()), and whether it is bent down
+const itsPlace = S => { const [e, g] = levelAt(S.d); return `${hillCode(S.d)}_${Math.round(Math.atan2(dot(S.f, g), dot(S.f, e)) * 180 / Math.PI)}_${S.yours.bend > .5 ? 1 : 0}`; };
+const placeOfIt = s => (/^-?\d+_-?\d+_-?\d+_-?\d+_[01]$/.test(s || '') ? s.split('_').map(Number) : null);
+// (a record: where the hill lies and since when, as they were, or as they are now; then its own signal, and where it is. What says nothing is left out from the end)
+function itsRest(lay, since, own, its) {
+  const p = planet, S = sleeper, Y = S && S.yours, lair = Y && Y.lair, out = p.hill ? [hillCode(p.hill), p.since] : lair ? [hillCode(lair.dir), Math.floor(Date.now() / 1000)] : [lay, since];
+  out.push(Y ? p.beacons.indexOf(S.signal) : own, Y && !p.hill && !lair ? itsPlace(S) : out[0] ? '' : its);
+  while (out.length && out[out.length - 1] === '') out.pop();
+  return out.map(v => `.${v}`).join('');
+}
+// (its own signal and its place, by a link, or else by the record of the world; or null where it lies, or has not come)
+function isAbout(seed, at) {
+  const was = typeof kept[seed] === 'string' ? kept[seed].split('|')[0].split('.') : [], link = String(at || '').split('&')[1];
+  if (dream.never || hillFrom(was[4]) || planet.quiet) return null;
+  const [own, ...place] = link ? link.split('_') : [was[6], was[7]], P = placeOfIt(place.join('_'));
+  return P && /^\d$/.test(own || '') ? { own: +own, P } : null;
+}
+const withIt = () => { const S = sleeper; return S && S.yours && dream.on && !S.ending && !planet.visit && dot(S.d, cam.pos) > 0 ? `&with=${planet.beacons.indexOf(S.signal)}_${itsPlace(S)}` : ''; };
+const placeIn = q => q.get('at') && q.get('at') + (q.get('with') ? `&${q.get('with')}` : '');
+// there it stands: every foot under its hip, and in no hurry (alone: until you have come to it)
+function standsAgain({ own, P: [x, y, z, a, low] }) {
+  if (!planet.beacons[own]) return;
+  const p = planet, d = norm([x, y, z]), [e, g] = levelAt(d), f = add(mul(e, Math.cos(a * Math.PI / 180)), mul(g, Math.sin(a * Math.PI / 180))), S = sleeper = Object.assign(sleeperAt(d, f, p.beacons[own]), { world: p.seed, wakes: time, sets: false, done: WAKING.length }), many = S.kind.gait.legs.length, T = 4 * many;
+  S.woke = time - 99; S.trod = T;
+  isYours(S, T, Object.fromEntries(Array.from({ length: 2 * many + 6 }, (_, i) => [T - 2 * many + i, { d, f, v: 0, w: 0 }])), { still: true, mind: 'waits', alone: true, bend: low, low: !!low, dawns: null, goes: 0 });
+  for (let n = T - 2 * many + 1; n <= T; n++) { setsFoot(S, n); S.spots.get(n).dug = true; }
+  S.pose = poseOf(S, 99);
+}
 
 // ---- the quiet world
 //
@@ -21208,7 +21971,7 @@ function playTune() {
   if (tune.of !== planet.seed) { compose(); tune.next = time + 9; }
   if (tune.next > time + 90) tune.next = time + 9;
   if (time < tune.next) return;
-  const walking = sleeper && sleeper.woke !== null && !sleeper.still, up = me.hang && me.hang.stands && sleeper.kind.cut[me.hang.hold.i][0] !== 'stone';
+  const walking = sleeper && sleeper.woke !== null && !sleeper.still && !sleeper.yours, up = me.hang && me.hang.stands && sleeper.kind.cut[me.hang.hold.i][0] !== 'stone';
   if (foggy() ? !(up && len(cam.pos) - planet.R > murk.top) : walking && !up) { tune.next = time + 6; return; }
   const have = planet.beacons.map(b => b.got), many = have.filter(Boolean).length;
   if (!many) { tune.next = time + 12; return; }
@@ -23282,7 +24045,8 @@ const KEYS = [
 // What f does here and now, in a word or two: nothing in the air where there is no landing, or while the ship flies itself
 function fDoes() {
   if (mode === 'fly') return ship.setting > 0 || ship.leaving || ship.guide && (ship.guide.lands || !ship.guide.low) ? '' : 'land';
-  if (me.hang) return 'let go';
+  if (me.hang) return sleeper && sleeper.yours && aboard() ? letsOff(sleeper) : 'let go';
+  if (offersYou()) return sleeper.yours.takes ? '' : 'get on';
   if (graspable()) return 'climb';
   if (me.mount) return deep(me.dir) ? '' : 'get off';
   if (ridable()) return 'ride';
@@ -23488,7 +24252,7 @@ function drawOver(cols, bar) {
       const y0 = Math.round(r.top * k / tgrid.ch), y1 = Math.round(r.bottom * k / tgrid.ch), style = keys.has(b.dataset.k) ? 4 : 12;
       for (let y = y0; y < y1; y++) put(x0, y, ' '.repeat(x1 - x0), style);
       // (f's button says what f does here, and is dim where it does nothing)
-      const f = b.dataset.k === 'f', walks = mode === 'walk', label = !f ? (walks && b.dataset.k === 'c' ? (me.seated || me.slide && !kite.open ? 'stand' : kite.open || slidable() ? 'slide' : 'sit') : walks && b.dataset.k === ' ' ? (me.hang ? 'lunge' : me.mount ? 'leap' : planet.atmo && (kite.open || me.slide && !me.slide.on || me.up > .2) ? 'glide' : liftsHere() ? 'rise' : 'jump') : b.textContent) : does ? does.replace(' ship', '') : mode === 'walk' ? 'call' : 'land';
+      const f = b.dataset.k === 'f', walks = mode === 'walk', label = !f ? (walks && b.dataset.k === 'c' ? (me.seated || me.slide && !kite.open ? 'stand' : kite.open || slidable() ? 'slide' : 'sit') : walks && b.dataset.k === ' ' ? (me.hang ? sleeper.yours && me.hang.stands ? 'jump' : 'lunge' : me.mount ? 'leap' : planet.atmo && (kite.open || me.slide && !me.slide.on || me.up > .2) ? 'glide' : liftsHere() ? 'rise' : 'jump') : b.textContent) : does ? does.replace(' ship', '') : mode === 'walk' ? me.hang ? 'get down' : 'call' : 'land';
       if (f && b.getAttribute('aria-label') !== label) b.setAttribute('aria-label', label);
       put(Math.floor((x0 + x1 - label.length) / 2), Math.floor((y0 + y1 - 1) / 2), label, style);
     }
@@ -24581,7 +25345,8 @@ async function newPlanet(seed, at, wake) {
     closeIn();
     // (the scene may have the sleeper of another kind of world in it: then this one's is built when it is wanted)
     if (dream.kind && dream.kind !== planet.walks) { if (dream.made) gl.deleteProgram(dream.made.p); dream.made = null; dream.on = dream.want = dream.never = false; }
-    if (murk.now) dream.want = true;   // (that one walks from the start)
+    const about = !wake && isAbout(seed, at);
+    if (murk.now || about) dream.want = true;   // (that one walks from the start, and one that is yours is there)
     if (booted) sendsLong(buildsEarly);
     ui.note = `charting ${planet.name}`;
     if (going.was.end) setsOff('next');
@@ -24598,7 +25363,7 @@ async function newPlanet(seed, at, wake) {
     await eased(leaveThings());
     // the hill its sleeper has become, if you were there when it lay down
     recall();
-    const was = typeof kept[seed] === 'string' && !wake ? kept[seed].split('|')[0].split('.') : [], hill = hillFrom(was[4]), its = hill && planet.beacons[+(was[3] || '').slice(-1)];
+    const was = typeof kept[seed] === 'string' && !wake ? kept[seed].split('|')[0].split('.') : [], hill = hillFrom(was[4]), its = hill && planet.beacons[+(was[6] || (was[3] || '').slice(-1))];
     if (planet.quiet) { await eased(layRoads()); if (hill) buried(hill); }   // (before its hill, or they would lie elsewhere the next time)
     if (hill) { const top = layHill(hill); if (its) { its.dir = hill; its.base = top; } }
     // (a record from before that was kept has the time of its last find instead)
@@ -24635,7 +25400,7 @@ async function newPlanet(seed, at, wake) {
     await owing();
     // (who comes to meet its giant finds the scene that has it)
     darken();
-    for (; (wake || murk.now) && !dream.on && !dream.never; await new Promise(r => setTimeout(r, 30))) if (!lost) build();
+    for (; (wake || murk.now || about) && !dream.on && !dream.never; await new Promise(r => setTimeout(r, 30))) if (!lost) build();
     for (; early() && !dream.never; await new Promise(r => setTimeout(r, 30))) if (!lost) builds();
     await firstUse();
     reached('end');
@@ -24646,7 +25411,8 @@ async function newPlanet(seed, at, wake) {
     atFoot('');
     mode = 'title';
     if (murk.now) turnTo();
-    if (wake && dream.on) wakeVisit(); else if (at) arrive(at);
+    if (about && dream.on) standsAgain(about);
+    if (wake && dream.on) wakeVisit(); else if (at) arrive(String(at).split('&')[0]);
   } finally { charting = false; }
 }
 
@@ -24764,13 +25530,18 @@ function frame(now) {
     playTune();
     fogOpens(real);
     felt_();
+    filmed(dt);
+    seesFrom(1);
     drawScene();
+    seesFrom(0);
     yard.over = false;
     soundTick();
   }
   look.x = look.y = 0;
+  seesFrom(1);
   drawText();
   drawScreen();
+  seesFrom(0);
   govern(real);
 }
 
@@ -24913,9 +25684,9 @@ if (asked.get('at') ? asked.has('rain') : Object.keys(kept).length) shower.hold 
 const inside = asked.get('w') && unpacked(asked.get('w'));
 if (inside) inside.then(words => {
   const seed = learn(words);
-  return newPlanet(seed || firstSeed, seed && asked.get('at'), SLEEPS).then(() => { if (!seed) say('there was a letter in that link, but not all of it came', 6); });
+  return newPlanet(seed || firstSeed, seed && placeIn(asked), SLEEPS).then(() => { if (!seed) say('there was a letter in that link, but not all of it came', 6); });
 }).catch(failed);
-else newPlanet(firstSeed, asked.get('seed') === firstSeed && asked.get('at'), SLEEPS).catch(failed);
+else newPlanet(firstSeed, asked.get('seed') === firstSeed && placeIn(asked), SLEEPS).catch(failed);
 // (a link with words in it, opened where the game already is, does not load the page again)
 addEventListener('hashchange', () => { if (/[#&]w=/.test(location.hash)) take(location.href); });
 (async () => {

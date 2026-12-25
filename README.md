@@ -91,8 +91,8 @@ you, and once you are off its back the one you rode comes along behind.
 
 ![galloping over open land on an antlered animal, a herd running alongside with the low sun behind it, everything drawn in text characters](shots/ride.webp)
 
-The last signal is not like the others. **If you would rather find out why, skip to the next paragraph.** With the
-other four read, the hill it stands on is what sleeps there, and as you come near it gets up: a giant, with the hill
+The third signal is not like the others. **If you would rather find out why, skip to the villages.** With two
+read, the hill the light goes on to is what sleeps there, and as you come near it gets up: a giant, with the hill
 still on its back and the signal on the hill. Every kind of world has its own. A green one has a figure of stone that
 steadies the hill with one hand; an ocean world a heron seventy metres tall; a desert a mountain on four legs that lays its head on
 the ground before whoever comes near, and lifts them up; the ice a tusked beast; the woods something on its knuckles with a
@@ -101,8 +101,16 @@ thin one that carries its hill in its arms. The day has run on to dusk by the ti
 
 Take hold of a leg (`F`) and climb: `W` `A` `S` `D` move your hands, `space` lunges, and there are ledges to rest on.
 What its skin is made of says where a hand will hold. No bar says how much strength you have left; your arms shake, and
-you can hear your heart. High up the sun is still over the edge of the world, so you climb into the morning. Read the
-signal on its back, and it lies down for good, somewhere new. The hill is there under your feet whenever you come back.
+you can hear your heart. High up the sun is still over the edge of the world, so you climb into the morning.
+
+Read the signal on its back, and it is yours. It looks after the light, and walks to the next one with you up on the hill, over
+ridges and through the sea and, on so small a world, often through a whole day. Sit back and touch nothing, and you see the two
+of you go: from the ground as it steps over, from the side against the sun, over your own shoulder. Touch the mouse, and you are
+up there again. It stops short of the light and bends down; `F` lets you down, and takes you up again. If you would rather walk,
+ride or fly, it comes along. With the last one read it lies down for good, and the hill is there under your feet whenever you
+come back.
+
+![a beast of blue ice and dark rock with a snowy hill on its back walks over a frozen world, seen from behind; then from the ground as its long curved tusks go by overhead, from the side before the planet's ring, over the shoulder of a small figure sitting on the hill, and past a beam of red light](shots/carried.webp)
 
 ![a giant of stone taller than the firs, a hill on its shoulders with water pouring off the edges, a stone gate on the hill and a beam of light behind it, at dusk](shots/sleeper.jpg)
 
@@ -166,7 +174,7 @@ poem, a shopping list, and it is a world made of those words.
 ![the sea at evening, its waves drawn with the lines of a letter: The boat is finished. I painted her blue in the end, the blue of the door you never liked](shots/letter.jpg)
 
 The sea is written with them, line after line, going with the swell; a world with no sea has them on its sand or its ice. A line
-of them climbs each beam of light, and the five signals tell five lines in the order they were written, the last one from the
+of them climbs each beam of light, and the five signals tell five lines in the order they were written, the third from the
 giant's back. Whoever finishes the world has read the heart of the letter.
 
 Three to walk on: [a letter](https://wavy-hec.github.io/planet.txt/#w=zNVFBjtswDLz7FfOAQI9oe8mlly5Q9EivaIuITBoiHcO_L6QkN2pIDWeGv5ga7sp-m6avwpiNAuJYRMUL54Q7dhINzijcMNeDIYooDNZ8G8UAbRl1Nmu47IDykxuqPDin6S9jP2IwvD-fFNxgij-HZrpAmuGFUZkenLFYAymKHe02elFYx4CH7TvnG8ghy4AKZXwX0vUtchPNafpnR-uwtG7IQ2rFfL2Wi2Y7E37bbPmCS3jXJfHapS-4kMNJMtzSCKdQmztpbyy9UD5RZS3hH41Yj1odhZ7DSlPOCEOh4N7e0nTHg3kfsyGZETRX7kG8UqkVZ-HGI8PKS0Ai4T6OEqfhYmqOs5muY-f97awxZUigp35hs6aia5p-2sad8EP_ZAc1hm9Ua8KPJrq-77Z-nnPn6kLPTly5e-kjlbYdpmmavmwj_w8), [a poem](https://wavy-hec.github.io/planet.txt/#w=zbZBBbgMxCEX3PsU_QDRXyDrrqdQ1M8ZjFA9UhsbK7Ss3uzZLPvA-_FVtwBRRGU2UU1r_KBeQZqghOoku6aMyXA6ldpKikiN3GgpCte6c5LVaunlMThXHEM02lv_wJa128mb5iUIdVgrEsVNrogcISienObxby8jGDrXAXSft5pDAKcpXfNJvwQ_u13c2Nwxqd2wcg_nViGHoJM3Txjt9O0_1CeqMw6a928mjcudLmhE0pgeDEFV6hs1krKCYxVcXDb-kqBTzfrV49-sP) and [a packing list](https://wavy-hec.github.io/planet.txt/#w=ZHY5BboUwDET3PsV010pcysCERIQY2W7Rv30VNuPFWPNeMUdWYnOLaOMQeTTpC_JpG_FUTXzsF1nbOCW0p-yaDFHMKmdUDazkQNjFp9KJlcWcMpcPsx3naIUSOna08QKjGgPfWVvgab2j6n1zYP2gZbCXH7FBrGbnAqfu0D7PRy7NrTK-ZOKm14E0HO2P73BpHombHjZe9YtMGYaruZu_TkMvwsr7_7D3ZWIr1VOi6s5_o).
@@ -188,14 +196,14 @@ the part of an address that a browser never sends anywhere. A text too long for 
 | `C` | on foot, sit: the day goes by, and animals come to look at you; running or on a slope, slide |
 | `Q` `E` | roll |
 | `shift` | boost, run, gallop |
-| `F` | land, from wherever you are, and step out; on foot, whatever you face: climb on an animal that has come to you, take hold, board the ship, or call it; on a surveyed world, lift off |
+| `F` | land, from wherever you are, and step out; on foot, whatever you face: climb on an animal that has come to you, take hold, get down from a giant or up again, board the ship, or call it; on a surveyed world, lift off |
 | `tab` | chart of the planet: you in the middle, the way you face at the top |
 | `N` | next planet (press twice if you are partway through a survey) |
 | `T` | today's world: one planet a day, the same for everyone |
 | `J` | memory card: the worlds you have found something on; arrows choose, `enter` goes there, `G` meets a finished world's giant |
 | `P` | save the view as a text file |
 | `L` | copy a link to this place and moment |
-| `V` | fly the ship from behind, or look out of it |
+| `V` | fly the ship from behind, or look out of it; on a giant's back, see the two of you from outside |
 | `X` | show the render under the text |
 | `-` `=` | bigger or smaller characters |
 | `M` | sound |
