@@ -37,6 +37,11 @@ And they can be slid down. Run and press `C`, and you are on your back and off: 
 the way you look. Ice hardly holds you, snow a little, rock most of all. Over a crest you fly, with all the speed you had,
 and if you come down on a slope that falls as you do you lose none of it; go fast enough and water carries you, too.
 `space` kicks off, `S` brakes, and `C` has you up and running.
+Hold `space` in the air and a kite opens over you. It has no engine: look down and it goes faster, look up and it
+climbs for as long as your speed lasts. The air rises in the beam of every signal you have read, to 160 metres, and along the slopes
+the wind blows on; from the top of a beam you can sail a third of the way round the world.
+Down some of the slopes runs a line of small lights. A glimmer goes down it now and then and shows how fast; slide it,
+and each light you go through plays the next note of that world's own tune.
 With the sound on, the signals you have not read call out from a few hundred metres, louder as you come
 closer and in the ear on their side. Each call is a pulse of the beam's light, heard as much later
 as sound takes to come that far, so a beam across a valley is seen to pulse and then heard. Each one

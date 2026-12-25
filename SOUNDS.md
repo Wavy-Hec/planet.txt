@@ -61,3 +61,6 @@ All were made mono, cut, cleaned of the noise of the place, brought to one loudn
 | `bear` | NPS `grizzlysounds`, two grizzlies at a carcass | NPS & MSU Acoustic Atlas / Jennifer Jerrett | 1 roar |
 | `steam` | NPS `dragonsmouth`, a steam vent | NPS / David Restivo | 1 breath |
 | `loon` | NPS `commonloon` | NPS & MSU Acoustic Atlas / Jennifer Jerrett | 1 call |
+| `kite` | freesound 438636, "G39-19-Parachute Swish Snap.wav" | craigsmith | 3 snaps: the kite opening |
+| `flap` | freesound 57280, "RAH_Flapping_Fabric_3.flac" | _earthbound_ | 7 flaps: its cloth as it flies and turns |
+| `box` | freesound 732943, "Hand Crank Music Box [G5 Note]" | moodyfingers | the one note, played higher and lower: the lines of light |

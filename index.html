@@ -5463,9 +5463,9 @@ void main() {
     if (glyph == uStroke[0]) glyph = tone;   // (in its own characters where the line runs level)
     cut = true;
   }
-  // Calm water is drawn in broken strokes along its rows, up to nine cells long, that come and go each in its own time, ten
+  // Calm water, and lava, is drawn in broken strokes along its rows, up to nine cells long, that come and go each in its own time, ten
   // to twenty seconds. Only where light plays on it, on a crest or in the path of the sun, does every cell have its mark.
-  if (m == ${WATER} && glyph > 0) {
+  if ((m == ${WATER} || m == ${LAVA}) && glyph > 0) {
     float here = dot(avg, vec3(.299, .587, .114)), about = 0.;
     for (int i = 0; i < 4; i++) about += dot(textureLod(uScene, clamp((cell + .5 + (i < 2 ? vec2(float(i * 2 - 1) * 5., 0.) : vec2(0., float(i * 2 - 5) * 2.))) / uGrid, vec2(.001), vec2(.999)), 0.).rgb, vec3(.299, .587, .114)) / 4.;
     float play = smoothstep(.02, .09, here - about);
@@ -6120,7 +6120,7 @@ function programs() {
 }
 function bigOnes() {
   dream.on = dream.want = dream.want || dream.on; dream.made = null;
-  if (dream.on && !dream.kind) dream.kind = kindFor(firstSeed);
+  if (dream.on) dream.kind = planet.walks || kindFor(firstSeed);   // (of the world as it is now: what it was built for may be one left behind)
   scene = program(QUAD, sceneWith(dream.on ? dream.kind : null)); level = program(QUAD, LEVEL); [sift, fill, deepen] = [SIFT, FILL, DEEPEN].map(p => program(QUAD, p)); life = program(LIFE_SHAPE, LIFE_LOOK); stream = program(STREAM_SHAPE, STREAM_LOOK);
   owed = [scene, sift, fill, deepen, level, life, stream];
 }
@@ -6483,7 +6483,7 @@ function keep() {
   // (signals read in another tab meanwhile were read when this one cannot say)
   const read = marks(planet.beacons, sig), n = read.split('1').length - 1, order = planet.order.length === n ? planet.order : Array(n).fill(null);
   kept[planet.seed] = [`${read}.${marks(planet.finds, fnd)}.${planet.mark.got || stood === '1' ? 1 : 0}.${order.map(i => (i === null ? '-' : i)).join('')}${planet.hill ? `.${hillCode(planet.hill)}.${planet.since}` : lay ? `.${lay}${since && `.${since}`}` : ''}`,
-    planet.words ? planet.words.name : planet.name, planet.K.label, Math.floor(Date.now() / 1000)].join('|');
+    planet.words ? planet.words.name : planet.name, planet.K.label, Math.floor(Date.now() / 1000), ...linesDone(kept[planet.seed])].join('|');
   try { localStorage.setItem('planet.txt', JSON.stringify(kept)); } catch (e) { /* no storage */ }
 }
 const count = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
@@ -6886,6 +6886,7 @@ function smallLetters(sparks) {
   for (const [at, white] of sprayNow()) set(at, "'", clamp(white * (.16 + .84 * day * shows), .04, 1));
   smokeLetters(day);
   slideLetters(f);
+  figures(f);
 }
 const FIREFLY = [1, .92, .42];
 
@@ -7377,6 +7378,7 @@ function sit() {
 
 function walk(dt) {
   if (me.slide && (me.hang || me.mount)) me.slide = null;
+  if (!me.slide) folds(dt);
   if (me.hang) { if (ship.coming) come(dt); return; }   // (hangOn(), once the sleeper has moved)
   me.grip = Math.min(me.grip + dt / (me.vr < -1 ? 14 : 2), 1);
   if (me.mount) return ride(dt);
@@ -7433,7 +7435,7 @@ function walk(dt) {
       if (f.what === 'stones') for (let i = 0; i < f.n; i++) { if (i !== f.skip) solid.push([stoneAt(f, i), 1]); }
       else solid.push([f.pos, f.what === 'wreck' ? 2.1 : 1.1]);
     }
-    for (const [d, r] of town.solid) if (gapTo(d, m.dir) < 9) solid.push([d, r + .3]);
+    for (const [d, r] of town.solid) if (gapTo(d, m.dir) < 9) solid.push([mul(d, planet.R), r + .3]);
     let wet = false;
     // where a step of that length that way would end, and how much it rises; null if it cannot be taken
     const open = (way, step) => {
@@ -7477,8 +7479,9 @@ function walk(dt) {
     if (m.vr < -1.5 && !STILL.matches) m.dipV -= Math.min(-m.vr * .3, 3.4);   // (your knees take it)
     if (m.vr < -12) { m.sit = 1; m.seated = false; }   // (a long fall ends on hands and knees)
     // you can only jump off ground you could walk on, so held space does not climb walls
-    m.vr = held(' ') && slopeAt(m.dir) < 2.6 ? planet.K.jump || 4.6 : 0;
+    m.vr = held(' ') && !m.spent && slopeAt(m.dir) < 2.6 ? planet.K.jump || 4.6 : 0;
   }
+  offGround(dt);
   m.fwd = norm(sub(m.fwd, mul(m.dir, dot(m.fwd, m.dir))));
   // (on steep ground the eye keeps off the slope, or there would be nothing but that before it)
   const grade = gradeAt(m.dir), g = len(grade);
@@ -8627,7 +8630,10 @@ function share() {
 function arrive(at) {
   const [how, ...rest] = String(at).split(','), v = rest.map(Number), [x, y, z, heading, pitch, height, clock, roll = 0, ahead = 0] = v, far = Math.hypot(x, y, z);
   if (!/^[wf]$/.test(how) || v.length < 7 || v.length > 9 || !v.every(Number.isFinite) || !(far >= .5 && far < Infinity)) return;
-  const d = norm([x, y, z]), walking = how === 'w' && !deep(d);
+  let d = norm([x, y, z]);
+  // (a hut may stand there by now, or the link was taken up against its wall: then beside it)
+  if (how === 'w') for (const [at, r] of town.solid) if (gapTo(at, d) < r + .5) d = outFrom(at, toward(at, d), r + .55);
+  const walking = how === 'w' && !deep(d);
   time = clamp(clock, 0, 1e7);
   sky.ahead = clamp(ahead, 0, 1e7);
   const high = walking ? floorAt(d) + EYE : how === 'w' ? groundAt(d) + 30 : clamp(height, groundAt(d) + 2, planet.R * 5);
@@ -8860,6 +8866,7 @@ function press(k) {
   if (mode !== 'fly' && mode !== 'walk') return;
   // (sitting, f stands you up and then does what it does on foot)
   if (k === 'f') {
+    if (me.slide && !me.slide.on && !graspable()) return;   // (not out of the air)
     if (me.slide) getsUp();
     const beast = ridable();
     if (me.hang) dropOff();
@@ -9437,6 +9444,8 @@ function lifeNow() {
   if (me.hang && len(sub(me.hang.body, cam.pos)) > 1.3) layClimber();
   if (planet.old) layOld();
   if (me.slide && me.slide.face) laySelf();
+  if (kite.spread > .03 && mode === 'walk') layKite();
+  if (mode !== 'title') layLines();
   if (!L.breed) return L.n;
   L.herds.forEach((H, i) => {
     if (dot(H.mid, cam.pos) < 0 || len(sub(mul(H.mid, planet.R), cam.pos)) > 330) return;
@@ -9583,7 +9592,7 @@ function mount(b) {
 function dismount(h = 0) {
   const b = me.mount, side = cross(b.f, b.d);
   // (not in the middle of the sea)
-  const to = [-1.5, 1.5, -3, 3].map(s => outFrom(b.d, side, s)).find(d => !deep(d));
+  const dry = [-1.5, 1.5, -3, 3].map(s => outFrom(b.d, side, s)).filter(d => !deep(d)), to = dry.find(d => !housed(d, .3)) || dry[0];   // (nor into a hut)
   if (!to) return;
   me.mount = null; me.wide = 0; me.from = cam.pos; me.since = time;
   me.dir = to;
@@ -9613,7 +9622,9 @@ function ride(dt) {
   let gone = 0;
   if (!m.woods || time > m.looked || m.looked > time + 1) { m.looked = time + .3; m.woods = planet.trees.filter(t => len(sub(t.pos, cam.pos)) < 34); }
   if (Math.abs(b.v) > .02) {
-    const step = b.v * dt, ahead = (way, x) => outFrom(b.d, way, x), woods = near => m.woods.some(t => { const q = norm(t.pos), far = gapTo(q, near); return far < t.r * 1.2 + .8 && far < gapTo(q, b.d); }), clear = way => fordable(ahead(way, step + Math.sign(b.v) * (B.long * s + .5)), m.h) || !grounded && !deep(ahead(way, step)) && heightAt(ahead(way, step + 1)) < m.h + .3;
+    // (nor through a hut, or anything else they have put up; but out of it, if it is in one)
+    const built = q => town.solid.some(([at, r]) => { const far = gapTo(at, q); return far < r + .6 && far < gapTo(at, b.d); });
+    const step = b.v * dt, ahead = (way, x) => outFrom(b.d, way, x), woods = near => m.woods.some(t => { const q = norm(t.pos), far = gapTo(q, near); return far < t.r * 1.2 + .8 && far < gapTo(q, b.d); }), clear = way => !built(ahead(way, step)) && !built(ahead(way, step + Math.sign(b.v) * B.long * s)) && (fordable(ahead(way, step + Math.sign(b.v) * (B.long * s + .5)), m.h) || !grounded && !deep(ahead(way, step)) && heightAt(ahead(way, step + 1)) < m.h + .3);
     // round what is in the way, if it can; or it stops
     // (clear of the firs too, unless they leave it no other way)
     const ways = [0, .3, -.3, .65, -.65, 1.05, -1.05, 1.5, -1.5].map(a => veer(b.f, b.d, a)).filter(clear), way = ways.find(w => !woods(ahead(w, step + Math.sign(b.v) * B.long * s))) || ways[0];
@@ -9736,7 +9747,7 @@ const cellPlace = k => [(k % TOWN_N - (TOWN_N >> 1)) * TOWN_CELL, (Math.floor(k 
 function* founded(evening) {
   const p = planet, T = town, kind = p.K.label, r = mulberry(hashStr(p.seed + ' people')), hours = evening ? 0 : Math.max(Date.now() / 1000 - p.since, 0) / HOURS;
   T.at = p.hill; [T.e, T.g] = levelAt(p.hill); T.hours = hours; T.kind = kind; T.r = r;
-  const G = GIANTS[kind], [W, H] = G.sleeps, shape = (x, y) => Math.max(overHill(G, x, y, W * 1.04, H * 1.1), H * .8 * smooth(W * 1.25, W * .55, Math.hypot(x, y)));
+  const G = GIANTS[p.walks], [W, H] = G.sleeps, shape = (x, y) => Math.max(overHill(G, x, y, W * 1.04, H * 1.1), H * .8 * smooth(W * 1.25, W * .55, Math.hypot(x, y)));
   const steepOf = (f, x, y, m) => { const h = f(x, y); let most = 0; for (let k = 0; k < 8; k++) most = Math.max(most, Math.abs(f(x + m * Math.cos(k * .785), y + m * Math.sin(k * .785)) - h)); return most / m; }, land = (x, y) => heightAt(there(x, y));
   // the firs that will stand on it (layHill()), and what stands on it this evening
   const own = mulberry(hashStr(p.seed + ' hill')), keep = [];
@@ -10666,10 +10677,11 @@ const SLICK = { [ICE]: .015, [SNOW]: .03, [SAND]: .07, [GRASS]: .06, [DRY]: .09,
 // The ground as whoever slides has it: as long as they are, so that the texels of the map, a metre apart, are not felt one by
 // one (a cubic spline through them, whose slope has no steps in it either); and without what stands on it, which is gone
 // round. The height at d, metres
+const spline = (w, x) => { const y = 1 - x, x3 = x * x * x; w[0] = y * y * y / 6; w[1] = (3 * x3 - 6 * x * x + 4) / 6; w[2] = (3 * (x * x + x - x3) + 1) / 6; w[3] = x3 / 6; }, wx = [0, 0, 0, 0], wy = [0, 0, 0, 0];
 function bedAt(d) {
   const [f, u, v] = cubeUV(d), i = Math.floor(u), j = Math.floor(v), H = planet.height[f], M = planet.mat[f], inner = i > 0 && j > 0 && i < S - 2 && j < S - 2;
-  const spline = x => { const y = 1 - x, x3 = x * x * x; return [y * y * y / 6, (3 * x3 - 6 * x * x + 4) / 6, (3 * (x * x + x - x3) + 1) / 6, x3 / 6]; }, wx = spline(u - i), wy = spline(v - j);
   let sum = 0, all = 0, low = 1e9;
+  spline(wx, u - i); spline(wy, v - j);
   for (let b = 0; b < 4; b++) for (let a = 0; a < 4; a++) {
     const p = i - 1 + a, q = j - 1 + b;
     let h, m;
@@ -10687,6 +10699,28 @@ function bedFaces(d, k = .7) {
   const [e, g] = levelAt(d), across = a => (bedAt(outFrom(d, a, k)) - bedAt(outFrom(d, a, -k))) / (2 * k);
   return norm(sub(d, add(mul(e, across(e)), mul(g, across(g)))));
 }
+// Which way the ground faces right under you: the slope of the spline itself (bedFaces() takes four soundings for it, and here it
+// is asked a hundred and twenty times a second)
+const slopes = (w, x) => { const y = 1 - x; w[0] = -y * y / 2; w[1] = (3 * x * x - 4 * x) / 2; w[2] = (2 * x + 1 - 3 * x * x) / 2; w[3] = x * x / 2; }, ux = [0, 0, 0, 0], uy = [0, 0, 0, 0];
+function facesHere(d) {
+  const [f, u, v] = cubeUV(d), i = Math.floor(u), j = Math.floor(v), H = planet.height[f], M = planet.mat[f];
+  if (!(i > 0 && j > 0 && i < S - 2 && j < S - 2)) return bedFaces(d, .3);
+  let all = 0, au = 0, av = 0, sum = 0, su = 0, sv = 0;
+  spline(wx, u - i); spline(wy, v - j); slopes(ux, u - i); slopes(uy, v - j);
+  for (let b = 0; b < 4; b++) for (let a = 0; a < 4; a++) {
+    const k = (j - 1 + b) * S + i - 1 + a, m = M[k], h = H[k];
+    if (m === TREE || m === SPIRE || m === CRYSTAL) continue;
+    const w = wx[a] * wy[b], wu = ux[a] * wy[b], wv = wx[a] * uy[b];
+    all += w; au += wu; av += wv; sum += w * h; su += wu * h; sv += wv * h;
+  }
+  if (all <= .02) return bedFaces(d, .3);
+  // (so much a texel along the face each way, and what that is along the axes: cubeUV() the other way about)
+  const h = sum / all, hu = (su - h * au) / all * S / 2, hv = (sv - h * av) / all * S / 2, M_ = f >> 1, sign = f & 1 ? -1 : 1, far = Math.abs(d[M_]), s = (2 * u + 1) / S - 1, t = (2 * v + 1) / S - 1, g = [0, 0, 0];
+  if (M_ === 0) { g[2] = -sign * hu; g[1] = -hv; } else if (M_ === 1) { g[0] = hu; g[2] = sign * hv; } else { g[0] = sign * hu; g[1] = -hv; }
+  g[M_] = -sign * (s * hu + t * hv);
+  const k = 1 / (far * planet.R), out = dot(g, d) * k;
+  return norm([d[0] * (1 + out) - g[0] * k, d[1] * (1 + out) - g[1] * k, d[2] * (1 + out) - g[2] * k]);
+}
 // Where c would drop you into a slide: at a run, or on steep ground, with nothing in the way of it
 function slidable() {
   const m = me;
@@ -10695,18 +10729,27 @@ function slidable() {
   if (planet.sea && h < 0 || UPRIGHT.has(under) || deep(m.dir)) return false;
   return m.vr !== 0 || len(m.go) > SLIDE.run || Math.hypot(...sub(m.dir, bedFaces(m.dir))) > .24;
 }
+// What there is to know of somebody sliding, or flying: v: how you go, m/s, up and down too, and way: the way over the ground
+// of that; on: whether the ground has you, and air: how long it has not; n: which way it faces; turn: how you carve now,
+// radians a second; low, z, vz: how high the eye is to be over the ground, how high it is and how that goes; roll, tilt: how
+// it leans; near: what stands about; feet: you came by the air, and come down on your feet
+function begun(v, way, on, n) {
+  const m = me;
+  return {
+    v, way, on, n, air: 0, off: m.dir, turn: 0, swing: 0, heeds: 1, load: 0, hard: 0, kick: .1, dig: 0, slow: 0, sinks: 0, low: SLIDE.eye, z: len(cam.pos) - planet.R, vz: m.vr, roll: 0, tilt: 0, since: time, held: !!held(' '), wants: -9,
+    under: matAt(m.dir), near: [], moves: [], looked: -9, lit: 1, sun: 1, see: -9, face: null, side: cross(way, m.dir), coat: [.5, .5, .5], lum: .5, coated: -9, stepped: 0, landed: null, feet: false, airs: 0,
+  };
+}
 // c: into it, with the pace you have, or a push down the slope; and out of it again
 function slides() {
   const m = me;
-  if (m.slide) { getsUp(); return true; }
+  if (m.slide) { if (!kite.open) getsUp(); return true; }   // (under the kite it is held for the landing)
   if (!slidable()) return false;
   const up = m.dir, n = bedFaces(up), flat = dot(n, up), fall = sub(n, mul(up, flat)), air = m.vr !== 0;   // (fall: the way down the slope)
   let v = m.go, w = len(v);
   if (!air && w < 2.2) { const to = len(fall) > .1 ? norm(fall) : m.fwd; v = mul(w > .5 && dot(v, to) > 0 ? norm(add(mul(v, 1 / w), to)) : to, Math.max(w, 2.4)); w = len(v); }
   if (!air) { v = sub(v, mul(n, dot(v, n))); v = mul(v, w / (len(v) || 1)); } else v = add(v, mul(up, m.vr));
-  // v: how you go, m/s, up and down too; on: whether the ground has you; n: which way it faces; turn: how you carve now, radians
-  // a second; z, vz: how high the eye is and how that goes; roll, tilt: how it leans; near: what stands about
-  m.slide = { v, way: w > .1 ? norm(sub(v, mul(up, dot(v, up)))) : m.fwd, on: !air, air: 0, n, off: mul(n, 1), turn: 0, swing: 0, heeds: 1, load: 0, hard: 0, kick: .1, slow: 0, sinks: 0, z: len(cam.pos) - planet.R, vz: m.vr, roll: 0, tilt: 0, since: time, went: 0, held: !!held(' '), wants: -9, under: matAt(up), near: [], moves: [], looked: -9, lit: 1, sun: 1, see: -9, face: null, side: cross(m.fwd, up), dig: 0, coat: [.5, .5, .5], lum: .5, coated: -9, stepped: 0, landed: null };
+  m.slide = begun(v, w > .1 ? norm(sub(v, mul(up, dot(v, up)))) : m.fwd, !air, n);
   m.seated = false; m.sit = 0; m.rest = null; m.lean = [0, 0, 0]; m.slid = null;
   learns(1);
   return true;
@@ -10718,7 +10761,10 @@ function getsUp() {
   m.go = flat; m.slid = len(flat) > 5 ? { v: flat, at: time } : null;
   m.h = Math.max(m.h, floor); m.vr = s.on ? 0 : w || -.01;
   // (the eye comes up from where it is, and level)
-  m.sit = 1; m.dip = clamp(s.z - m.h - SIT_EYE, -.4, .4); m.dipV = 0;
+  const high = clamp((EYE - (s.z - m.h)) / (EYE - SIT_EYE), 0, 1);
+  m.sit = .5 - Math.sin(Math.asin(1 - 2 * high) / 3); m.dip = clamp(s.z - m.h - lerp(EYE, SIT_EYE, high), -.4, .4); m.dipV = clamp(s.vz - m.vr, -4, 4);
+  m.off = add(m.off, mul(sub(s.off, mul(up, dot(s.off, up))), .4));
+  m.spent = !!held(' ');   // (whoever comes down holding on does not go up again for it)
   m.lean = mul(cross(m.fwd, up), Math.tan(s.roll));
   m.rest = Math.abs(s.tilt) > .01 ? m.pitch : null; m.pitch = clamp(m.pitch + s.tilt, -1.5, 1.5);
 }
@@ -10808,10 +10854,10 @@ function slips(s, h, f, r) {
   const side = cross(s.way, up), a = Math.atan2(dot(m.fwd, side), dot(m.fwd, s.way)), most = lerp(SLIDE.turn[0], SLIDE.turn[1], smooth(5, 26, s.flat));
   let want = clamp((a * smooth(2, 1.3, Math.abs(a)) * s.heeds + r) * 3.2, -most, most) * (s.on ? 1 : .35);
   if (s.on && s.flat > .8) { const by = dodge(s, up, s.way, s.flat); if (by) want = clamp(want + by, -2.8, 2.8); }
-  s.turn += (want - s.turn) * (1 - Math.exp(-h * 9));
-  if (r) m.fwd = veer(m.fwd, up, s.turn * h * Math.abs(r));   // (and the eye goes round with you)
+  if (!kite.open) s.turn += (want - s.turn) * (1 - Math.exp(-h * 9));
+  if (r || s.drawn && !STILL.matches) m.fwd = veer(m.fwd, up, s.turn * h * (r ? Math.abs(r) : 1));   // (and the eye goes round with you)
   // a hop, also a moment before you come down or after you have left the ground
-  if (time - s.wants < .14 && (s.on || s.air < .1 && !s.hopped)) {
+  if (time - s.wants < .14 && (s.on || s.air < .1 && !s.hopped) && !s.stands) {
     v = add(v, mul(s.on ? s.n : up, SLIDE.hop * (p.K.jump || 4.6) / 4.6));   // (square to the ground, so that nothing of your speed goes into it)
     s.wants = -9; s.hopped = true; s.on = false; s.air = 0; s.hops = true;
   }
@@ -10833,7 +10879,8 @@ function slips(s, h, f, r) {
       if (Math.floor(s.kick) !== Math.floor(was)) { s.foot = -(s.foot || 1); s.pushes = true; }
     } else s.kick = .1;
     v = veer(v, n, s.turn * h);
-  } else {
+  } else if (kite.open) { v = soars(s, h, a, r, s.pulls); s.air += h; }
+  else {
     const l = len(v);
     v = add(mul(v, 1 - drag * l * h), mul(up, -G * h));
     if (s.flat > .5) { const w = mul(up, dot(v, up)); v = add(w, veer(sub(v, w), up, s.turn * h)); }
@@ -10851,7 +10898,7 @@ function slips(s, h, f, r) {
     else {
       // The ground turns you, and that takes nothing; but where it comes up like a wall there is a limit to what your legs
       // take: hard is how far it has turned you up within the last couple of metres, radians
-      const n = bedFaces(d, .3), into = -dot(v, n), on = add(v, mul(n, into)), l = len(on);
+      const n = facesHere(d), into = -dot(v, n), on = add(v, mul(n, into)), l = len(on);
       s.hard = Math.max(s.hard * Math.exp(-speed * h / 1.6) + Math.max(into, 0) / Math.max(speed, .5), 0);
       const keep = 1 - Math.min(smooth(.5, 1.1, s.hard) * Math.max(into, 0) / Math.max(speed, .5) * 2.2, .6);
       v = l > 1e-4 ? mul(on, speed * keep / l) : v;
@@ -10864,10 +10911,11 @@ function slips(s, h, f, r) {
     const n = bedFaces(d), into = Math.max(-dot(v, n), 0), on = add(v, mul(n, into)), l = len(on), clean = s.air > .45 && into < .13 * speed + .5;
     v = mul(on, (clean ? l * 1.05 : Math.max(l - Math.max(into - 1.5, 0) * .14, l * .5)) / (l || 1));
     s.on = true; s.n = n; s.load = 0; s.hard = 0; m.h = bed;
+    if (s.feet && !held('c')) s.stands = true;   // (down out of the air you are on your feet, but with c held you slide on)
+    s.feet = false;
     s.landed = { into: Math.max(into, (s.landed || { into: 0 }).into), clean, air: s.air };
     s.air = 0; s.hopped = false;
   } else m.h = z;
-  s.went += gapTo(m.dir, d);
   m.dir = d; s.v = v;
 }
 // Water at that pace carries you: a stone's throw, a ring where you touched, and on, a little slower each time; and when it no
@@ -10875,7 +10923,7 @@ function slips(s, h, f, r) {
 function skips(s, d, v) {
   const m = me, up = norm(d), flat = sub(v, mul(up, dot(v, up))), l = len(flat);
   m.dir = d; m.h = 0;
-  s.rings = s.rings || []; s.splash = l;
+  s.splash = l;
   if (l < SLIDE.skip) { s.v = mul(flat, .5); s.sinks = 1; return; }
   s.v = add(mul(flat, (l * .93 - .3) / l), mul(up, (2.4 + .05 * l) * Math.sqrt((planet.K.g || 7) / 7)));
   s.on = false; s.air = 0; s.hopped = true; s.skipped = (s.skipped || 0) + 1;
@@ -10894,6 +10942,7 @@ function scalds(s, d, v) {
 function slide(dt) {
   const m = me, s = m.slide, up0 = m.dir;
   if (!(dt > 0)) return;
+  m.sit = 0;
   // looking about, as on foot
   const swing = look.x * SENS + (held('arrowright') - held('arrowleft')) * dt * 1.6;
   m.fwd = norm(add(m.fwd, mul(cross(m.fwd, m.dir), swing)));
@@ -10901,13 +10950,16 @@ function slide(dt) {
   const f = clamp(held('w') - held('s') - stick.y, -1, 1), r = Math.abs(stick.x) < .12 ? held('d') - held('a') : clamp(held('d') - held('a') + stick.x, -1, 1), space = !!held(' ');
   if (space && !s.held) s.wants = time;
   s.held = space;
+  if (space && !kite.open && !s.on && s.air > KITE.after && planet.atmo) opensKite(); else if (kite.open && (!space || s.on)) kite.open = false;
+  if (kite.open) kite.spread = Math.min(kite.spread + dt / KITE.opens, 1); else folds(dt);
+  s.pulls = Math.max(-f, 0);
   s.swing += (Math.abs(swing) / dt - s.swing) * (1 - Math.exp(-dt * 14)); s.heeds = lerp(.3, 1, smooth(4.2, 1.7, s.swing));   // (nor while the eye is thrown round to something)
   if (time - s.looked > .3 || s.looked > time) { s.looked = time; s.near = standsNear(); }
   s.moves = movesNear();
-  s.under = trodden(m.dir);
+  s.under = s.on || !kite.open ? trodden(m.dir) : matAt(m.dir);
   if (s.under === WATER && !(planet.sea && heightAt(m.dir) < -.12) && planet.sea === 1 && heightAt(m.dir) < .2) s.under = SAND;
   s.landed = null; s.hops = s.pushes = s.burnt = false; s.splash = s.knock = 0;
-  for (let i = 0, n = Math.max(1, Math.ceil(dt * 120 - .01)); i < n && !s.sinks; i++) slips(s, dt / n, f, r);
+  for (let i = 0, n = Math.max(1, Math.ceil(dt * 120 - .01)); i < n && !s.sinks && !s.stands; i++) slips(s, dt / n, f, r);
   m.vr = s.on ? 0 : dot(s.v, m.dir) || -.01;
   m.go = sub(s.v, mul(m.dir, dot(s.v, m.dir)));
   m.fwd = toward(m.dir, add(m.dir, m.fwd));
@@ -10916,29 +10968,32 @@ function slide(dt) {
   s.face = norm(mix3(s.face || s.way, s.on ? norm(s.v) : norm(add(s.way, mul(m.dir, clamp(m.vr / Math.max(flat, 6), -.5, .4)))), 1 - Math.exp(-dt * 8)));
   s.pushing = s.on && f > .15 && speed < (s.under === ICE ? SLIDE.rink : SLIDE.push);
   // the eye, sprung: it goes with you and takes the edge off whatever you go over
-  const calm = STILL.matches, K = 12, D = 2 * K * .85, w = dot(s.v, m.dir), low = SLIDE.eye - .1 * smooth(.3, 1, f) * smooth(9, 16, flat) - .12 * Math.abs(s.turn) / 1.7;
+  const calm = STILL.matches, K = 12, D = 2 * K * .85, w = dot(s.v, m.dir), lies = SLIDE.eye - .1 * smooth(.3, 1, f) * smooth(9, 16, flat) - .12 * Math.abs(s.turn) / 1.7;
+  s.low += ((s.feet ? EYE - .08 : lies) - s.low) * (1 - Math.exp(-dt * (s.feet ? 5 : 12)));
+  const low = s.low;
   for (let i = 0; i < 4; i++) { const h = dt / 4; s.vz += ((m.h + low - s.z) * K * K + (w - s.vz) * D) * h; s.z += s.vz * h; }
   { const least = Math.max(m.h + .4, UPRIGHT.has(matAt(m.dir)) ? -1e9 : heightAt(m.dir) + .3); if (s.z < least) { s.z = least; s.vz = Math.max(s.vz, w); } }
-  const lean = calm ? 0 : clamp(s.turn / lerp(...SLIDE.turn, smooth(5, 26, flat)), -1, 1) * smooth(3, 13, flat) * SLIDE.roll + (s.on && f > .15 && flat < 12 ? .022 * Math.sin(s.kick * Math.PI) : 0);
+  const lean = calm ? 0 : kite.open ? s.bank * .42 : clamp(s.turn / lerp(...SLIDE.turn, smooth(5, 26, flat)), -1, 1) * smooth(3, 13, flat) * SLIDE.roll + (s.on && f > .15 && flat < 12 ? .022 * Math.sin(s.kick * Math.PI) : 0);
   s.roll += (lean - s.roll) * (1 - Math.exp(-dt * 7));
   // (and it looks where you are going: down a slope a little down, and over a crest down to where you will land)
   const falls = Math.atan2(s.vz, Math.max(flat, 5)), ahead = dot(m.fwd, s.way);
-  s.tilt += ((calm ? 0 : clamp(falls * .5, -.32, .24) * ahead) - s.tilt) * (1 - Math.exp(-dt * 4.5));
+  s.tilt += ((calm || kite.open ? 0 : clamp(falls * .5, -.32, .24) * ahead) - s.tilt) * (1 - Math.exp(-dt * 4.5));
   m.wide += ((calm ? 0 : 1.7 * smooth(7, 32, flat)) - m.wide) * (1 - Math.exp(-dt * 2.6));
-  s.off = mix3(s.off, s.n, 1 - Math.exp(-dt * 7));
+  s.off = mix3(s.off, s.feet ? m.dir : s.n, 1 - Math.exp(-dt * 7));
   m.off = mix3(m.off, [0, 0, 0], 1 - Math.exp(-dt * 5));
   const flatOff = sub(s.off, mul(m.dir, dot(s.off, m.dir))), pitch = clamp(m.pitch + s.tilt, -1.55, 1.55);
   cam.pos = add(add(mul(m.dir, planet.R + s.z), mul(flatOff, .4)), m.off);
   cam.fwd = add(mul(m.fwd, Math.cos(pitch)), mul(m.dir, Math.sin(pitch)));
   cam.up = norm(add(m.dir, mul(cross(m.fwd, m.dir), Math.tan(s.roll))));
   if (ship.coming) come(dt);
-  within(s.stepped);
+  if (s.on || m.h - heightAt(m.dir) < 9) within(s.stepped);
   throwsUp(s, dt, flat);
   leavesTrack(s);
   strikes(s, flat);
+  kiteSounds(s, dt);
   // it is over when you have all but stopped, or the water has you
-  s.slow = s.on && speed < SLIDE.slow && time - s.since > .8 ? s.slow + dt : 0;
-  if (s.sinks || s.slow > .5 || s.dig > .5 && speed < 1.6) getsUp();
+  s.slow = s.on && !s.stands && speed < SLIDE.slow && time - s.since > .8 ? s.slow + dt : 0;
+  if (s.sinks || s.stands || s.slow > .5 || s.dig > .5 && speed < 1.6) getsUp();
 }
 
 // ---- what is seen of it
@@ -10976,7 +11031,7 @@ function throwsUp(s, dt, flat) {
   const m = me, up = m.dir, lean = s.roll / SLIDE.roll, on = mul(up, planet.R + m.h + .05), at = (x, z) => add(on, add(mul(s.side, x), mul(s.way, z)));
   if (time - s.coated > .5 || s.coated > time) { s.coated = time; s.coat = coatOf(up).slice(0, 3).map(v => Math.min(v, 1) ** (1 / 2.2)); s.lum = Math.max(s.coat[0] * .3 + s.coat[1] * .59 + s.coat[2] * .11, .05); s.pale = s.lum > .4; }
   if (s.splash) {
-    ripples.push({ p: mul(up, planet.R + .03), t: time, big: clamp(s.splash / 16, .6, 1.4) });
+    ringsLeft.push({ p: mul(up, planet.R + .03), t: time, big: clamp(s.splash / 16, .6, 1.4) });
     for (const j of [-1, 1]) throwUpBits(60 + s.splash * 3, at(j * .3, 1.4), mul(s.side, j), 2.4 + .11 * s.splash, 1, .12, WATER, 5);
     return;
   }
@@ -11008,7 +11063,7 @@ function leavesTrack(s) {
   if (L.at.length > TRACK) L.at.splice(0, 40);
 }
 // Rings on water, where you touched it
-const ripples = [];
+const ringsLeft = [];
 // all of that, in letters (smallLetters())
 function slideLetters(f) {
   const W = gl.drawingBufferWidth, H = gl.drawingBufferHeight, { cw, ch } = view, L = trail;
@@ -11037,9 +11092,9 @@ function slideLetters(f) {
       }
     }
   }
-  for (let i = ripples.length - 1; i >= 0; i--) {
-    const q = ripples[i], age = time - q.t;
-    if (age > 2.4 || age < 0) { ripples.splice(i, 1); continue; }
+  for (let i = ringsLeft.length - 1; i >= 0; i--) {
+    const q = ringsLeft[i], age = time - q.t;
+    if (age > 2.4 || age < 0) { ringsLeft.splice(i, 1); continue; }
     const [e, g] = levelAt(norm(q.p));
     for (const [late, much] of [[0, 1], [.35, .6]]) {
       const r = (.5 + 3.2 * Math.max(age - late, 0) ** .7) * q.big, n = Math.round(clamp(r * 13, 12, 44));
@@ -11065,12 +11120,13 @@ function slideLetters(f) {
 const HIDE = [.075, .062, .055], STRAP = [.3, .24, .17], WORN = [.27, .26, .235];
 function laySelf() {
   const m = me, s = m.slide, up = m.dir, flat = len(m.go), t = time;
+  if (time > s.see || s.see > time + 2) { s.see = time + .3; s.sun = sunOn(up, m.h - heightAt(up) + 1); }
+  s.lit += (s.sun - s.lit) * .12;
+  if (s.feet) return;   // (they hang under the kite: layKite())
   // (the way your body lies: along the way you go, over with the lean, and up and down with it as far as the eye goes and a little more)
   const steep = Math.asin(clamp(dot(s.face, up), -1, 1)), a = s.tilt + .3 * (steep - s.tilt), ahead = toward(up, add(up, s.way)), r0 = cross(ahead, up), fwd = add(mul(ahead, Math.cos(a)), mul(up, Math.sin(a))), u0 = cross(r0, fwd);
   const c = Math.cos(s.roll), n = Math.sin(s.roll), rt = sub(mul(r0, c), mul(u0, n)), u = add(mul(u0, c), mul(r0, n));
   const under = s.on ? s.n : bedFaces(up), foot = sub(mul(up, planet.R + (s.on ? m.h : Math.max(bedAt(up), planet.sea ? 0 : -1e9))), cam.pos), gw = dot(under, sunDir()) > .3 ? dot(under, foot) : -1e5, at = (x, y, z) => add(mul(rt, x), add(mul(u, y), mul(fwd, z)));
-  if (time > s.see || s.see > time + 2) { s.see = time + .3; s.sun = sunOn(up); }
-  s.lit += (s.sun - s.lit) * .12;
   const P = (a, ra, b, rb, col, part) => piece(a, ra, b, rb, col, part, s.lit, 0, SHIP, under, gw);
   const dig = s.dig, air = s.on ? 0 : smooth(0, .5, s.air), shiver = s.on && !STILL.matches ? .01 * smooth(4, 20, flat) : 0;
   for (const j of [-1, 1]) {
@@ -11154,23 +11210,528 @@ function strikes(s, flat) {
 
 // ---- the first time
 //
-// What nobody would guess is said once, in the line at the bottom, the first time there is a use for it, and never to
-// somebody who has done it already: c, as you run down a slope (taught: what has been said or done, a bit for each, kept with
-// what is set)
+// What nobody would guess is said in the line at the bottom wherever there is a use for it, and never again once it has
+// been done: c, on a slope or running down one, and space, up in the air (taught: what has been done, a bit for each, kept
+// with what is set)
 const first = { word: '', key: '', bit: 0, since: -1e9, run: 0, at: 0 };
 function learns(bit) { if (!(opts.taught & bit)) setTo('taught', opts.taught | bit); }
 function firstTime() {
   const F = first, m = me, dt = clamp(time - F.at, 0, .1);
   F.at = time;
-  if (F.bit && time - F.since < 5 && time >= F.since && !(F.bit === 1 && m.slide)) return F;
+  if (mode !== 'walk' || m.hang || m.mount || m.seated) { F.bit = 0; return null; }
+  let bit = 0;
+  // (high in the air, where there is any, that it carries)
+  if (!(opts.taught & 2) && planet.atmo && !kite.open && (m.slide ? !m.slide.on && m.slide.air : m.up || 0) > .5) bit = 2;
+  else if (!(opts.taught & 1) && !m.slide && m.vr === 0 && slidable()) {
+    const down = gradeAt(m.dir), going = len(m.go);
+    if (len(down) > SLIDE.steep || going > SLIDE.run && dot(down, m.go) / going < -.12) bit = 1;
+  }
+  F.run = bit ? F.run + dt : 0;
+  if (bit && (bit === F.bit || F.run > .25)) return Object.assign(F, bit === 1 ? { word: 'slide', key: pad_.on ? named('b') : 'c', bit, since: time } : { word: 'hold, and glide', key: pad_.on ? named('a') : 'space', bit, since: time });
+  // (it stays a moment when you are past where there was a use for it)
+  if (F.bit && time - F.since < 1.2 && time >= F.since && !(F.bit === 1 ? m.slide : kite.open)) return F;
   F.bit = 0;
-  if (mode !== 'walk' || m.hang || m.mount || m.slide) return null;
-  const going = len(m.go), falls = !(opts.taught & 1) && m.vr === 0 && going > 4 && dot(gradeAt(m.dir), m.go) / going < -SLIDE.steep && slidable();
-  F.run = falls ? F.run + dt : 0;
-  if (F.run > .25) { Object.assign(F, { word: 'slide', key: pad_.on ? named('b') : 'c', bit: 1, since: time, run: 0 }); learns(1); return F; }
   return null;
 }
 
+// ---- gliding
+//
+// Hold space in the air and a kite opens over you: cloth on ribs, two lines, and the bar in your hands. It is a wing and no
+// engine. All it has is your height and your speed, and it turns the one into the other as you look down or up, and loses
+// a little of both to the air: from high up a metre down for six over the land, at 11 m/s. What carries you up is the air
+// itself: over a signal you have read it rises in a column to 160 m, over one you have not a little, along a hillside the
+// wind blows on, and over dark rock in the sun. From the top of a beam you see the world curve away, and can sail a third of
+// the way round it.
+//
+// after: how long in the air before it opens, s; best: the speed it flies best at, m/s, and far: how far for a metre down
+// there; least: the slowest it can be held; bank: how far it leans; up, down: how steeply it goes, radians; over: how wide the
+// column over a signal is, lifts: how fast it rises, m/s, and tall: how high; opens: how long it takes to unfold, s
+const KITE = { after: .2, best: 11, far: 7.6, least: 7, bank: .87, up: .8, down: .52, over: 7, lifts: 10.5, tall: 160, opens: .3 };
+// (kept apart from you, as it is still seen for a moment when you are down. spread: how far it is unfolded; way: which way it
+// goes; bank, steep: how it leans, and how steeply it goes; flaps: how its cloth shakes)
+const kite = { open: false, spread: 0, way: null, bank: 0, steep: 0, flaps: 0 };
+// the beam you are in, if it is one that lifts and you are not over the top of it
+function columnAt(p) {
+  for (const b of planet.beacons) if (b.got) {
+    const q = sub(p, b.base), along = dot(q, b.dir);
+    if (along > -2 && along < KITE.tall - 8 && len(sub(q, mul(b.dir, along))) < 14) return b;
+  }
+  return null;
+}
+// how fast the air rises where you are, m/s: p, over the ground at up, so high
+function airRises(p, up, high) {
+  let w = 0;
+  for (const b of planet.beacons) {
+    const q = sub(p, b.base), along = dot(q, b.dir), off = len(sub(q, mul(b.dir, along)));
+    if (along < -3 || along > KITE.tall + 20 || off > 14) continue;
+    w = Math.max(w, b.got ? KITE.lifts * smooth(13, KITE.over, off) * smooth(KITE.tall + 8, KITE.tall - 10, along) : 3.6 * smooth(9, 4, off) * smooth(46, 34, along));
+  }
+  if (high < 90) {
+    // the wind, up the hillside it blows on and down behind it; and dark ground in the sun
+    const blow = levelAt(up)[0], rise = (bedAt(outFrom(up, blow, 9)) - bedAt(outFrom(up, blow, -9))) / 18, m = matAt(up), warm = m === LAVA ? 1.7 : m === ROCK ? planet.K.veins ? 1.2 : .7 : 0;
+    w += clamp(rise * breeze() * .9, -1, 3) * Math.exp(-high / 26) + warm * Math.max(dot(up, sunDir()), 0) * sunShows(p) * smooth(90, 20, high);
+  }
+  return w - 1.3 * (rains() ? shower.now : 0);
+}
+// It opens over whoever has been in the air for a moment and holds on
+function opensKite() {
+  const m = me, up = m.dir;
+  if (!m.slide) {
+    const v = add(m.go, mul(up, m.vr)), l = len(m.go);
+    m.slide = begun(v, l > .3 ? mul(m.go, 1 / l) : m.fwd, false, up);
+    Object.assign(m.slide, { low: len(cam.pos) - planet.R - m.h, air: KITE.after });
+    m.seated = false; m.rest = null; m.slid = null;
+  }
+  const s = m.slide, flat = len(m.go);
+  s.feet = true; s.airs = 0; s.snaps = true; s.bank = 0; s.round = 0; s.free = -9;
+  Object.assign(kite, { open: true, way: flat > .3 ? mul(m.go, 1 / flat) : m.fwd, bank: 0, steep: 0 });
+  learns(2);
+}
+// (walk()) on foot: how long you have been off the ground, and the kite if you hold on
+function offGround(dt) {
+  const m = me;
+  m.up = m.vr === 0 ? 0 : (m.up || 0) + dt;
+  if (!held(' ')) m.spent = false;   // (one press is one jump, or one flight)
+  if (m.up > KITE.after && held(' ') && planet.atmo && !m.spent && m.h > floorAt(m.dir) + .3) opensKite();
+}
+// (the one you have come down with, or let go of, folds)
+function folds(dt) { kite.open = false; kite.spread = Math.max(kite.spread - dt / .22, 0); }
+// One step of h seconds under it. a: how far to the side you look; r: how far the bar is pulled over to one; f: how far in
+function soars(s, h, a, r, f) {
+  const m = me, K = KITE, G = (planet.K.g || 7) * SLIDE.pull, up = m.dir, p = mul(up, planet.R + m.h), high = m.h - Math.max(bedAt(up), planet.sea ? 0 : -1e9);
+  s.airs += (airRises(p, up, high) - s.airs) * (1 - Math.exp(-h * 3.5));
+  // (what follows is by the air it is in: how fast through it, which way, and how steeply up or down)
+  const u = sub(s.v, mul(up, s.airs)), rises = dot(u, up), flat = sub(u, mul(up, rises)), way = len(flat) > .8 ? norm(flat) : toward(up, add(up, m.fwd)), side = cross(way, up);
+  let V = Math.max(len(u), 1.5), steep = Math.asin(clamp(rises / V, -1, 1)), to = clamp((a * smooth(2, 1.3, Math.abs(a)) * s.heeds + r) * 1.5, -K.bank, K.bank);
+  // In a beam, left to itself, it goes round and round and up; and out of it again as soon as you will
+  const b = columnAt(p);
+  if (r || s.swing > .5) s.free = time;
+  if (b && time - s.free > 1.6 && (STILL.matches || Math.abs(a) < .6)) {
+    const q = sub(p, add(b.base, mul(b.dir, dot(sub(p, b.base), b.dir)))), off = len(q), out = off > .1 ? mul(q, 1 / off) : side;
+    s.round = s.round || (dot(cross(out, up), way) < 0 ? -1 : 1);
+    const want = norm(sub(mul(cross(out, up), s.round), mul(out, clamp((off - 4.6) * .3, -.7, 1.8))));
+    to = clamp(Math.atan2(dot(want, side), dot(want, way)) * 2.6, -1.06, 1.06); s.drawn = true;
+  } else { s.drawn = false; if (!b) s.round = 0; }
+  // It leans into the turn, and the turn comes of that
+  s.bank += (to - s.bank) * (1 - Math.exp(-h * 4.5));
+  s.turn = clamp(G * Math.tan(s.bank) / Math.max(V, 6), -2, 2);
+  // Down where you look down, and up where you look up, as long as there is speed for it. It is trimmed for a speed, its best
+  // where you look level and slower the higher you look; under that it puts its nose down by itself, so when the speed is
+  // spent it sinks, softly. (In a beam it keeps slow, whatever you look at)
+  const drags = V => { const q = V / K.best; return (q ** 1.7 + Math.min(1 / (q * q), 3)) / (2 * K.far); }, look = s.drawn ? .3 : m.pitch, trim = lerp(K.best, K.least, smooth(.02, .5, Math.max(look, .5 * f)));
+  const aim = Math.min(clamp(look * 1.05 - 1 / K.far, -K.down, K.up), .06 * (V - trim) - drags(trim)), load = 1 / Math.cos(s.bank);
+  steep += clamp((aim - steep) * 3.4, -3 * G / V, 3 * G / V) * h;
+  const q = V / K.best, drag = G * (drags(V) + Math.min(1 / (q * q), 3) * (load * load - 1) / (2 * K.far)) * lerp(.25, 1, kite.spread) * (1 + .7 * f);
+  V = Math.max(V - (G * Math.sin(steep) + drag) * h, 1.5);
+  const goes = veer(way, up, s.turn * h);
+  Object.assign(kite, { way: goes, bank: s.bank, steep });
+  return add(add(mul(goes, V * Math.cos(steep)), mul(up, V * Math.sin(steep))), mul(up, s.airs));
+}
+
+// ---- how it is drawn, and heard
+//
+// Where the sun's light past p comes down on the land: the place, from the eye, and which way the ground faces there. What you
+// throw a shadow with may be far over it: the shadow is where it would be, and says how high you are
+function shadeUnder(p) {
+  const s = sunDir(), R = planet.R, sea = planet.sea ? 0 : -1e9;
+  let last = 0;
+  for (let x = .5; x < 700; x = x * 1.16 + .4) {
+    const q = sub(p, mul(s, x)), d = norm(q);
+    if (len(q) - R > Math.max(heightAt(d), sea)) { last = x; continue; }
+    let a = last, b = x;
+    for (let i = 0; i < 7; i++) { const c = (a + b) / 2, e = sub(p, mul(s, c)); if (len(e) - R > Math.max(heightAt(norm(e)), sea)) a = c; else b = c; }
+    const at = sub(p, mul(s, b)), n = bedFaces(norm(at));
+    return dot(n, s) > .12 ? [sub(at, cam.pos), n] : null;
+  }
+  return null;
+}
+// Ribs with cloth between them, wide in the middle and drawn back to its tips, before you and up; under it four short lines and
+// two long ones, down to the bar, and your hands on that; and your boots, that hang over the land
+function layKite() {
+  const m = me, s = m.slide, up = norm(cam.pos), t = time, open = kite.spread, ahead = toward(up, add(up, kite.way || m.fwd)), a = kite.steep * .55, r0 = cross(ahead, up), fwd = add(mul(ahead, Math.cos(a)), mul(up, Math.sin(a))), u0 = cross(r0, fwd);
+  const lean = kite.bank * .8, c = Math.cos(lean), n = Math.sin(lean), rt = sub(mul(r0, c), mul(u0, n)), u = add(mul(u0, c), mul(r0, n)), at = (x, y, z) => add(mul(rt, x), add(mul(u, y), mul(fwd, z)));
+  const shade = shadeUnder(cam.pos), sun = s ? s.lit : 1, cloth = planet.signal.map(v => v * .8), coat = WORN.map(v => v * .78), dim = cloth.map(v => v * .72), pulls = kite.open ? 1 : 0;
+  const P = (a, ra, b, rb, col, part, glow = 0) => piece(a, ra, b, rb, col, part, sun, glow * sun, SHIP, shade ? shade[1] : up, shade ? dot(shade[1], shade[0]) : -1e5);
+  // (it comes out of a roll over your head, a little too far, and back; and it shakes the more the harder it is pulled about)
+  const wide = open < 1 ? 1.12 * smooth(0, .8, open) - .12 * smooth(.75, 1, open) : 1, far = lerp(1.1, 1, smooth(0, .7, open)), flaps = (.012 + .05 * kite.flaps) * (STILL.matches ? .3 : 1);
+  const on = q => { const e = Math.abs(q), y = 1.94 - .6 * e * e + .5 * (1 - open), z = 3.4 * far - .62 * e ** 1.8, long = lerp(1.12, .36, e ** 1.5) * smooth(.1, .8, open); return [at(1.8 * q * wide, y, z), at(1.74 * q * wide, y - .26 * long + flaps * Math.sin(t * 27 + q * 9), z - long), long]; };
+  const N = 19;
+  for (let i = 0; i < N; i++) { const q = i / (N - 1) * 2 - 1, [a, b] = on(q); P(a, .1, b, .108 - .03 * Math.abs(q), i % 6 === 3 ? dim : cloth, 254, .035); }
+  for (const q of [-.67, 0, .67]) { const [a, b] = on(q); P(sub(a, mul(u, .07)), .018, sub(b, mul(u, .09)), .014, HIDE, 255); }
+  for (let i = 0, was = null; i <= 8; i++) { const a = add(on(i / 4 - 1)[0], mul(fwd, .05)); if (was) P(was, .088, a, .088, dim, 255, .03); was = a; }
+  if (!pulls || open < .2) return;
+  const tip = Math.sin(kite.bank) * .1, bar = j => at(j * .31, -.31 - j * tip, .74), HOLDS_ = .2;
+  for (const j of [-1, 1]) {
+    const knot = at(j * .6 * wide, 1.05, 2.32);
+    for (const q of [.3, .82]) { const [a, b] = on(j * q); P(knot, .004, [0, 1, 2].map(i => lerp(a[i], b[i], .45)), .004, HIDE, 255); }
+    P(bar(j), .0045, knot, .0045, HIDE, 255);
+    const hand = at(j * HOLDS_, -.31 - j * tip * HOLDS_ / .31, .73), wrist = add(hand, at(j * .015, -.07, -.07)), elbow = add(wrist, at(j * .11, -.3, -.34));
+    P(add(hand, mul(rt, -.038)), .042, add(hand, mul(rt, .038)), .042, HIDE, 254); P(add(hand, at(-j * .03, .03, -.03)), .018, add(hand, at(j * .02, .035, -.035)), .016, HIDE, 255);
+    P(hand, .036, wrist, .04, HIDE, 254); P(wrist, .042, elbow, .052, coat, 254); P(elbow, .052, add(elbow, at(-j * .05, .12, -.42)), .058, coat, 254);
+  }
+  P(bar(-1), .017, bar(1), .017, STRAP, 255);
+  for (const j of [-1, 1]) {
+    const sway = .05 * Math.sin(t * 1.3 + j * 1.1), hip = at(j * .1, -.8, .05), knee = at(j * .14, -1.07, .4 + sway), foot = at(j * .13, -1.43, .5 + 1.6 * sway);
+    P(hip, .095, knee, .07, coat, 254); P(knee, .07, foot, .052, coat, 254); P(add(foot, at(0, -.02, -.05)), .055, add(foot, at(j * .03, -.09, .17)), .05, HIDE, 255);
+  }
+}
+// It snaps open, and flaps, now and then as it flies and more as it is turned hard
+function kiteSounds(s, dt) {
+  const hard = kite.open ? clamp(Math.abs(s.bank - (s.bankWas || 0)) / dt * .5 + smooth(14, 28, len(s.v)) * .5 + (1 - kite.spread), 0, 1) : 0;
+  s.bankWas = s.bank;
+  kite.flaps += (hard - kite.flaps) * (1 - Math.exp(-dt * 6));
+  if (!soundsNow()) { s.snaps = false; return; }
+  if (s.snaps) { s.snaps = false; play('kite', .2, { rate: .92 + .12 * Math.random(), hz: 7000 }); s.flapsAt = time + .7; }
+  if (kite.open && time > (s.flapsAt || 0)) { s.flapsAt = time + lerp(1.5, .22, kite.flaps) * (.7 + .6 * Math.random()); play('flap', lerp(.07, .34, kite.flaps), { rate: .72 + .2 * Math.random(), hz: 2600 + 3000 * kite.flaps, side: .3 * Math.sin(s.bank) + .2 * (Math.random() - .5) }); }
+}
+
+// ---- lines of light
+//
+// On every world somebody has been down the hills before you, and hung small lights along the way: nine lines of them, each
+// a run worth having, from a height down to a signal, a shore or a valley's foot, and along its flights they hang in the arc
+// you fly. Come close to one and it goes out and sounds the next note of the world's tune; they hang as far apart as the
+// tune's notes do at the pace of that run, so to go down it well is to play the tune. All of a line in one run, but for two at
+// most, and its lights go up and stay over that hill, a figure of stars in the shape of the way you took.
+//
+// They are not laid out by hand but found. For a place to start from all the ways down are gone at once, eight metres at a
+// time, and those that keep their speed are gone on with (waysDown()); then the slide itself is let go along the best (goesDown()),
+// and what it does there, bumps and flights and all, is the line.
+//
+// many: how many lines; long: how short and how long, m; near: how close to a light is close enough; pause: how long a run
+// may go without one, s; lamp: how wide a light is at the least, half of it, characters
+const STRUNG = { many: 9, long: [150, 450], near: 2.4, pause: 8, lamp: .42 }, TURNS_ = [0, -.2, .2, -.5, .5].map(a => [a, Math.cos(a), Math.sin(a)]);
+// (all: the lines; bars: the tune's notes, [which, how many beats])
+const strung = { all: [], bars: [] };
+// (a hundred and fifty metres and more if there are, but the hills of an island are small)
+const atLeast = () => (planet.K.label === 'ocean' ? 64 : 88);
+// Where something solid stands, on squares of the map four metres across: 2 where it does, 1 where it is close by
+const SQ = S / 4;
+function stoodOn() {
+  const all = new Uint8Array(6 * SQ * SQ), p = planet, texel = 2 * p.R / S;
+  const marks = (d, r) => {
+    const [f, u, v] = cubeUV(d), x = u / 4, y = v / 4;
+    for (const [what, more] of [[1, 2.4], [2, 0]]) {
+      const w = (r + more) / texel / 4 * 1.3;   // (a texel is smaller toward the edges of a face)
+      for (let j = Math.max(Math.floor(y - w), 0); j <= Math.min(y + w, SQ - 1); j++) for (let i = Math.max(Math.floor(x - w), 0); i <= Math.min(x + w, SQ - 1); i++) { const k = (f * SQ + j) * SQ + i; if (all[k] < what) all[k] = what; }
+    }
+  };
+  for (const t of p.trees) marks(t.pos, 1.2 * t.r + .9);
+  for (const t of p.spikes) marks(t.pos, t.r + 1.1);
+  for (const f of p.finds) marks(f.dir, 6);
+  for (const b of p.beacons) marks(b.dir, 2);
+  if (typeof town !== 'undefined') for (const [d, r] of town.solid) marks(d, r + 2);
+  if (p.left) for (const q of p.left) for (const o of q.at || [q]) marks(o.d, 4);   // (and what else stands about)
+  return d => { const [f, u, v] = cubeUV(d); return all[(f * SQ + clamp(Math.floor(v / 4), 0, SQ - 1)) * SQ + clamp(Math.floor(u / 4), 0, SQ - 1)]; };
+}
+// Places to start from: of many tried, by the numbers r gives, those the land falls away from furthest and longest, no two
+// within apart metres. near: only within so many metres of a place, or else anywhere. (It falls away: how far down it is sixty
+// and a hundred and twenty metres on, the best way of eight, or the way to a place)
+function startsAt(r, tries, many, apart, solid, near = null, to = null) {
+  const p = planet, all = [], out = [];
+  for (let i = 0; i < tries; i++) {
+    let d;
+    if (near) d = outFrom(near[0], veer(levelAt(near[0])[0], near[0], r() * 2 * Math.PI), near[1] * Math.sqrt(r()));
+    else { const z = r() * 2 - 1, a = r() * 2 * Math.PI, q = Math.sqrt(1 - z * z); d = [q * Math.cos(a), z, q * Math.sin(a)]; }
+    const h = heightAt(d);
+    if (p.sea && h < 1.5 || solid(d) || UPRIGHT.has(matAt(d)) || deep(d) || slopeAt(d) > 1) continue;
+    let best = 0;
+    const e = to ? toward(d, to) : levelAt(d)[0];
+    for (let k = 0; k < (to ? 3 : 8); k++) { const w = veer(e, d, to ? (k - 1) * .5 : k * Math.PI / 4); best = Math.max(best, Math.min(h - heightAt(outFrom(d, w, 60)), 22) + .8 * Math.min(h - heightAt(outFrom(d, w, 120)), 34)); }
+    if (best > 5) all.push([best, d]);
+  }
+  all.sort((a, b) => b[0] - a[0]);
+  for (const [, d] of all) if (out.length < many && out.every(q => gapTo(q, d) > apart)) out.push(d);
+  return out;
+}
+// The best way down from d: to within twenty metres of the place goal if there is one, or else to a shore, or as far as it goes
+// well. The points of it, eight metres apart, and how good it is (about how many metres of it are fast)
+function waysDown(d, goal, solid) {
+  const p = planet, R = p.R, G = (p.K.g || 7) * SLIDE.pull, L = 8, shortest = atLeast(), c = Math.cos(L / R), s = Math.sin(L / R), c2 = Math.cos(L / 2 / R), s2 = Math.sin(L / 2 / R), drag = p.atmo ? SLIDE.drag * 1.4 : 0, e0 = levelAt(d)[0];
+  let beam = [], best = null;
+  for (let k = 0; k < 10; k++) beam.push({ d, w: veer(e0, d, k * Math.PI / 5), h: heightAt(d), e: 13, s: 0, far: 0, from: null });
+  // (the tune three times over is as much as four and twenty lights can play, and that is over in some three hundred metres)
+  const ends = (b, more) => { const good = b.s + more - (b.far < STRUNG.long[0] + 8 ? 110 : 0) - 1.4 * Math.max(b.far - 280, 0); if (b.far >= shortest && (!best || good > best.good)) best = { good, b }; };
+  for (let n = 0; n < STRUNG.long[1] / L && beam.length; n++) {
+    const next = [], seen = new Map();
+    for (const b of beam) {
+      const [x, y, z] = b.d, [wx, wy, wz] = b.w, ux = wy * z - wz * y, uy = wz * x - wx * z, uz = wx * y - wy * x, v = Math.sqrt(2 * b.e), most = 1.05 * L / v * lerp(SLIDE.turn[0], SLIDE.turn[1], smooth(5, 26, v));
+      for (const [a, ca, sa] of TURNS_) {
+        if (n && Math.abs(a) > most) continue;
+        // (the way turned by a, and then on along the great circle)
+        const tx = wx * ca + ux * sa, ty = wy * ca + uy * sa, tz = wz * ca + uz * sa, q = [x * c + tx * s, y * c + ty * s, z * c + tz * s], half = [x * c2 + tx * s2, y * c2 + ty * s2, z * c2 + tz * s2];
+        if (solid(q) || solid(half) || deep(q)) continue;
+        const m = matAt(q), h = heightAt(q);
+        if (UPRIGHT.has(m) || p.sea > 1 && h < .8) continue;
+        if (p.sea && h < .5) { if (!goal && b.h > .5) ends(b, 25); continue; }
+        // (what the ground holds, the air, a bend, and what goes into the ground where it is rough)
+        let e = b.e + G * (b.h - h) - (1.15 * (SLICK[m] || .09) * G + drag * b.e + .6 * Math.abs(a) * v / L) * L - .5 * G * Math.min(Math.abs(heightAt(half) - (b.h + h) / 2), 1.5);
+        const top = m === ICE ? 70 : 36;
+        if (e < top && h - b.h < 1.1) e = Math.max(e, Math.min(b.e + 9 - 8 * Math.max(h - b.h, 0), top));   // (pushed along)
+        if (e < 13) continue;
+        const good = b.s + L * clamp((Math.sqrt(2 * e) - 10) / 4, -1.1, 1), far = b.far + L;
+        let rank = good;
+        if (goal) {
+          const to = gapTo(q, goal);
+          if (far + to > STRUNG.long[1] || to < 13) continue;
+          rank -= .8 * Math.max(to - 18, 0);
+          if (to < 26) ends({ d: q, s: good, far, from: b }, 40 - to);
+        }
+        // (of two that have come to the same place the better goes on)
+        const cell = Math.round(q[0] * R / 5) * 73856093 ^ Math.round(q[1] * R / 5) * 19349663 ^ Math.round(q[2] * R / 5) * 83492791, was = seen.get(cell), o = { d: q, w: [tx * c - x * s, ty * c - y * s, tz * c - z * s], h, e, s: good, rank, far, from: b };
+        if (was === undefined) { seen.set(cell, next.length); next.push(o); } else if (next[was].rank < rank) next[was] = o;
+      }
+    }
+    next.sort((x, y) => y.rank - x.rank);
+    beam = next.slice(0, 11);
+    if (!goal) for (const b of beam) ends(b, 0);
+    if (n > 14 && beam.length && beam[0].s < (goal ? -90 : -60)) break;   // (it goes nowhere)
+  }
+  if (!best) return null;
+  const way = [];
+  for (let b = best.b; b; b = b.from) way.unshift(b.d);
+  return { way, good: best.good };
+}
+// A frozen plain has no hills to go down, but it is a rink: from side to side over the ice in long curves
+function rinks(r, solid) {
+  const out = [];
+  for (let i = 0; i < 260 && out.length < 9; i++) {
+    const z = r() * 2 - 1, a = r() * 2 * Math.PI, q = Math.sqrt(1 - z * z), way = [[q * Math.cos(a), z, q * Math.sin(a)]], long = 24 + Math.floor(r() * 12), wave = 13 + 4 * r(), swing = .7 + .4 * r();
+    if (matAt(way[0]) !== ICE) continue;
+    let w = veer(levelAt(way[0])[0], way[0], r() * 6.283), low = 1e9, high = -1e9, off = 0;
+    for (let k = 1; k < long; k++) {
+      const d = way[k - 1], to = outFrom(d, veer(w, d, swing * Math.cos(k / wave * 2 * Math.PI)), 8), h = heightAt(to);
+      w = toward(to, add(to, w));   // (the way it goes on the whole, which stays)
+      low = Math.min(low, h); high = Math.max(high, h); if (matAt(to) !== ICE) off++;
+      if (off > 4 || high - low > 9 || solid(to)) break;
+      way.push(to);
+    }
+    if (way.length === long) out.push({ way, good: long });
+  }
+  return out;
+}
+// Lets the slide go along a way, for as long as it lasts: a point every step of h seconds. (It is the slide you have, slips(),
+// with somebody else in it who looks a second ahead: you are put back where you were)
+function goesDown(path, h, v0 = 5, sight = .6) {
+  const m = me, was = { ...m }, t0 = time, out = [], d = path[0], f = toward(d, path[1]), n = bedFaces(d), end = path[path.length - 1];
+  m.dir = d; m.h = bedAt(d); m.fwd = f; m.vr = 0; m.go = mul(f, v0); m.slide = null;
+  const s = begun(mul(norm(sub(f, mul(n, dot(f, n)))), v0), f, true, n);
+  let far = 0, at = 1, slow = 0;
+  for (let i = 0; i < 60 / h && !s.sinks && !s.burnt && !s.splash && slow < 1.5; i++) {
+    const v = len(s.v), ahead = sight * (5 + v);
+    while (at < path.length - 1 && (gapTo(m.dir, path[at]) < ahead || dot(sub(path[at], m.dir), s.way) < 0 && gapTo(m.dir, path[at + 1]) < 40)) at++;
+    if (gapTo(m.dir, end) < 5 || at === path.length - 1 && dot(sub(end, m.dir), s.way) < 0) break;
+    if (i % 5 === 0) s.under = matAt(m.dir);
+    { const to = toward(m.dir, path[at]), a = Math.atan2(dot(to, cross(m.fwd, m.dir)), dot(to, m.fwd)); m.fwd = veer(toward(m.dir, add(m.dir, m.fwd)), m.dir, clamp(a * 8 * h, -3 * h, 3 * h)); }   // (nobody looks round in no time)
+    const from = m.dir;
+    slips(s, h, 1, 0); time += h;
+    far += gapTo(from, m.dir); slow = v < 6.5 && i * h > 3 ? slow + h : 0;
+    out.push({ d: m.dir, h: m.h, t: i * h, far, v, on: s.on });
+  }
+  Object.assign(m, was); time = t0;
+  return out;
+}
+// What such a run is worth: long enough, fast, a flight or three over crests, nothing solid close by; and that it leads
+// somewhere, to a signal or a shore
+function worth(run, solid) {
+  if (!run.length) return null;
+  const last = run[run.length - 1], h = run.length > 1 ? run[1].t - run[0].t : 1;
+  let fast = 0, air = 0, flights = 0;
+  for (const q of run) { if (q.v > 10 && q.v < 28) fast++; if (q.on) { if (air > .4) flights++; air = 0; } else air += h; }
+  for (let i = 0; i < run.length; i += Math.ceil(.1 / h)) if (run[i].h - bedAt(run[i].d) < 4 && solid(run[i].d) > 1) return null;
+  const b = planet.beacons.findIndex(b => gapTo(b.dir, last.d) < 34), shore = planet.sea === 1 && bedAt(last.d) < 1.6;
+  return { far: last.far, fast: fast / run.length, v: last.far / Math.max(last.t, 1), flights, b, shore, good: 100 * fast / run.length + 9 * Math.min(flights, 3) - 6 * Math.max(flights - 4, 0) + .06 * Math.min(last.far, 300) + (b >= 0 ? 22 : shore ? 10 : 0) - (last.far < STRUNG.long[0] - 8 ? 70 : 0) };
+}
+// Where the ship comes down with somebody new in it who sets out at the time t and lets it fly: from the orbit, or the gap in the
+// ring, straight to its landfall till it is 120 m up, and from there to the nearest signal (guide()). Two places, where it is
+// a near thing which that is
+function firstDown(t) {
+  const p = orbitAt(t), g = wayDown(p), from = g.under ? p : gapAt(p), land = mul(g.to, planet.R);
+  let d = g.to;
+  for (let x = 0; x < 1; x += .01) { const q = mix3(from, land, x), e = norm(q); if (len(q) - planet.R - groundAt(e) < 120) { d = e; break; } }
+  const near = [...planet.beacons].sort((a, b) => gapTo(d, a.dir) - gapTo(d, b.dir));
+  return near.filter(b => gapTo(d, b.dir) < gapTo(d, near[0].dir) + 90).slice(0, 2).map(b => outFrom(b.dir, toward(b.dir, d), 32));
+}
+// Hangs the lights along a run: as far apart as the notes are at its pace, the tune twice over, or three times, or from its
+// second half on; a metre over the ground, and where you fly along the arc. And a place for each among the stars: the way they
+// went, made small, over the hill
+function hangs({ run, goal }) {
+  const bars = strung.bars, last = run[run.length - 1], beats = ([from, n]) => { let s = 0; for (let i = 0; i < n - 1; i++) s += bars[(from + i) % 8][1]; return s; };
+  const off = a => Math.abs(Math.log((last.t - 1.4) / beats(a) / .58)), [from, many] = [[0, 16], [4, 20], [0, 24]].sort((a, b) => off(a) - off(b))[0], beat = (last.t - 1.4) / beats([from, many]), lights = [];
+  for (let i = 0, k = 0, t = 1.2; i < many; t += bars[(from + i++) % 8][1] * beat) {
+    while (k < run.length - 1 && run[k].t < t) k++;
+    lights.push({ d: run[k].d, over: run[k].h - bedAt(run[k].d) + 1, t, p: null, out: false, since: -99, star: null });
+  }
+  // (the figure: the way they went, made small, one as far from the next as another)
+  const R = planet.R, mid = norm(lights.reduce((s, l) => add(s, l.d), [0, 0, 0])), wide = Math.max(...lights.map(l => gapTo(l.d, mid))), k = 46 / wide, hs = lights.map(l => bedAt(l.d) + l.over), high = hs.reduce((s, h) => s + h, 0) / many, top = Math.max(...hs);
+  const line = lights.map((l, i) => { const q = sub(l.d, mul(mid, dot(l.d, mid))); return add(mul(mid, R + top + 95 + (hs[i] - high) * k * 1.6), mul(q, R * k)); }), sofar = [0];
+  for (let i = 1; i < many; i++) sofar.push(sofar[i - 1] + len(sub(line[i], line[i - 1])));
+  lights.forEach((l, i) => { const x = sofar[many - 1] * i / (many - 1); let a = 0; while (a < many - 2 && sofar[a + 1] < x) a++; l.star = mix3(line[a], line[a + 1], clamp((x - sofar[a]) / (sofar[a + 1] - sofar[a] || 1), 0, 1)); });
+  return { lights, from, goal, head: run[0].d, mid, wide, secs: last.t, done: 0, n: 0, count: 0, last: -99, at: -99 };
+}
+// Whether somebody who comes to it at another pace, and has only the lights to go by, gets them all, or all but one
+function goesWell(f, v0) {
+  const run = goesDown([f.head, ...f.lights.map(l => l.d)], 1 / 40, v0, .33), at = run.map(q => mul(q.d, planet.R + q.h + .9));
+  let missed = 0;
+  for (const l of f.lights.slice(0, -1)) { const p = mul(l.d, planet.R + bedAt(l.d) + l.over); if (!at.some(q => Math.abs(q[0] - p[0]) < 2.3 && len(sub(q, p)) < 2.3)) missed++; }
+  return missed < 2;
+}
+// All of it, a little at a time: the first from by where the ship comes down, one to each signal where there is one, and the best
+// of the rest
+function* seekLines() {
+  const p = planet, r = mulberry(hashStr(p.seed + ' lines')), found = [], all = strung.all = [], near = STRUNG.many + 3;
+  if (p.quiet) return;   // (a world without a tune)
+  if (tune.of !== p.seed) { compose(); tune.of = null; }   // (it is composed again when it is to be played)
+  strung.bars = tune.bars;
+  const solid = stoodOn();
+  yield;
+  // (the best ways first, and not two down one hill)
+  const byAnother = way => found.some(f => { let by = 0; for (const q of way) if (f.way.some(o => gapTo(o, q) < 24)) by++; return by > way.length * .34; });
+  const tries = function* (from, goal, most, first, ways = [], more = 0) {
+    for (const d of from) { const w = waysDown(d, goal < 0 ? null : p.beacons[goal].dir, solid); if (w) ways.push(w); yield; }
+    ways.sort((a, b) => b.good - a.good);
+    let spare = null;
+    for (const { way } of ways) {
+      if (most <= 0) break;
+      const thin = way.filter((q, i) => i % 3 === 0);
+      if (byAnother(thin)) continue;
+      const run = goesDown(way, 1 / 60), is = worth(run, solid);
+      yield;
+      if (!is || is.far < atLeast() - 8 || is.v < (first ? 7 : 7.8)) continue;
+      const f = { ...hangs({ run, goal }), first, way: thin, good: is.good + more };
+      // (where there is no air one flies far, and further with a little more pace)
+      if (goesWell(f, 6) && (p.atmo || goesWell(f, 5))) { found.push(f); most--; } else spare = spare || f;
+      yield;
+    }
+    if (first && spare && most > 0) found.push(spare);   // (one there is to be, at the first landing)
+  };
+  // (whoever waits in orbit may be brought down by another signal)
+  const downs = [];
+  for (const t of [6, 150]) for (const d of firstDown(time + t)) if (downs.length < 3 && downs.every(q => gapTo(q, d) > 40)) downs.push(d);
+  for (const d of downs) yield* tries(startsAt(r, 160, 11, 9, solid, [d, 60]), -1, 1, true);
+  for (const [i, b] of p.beacons.entries()) yield* tries(startsAt(r, 160, 5, 40, solid, [b.dir, 320], b.dir).filter(d => gapTo(d, b.dir) > 105), i, 1, false);
+  if (p.K.label === 'frozen') yield* tries([], -1, 2, false, rinks(r, solid), 60);   // (two of them at any rate, if there is a plain)
+  // (the best places first, and the next only where those do not give enough)
+  const free = startsAt(r, 1100, 45, 40, solid);
+  for (let i = 0; i < free.length && found.length < near; i += 15) yield* tries(free.slice(i, i + 15), -1, near - found.length, false);
+  found.sort((a, b) => b.first - a.first || b.good - a.good);
+  all.push(...found.slice(0, STRUNG.many));
+  yield;
+  // Those done on an earlier visit are up among the stars already. The record has where each begins and the signal it goes to,
+  // and one that is not among those found today is found again from there, in the place of the last
+  recall();
+  for (const [d, goal] of upThere(kept[p.seed])) {
+    let f = all.find(f => gapTo(f.head, d) < 3);
+    if (!f) {
+      const w = waysDown(d, p.beacons[goal] ? p.beacons[goal].dir : null, solid), run = w && goesDown(w.way, 1 / 60);
+      if (!run || run.length < 200) continue;
+      f = hangs({ run, goal });
+      const i = all.length < STRUNG.many ? all.length : all.reduce((k, f, i) => (f.done ? k : i), -1);
+      if (i < 0) break;
+      all[i] = f;
+    }
+    f.done = -1e9;
+    yield;
+  }
+}
+// what the record of a world has of its lines (the fifth field, after the time), and what goes into it
+const upThere = v => (typeof v === 'string' && v.split('|')[4] || '').split('.').map(s => s.split(',')).map(([d, goal]) => [hillFrom(d), +(goal || -1)]).filter(a => a[0]);
+function linesDone(was) {
+  const list = upThere(was);
+  for (const f of strung.all) if (f.done && !list.some(a => gapTo(a[0], f.head) < 3)) list.push([f.head, f.goal]);
+  return list.length ? [list.map(([d, goal]) => hillCode(d) + (goal < 0 ? '' : ',' + goal)).join('.')] : [];
+}
+
+// ---- and what becomes of them
+//
+// Every frame: the lights you come by go out and sound, a line that is done goes up, and one left half done comes back
+function lightsNow() {
+  const at = mul(me.dir, planet.R + me.h + .9), eye = norm(cam.pos), here = mode === 'walk' && !me.hang;
+  for (const f of strung.all) {
+    const near = gapTo(f.mid, eye) < f.wide + 700;
+    // (they hang over the ground as it is now: a hill may have got up from under them)
+    if (near && Math.abs(time - f.at) > 3 || !f.lights[0].p) { f.at = time; for (const l of f.lights) l.p = mul(l.d, planet.R + Math.max(bedAt(l.d), planet.sea ? 0 : -1e9) + l.over); }
+    if (f.done || !here) continue;
+    let close = false;
+    if (near) f.lights.forEach((l, i) => {
+      if (Math.abs(l.p[0] - at[0]) > 30) return;
+      const far = len(sub(l.p, at));
+      if (far < 30) close = true;
+      if (far > STRUNG.near || l.out || f.done) return;
+      l.out = true; l.since = f.last = time; f.count++;
+      const all = f.lights.length, whole = f.count >= all - 2 && (i === all - 1 || f.count === all);
+      sounds(f, whole);
+      if (whole) goesUp(f);
+    });
+    const gone = Math.abs(time - f.last);
+    if (!f.count || f.done || gone < STRUNG.pause) continue;
+    if (f.count >= f.lights.length - 2) goesUp(f);
+    else if (gone > 20 && !close) { f.count = f.n = 0; for (const l of f.lights) if (l.out) { l.out = false; l.since = time; } }
+  }
+}
+function goesUp(f) { f.done = time; keep(); }
+const BOX_HZ = 797;   // the pitch the note was recorded at, Hz
+// The next note, on a music box; and the last, which is the one the tune comes home to, is held, with the one an octave under it
+function sounds(f, last) {
+  const hz = note(strung.bars[last ? 7 : (f.from + f.n++) % 8][0]);
+  if (!soundsNow()) return;
+  play('box', last ? .31 : .25, { rate: hz / BOX_HZ, to: bells });
+  if (last) play('box', .2, { rate: hz / BOX_HZ / 2, to: bells, at: ac.currentTime + .02 });
+  // (the world's own playing of it waits)
+  hush(); tune.next = Math.max(tune.next, time + 30);
+}
+// The lights are small round lamps, and what is a lamp close by is a point of light far off: never less than a character of the
+// picture, and the light of it spills round it. They burn low, and a glimmer goes down the line from its head as
+// fast as the run does
+function layLines() {
+  const eye = norm(cam.pos), high = len(cam.pos) - planet.R, dark = smooth(.1, -.12, dot(eye, sunDir())), least = STRUNG.lamp * lerp(.72, 1, dark) * view.ch / lens(), coat = mix3(planet.signal, [1, .62, .24], .8).map(v => v * .5);
+  if (high > 700) return;
+  for (const f of strung.all) {
+    if (!f.lights[0].p) continue;
+    const up = f.done ? time - f.done : -1, away = gapTo(f.mid, eye) - f.wide;
+    if (away > 420 + high || f.done && up > 60) continue;
+    const now = (time + f.head[0] * 40) % (f.secs + 5);
+    f.lights.forEach((l, i) => {
+      let p = l.p, b = 0;
+      if (f.done) {
+        const rise = clamp((up - 1 - i * .28) / 6, 0, 1);
+        if (rise <= 0 || rise >= 1) return;   // (and then it is a star: figures())
+        p = mix3(l.p, l.star, rise * rise * (3 - 2 * rise)); b = 1;
+      } else {
+        const x = now - l.t;
+        b = l.out ? smooth(.18, 0, time - l.since) : smooth(0, 2.5, time - l.since) * (STILL.matches ? .6 : .42 + .58 * Math.exp(-(x > 0 ? x * 1.4 : -x * 5)));
+      }
+      if (b < .03) return;
+      const at = sub(p, cam.pos), z = dot(at, cam.fwd), far = len(at), r = Math.max(.085, z * least);
+      if (z < .3) return;
+      piece(at, r, at, r, coat, 255, 1, b * lerp(.4, 1, dark), SHIP, eye, -1e5);
+    });
+  }
+}
+// Up there each is a character, as the stars are, and is seen when they are
+function figures(lens_) {
+  const eye = norm(cam.pos), high = len(cam.pos) - planet.R, dark = planet.atmo ? smooth(.06, -.14, dot(eye, sunDir())) : 1;
+  for (const f of strung.all) {
+    const up = time - f.done, shows = Math.max(dark, smooth(45, 25, up));
+    if (!f.done || !shows || high > 700 || gapTo(f.mid, eye) > 700 + high) continue;
+    f.lights.forEach((l, i) => {
+      if (up < 7 + i * .28) return;
+      const [x, y, z, far] = onPicture(l.star, lens_);
+      if (z > 1) letter(Math.round(x), Math.round(y), far, i % 4 === 0 ? '*' : '+', mul([1, .78, .46], i % 4 === 0 ? 1 : .8), shows);
+    });
+  }
+}
+// On the chart each is a row of dots, and one that is done a line. (spot: where a place falls on it, on: the disc under a
+// character or not, taken: where there is a mark already: drawChart())
+function chartLines(spot, on, taken) {
+  for (const f of strung.all) {
+    const at = f.lights.map(l => spot(l.d)), cells = new Map();
+    at.forEach(([x, y], i) => {
+      const [ax, ay] = at[Math.max(i - 1, 0)], [bx, by] = at[Math.min(i + 1, at.length - 1)], dx = bx - ax, dy = by - ay, steep = Math.abs(dy) / Math.abs(dx || 1e-9);
+      if (Math.hypot(dx, dy) < 8) cells.set(Math.round(y) * 4096 + Math.round(x), f.done ? steep > 2.15 ? '|' : steep > .5 ? dx * dy > 0 ? '\\' : '/' : '-' : '.');
+    });
+    for (const [k, c] of cells) if (!taken.has(k)) put(k % 4096, Math.floor(k / 4096), c, 1 + on(k % 4096, Math.floor(k / 4096)));
+  }
+}
 // ---- streams
 //
 // A world with a sea has a stream or two. Each comes out of the high ground near a signal and finds its own way down to the
@@ -13386,7 +13947,7 @@ function seeks(S, dt) {
   if (!P || S.ending) return;
   const far = dot(P.d, you) > 0 ? gapTo(P.d, you) : 999, pace = len(me.go), still = foot && me.seated && me.sit > .7;
   // (it is never much further off than the fog and the ground let you hear)
-  if (far > (S.signal.dark ? 420 : 235) && !S.has && time > murk.whiteUntil + 3) { const d = somewhere(you, S.signal.dark ? 250 : 180, S.signal.dark ? 330 : 215, S.signal); sets(S, d, toward(d, you)); S.goal = null; return; }
+  if (far > (S.signal.dark ? 420 : 235) && !S.has && time > murk.whiteUntil + 3) { const d = somewhere(you, S.signal.dark ? 250 : 180, S.signal.dark ? 330 : 215, S.signal); sets(S, d, toward(d, you)); S.goal = null; if (S.waits) Object.assign(S, { waits: false, bed: null, asked: t }); return; }   // (it waited for you: then it looks for a new place to lie)
   // Four read: it has heard, and comes, and stands still and waits
   if (!S.signal.dark && S.mind !== 'waits') { S.mind = 'waits'; S.asked = t; S.lit = 0; }
   const calm = S.mind === 'waits';
@@ -13449,7 +14010,7 @@ function whisked(S) {
   Object.assign(S, { lit: 0, has: false, mind: 'goes', goal: null, rests: time + 60 + 50 * Math.min(S.times, 4) + 40 * Math.random(), met: time });
 }
 function backAtShip() {
-  const d = norm(ship.pos);
+  const d = ship.coming ? ship.coming.at.spot : norm(ship.pos);   // (one that is on its way: where it will set down, not under where it has got to)
   let best = null;
   for (let k = 0; k < 16; k++) { const q = outFrom(d, veer(levelAt(d)[0], d, k * Math.PI / 8), 4.6), c = Math.abs(heightAt(q) - heightAt(d)) + (walkable(q) ? 0 : 20) + (deep(q) ? 90 : 0); if (!best || c < best.c) best = { c, q }; }
   Object.assign(me, { dir: best.q, h: floorAt(best.q), vr: 0, go: [0, 0, 0], fwd: mul(toward(best.q, d), -1), pitch: .02, seated: false, sit: 0, mount: null, hang: null, drift: null, rest: null, from: null });
@@ -14567,7 +15128,7 @@ function soundTick() {
   let within = 0;
   if (mode === 'walk') planet.beacons.forEach((b, i) => {
     const v = sub(cam.pos, b.base), off = len(sub(v, mul(b.dir, dot(v, b.dir))));
-    if (!b.got || off >= 8 || len(v) > 30) return;
+    if (!b.got || off >= 8 || len(v) > (me.slide ? 175 : 30)) return;   // (it goes up with you: gliding)
     within = (1 - off / 8) * (.5 + .5 * Math.sin(time * 3 + (done ? 0 : i)));
     ease(place.pitch.frequency, note(i) / 2, t, .02);
   });
@@ -15610,7 +16171,8 @@ function slip(up) {
   const V = view, was = V.was, now = V.was = { fwd: cam.fwd.slice(), right: cam.right, up, pos: cam.pos.slice() };
   const see = (c, high) => { const way = high ? norm(mul(c.pos, -1)) : was.fwd, z = dot(way, c.fwd); return z > .4 ? [dot(way, c.right) / z, dot(way, c.up) / z] : null; };
   const high = was && len(cam.pos) > planet.R * 1.6 && see(was, true) && see(now, true), from = was && see(was, high), to = was && see(now, high);
-  if (yard.over) V.x = V.y = 0; else if (from && to) { V.x -= (to[0] - from[0]) * lens(); V.y += (to[1] - from[1]) * lens(); }
+  // (a view set down somewhere else begins at nought, so that it is drawn the same however you came to it)
+  if (yard.over || was && len(sub(now.pos, was.pos)) > 90) V.x = V.y = 0; else if (from && to) { V.x -= (to[0] - from[0]) * lens(); V.y += (to[1] - from[1]) * lens(); }
   V.ox = (Math.round(V.x) % V.cw + V.cw) % V.cw; V.oy = (Math.round(V.y) % V.ch + V.ch) % V.ch;
 }
 // So the middle of the grid is not quite the middle of the screen, where the eye looks. mid: the way the eye looks through
@@ -15980,19 +16542,19 @@ function put(x, y, str, style = 1) {
 
 const TOUCHES = [
   ['in the ship', ['left', 'thrust and strafe'], ['right', 'steer'], ['up down', 'climb and sink'], ['land', 'and step out']],
-  ['on foot', ['left', 'walk'], ['right', 'look'], ['sit', 'keep still and one may come'], ['slide', 'at a run or on a slope'], ['jump', 'or leap, or lunge']],
+  ['on foot', ['left', 'walk'], ['right', 'look'], ['sit', 'keep still and one may come'], ['slide', 'at a run or on a slope'], ['jump', 'or leap, or lunge'], ['glide', 'hold on to it in the air']],
   ['anywhere', ['chart', 'of the planet'], ['menu', 'and the memory card']],
   ['', ['ride', 'one that has come'], ['climb', 'take hold']],
 ];
 const padHelp = () => [
   ['in the ship', ['left', 'thrust and strafe'], ['right', 'steer'], [`${named('a')} l2`, 'up and down'], ['l1 r1', 'roll'], ['r2', 'boost'], [named('x'), 'land']],
-  ['on foot', ['left', 'walk'], ['right', 'look'], ['r2', 'run'], [named('a'), 'jump, leap, lunge'], [named('b'), 'sit, and the day goes by'], [named('b'), 'slide, at a run or on a slope'], [named('x'), 'ride, climb, board, call the ship'], ['r1', 'take hold']],
+  ['on foot', ['left', 'walk'], ['right', 'look'], ['r2', 'run'], [named('a'), 'jump, leap, lunge'], [named('a'), 'held in the air, glide'], [named('b'), 'sit, and the day goes by'], [named('b'), 'slide, at a run or on a slope'], [named('x'), 'ride, climb, board, call the ship'], ['r1', 'take hold']],
   ['anywhere', ['start', 'menu'], ['select', 'chart of the planet'], [named('y'), 'memory card']],
   ['on a page', [named('a'), 'choose'], [named('b'), 'back']],
 ];
 const KEYS = [
   ['in the ship', ['mouse', 'steer'], ['w a s d', 'thrust and strafe'], ['space c', 'up and down'], ['q e', 'roll'], ['shift', 'boost'], ['f', 'land']],
-  ['on foot', ['mouse', 'look'], ['w a s d', 'walk'], ['shift', 'run'], ['space', 'jump'], ['c', 'sit, and the day goes by'], ['c', 'slide, at a run or on a slope'], ['f', 'ride, climb, board, call the ship']],
+  ['on foot', ['mouse', 'look'], ['w a s d', 'walk'], ['shift', 'run'], ['space', 'jump, and held in the air, glide'], ['c', 'sit, and the day goes by'], ['c', 'slide, at a run or on a slope'], ['f', 'ride, climb, board, call the ship']],
   ['anywhere', ['esc', 'menu'], ['tab', 'chart of the planet'], ['j', 'memory card'], ['n', 'next planet'], ['t', "today's world"], ['m', 'sound']],
   ['', ['p', 'save the view as a text file'], ['l', 'link to this place and moment'], ['v', 'the render under the text'], ['- =', 'size of the characters'], ['i', 'frame rate']],
 ];
@@ -16003,7 +16565,7 @@ function fDoes() {
   if (graspable()) return 'climb';
   if (me.mount) return deep(me.dir) ? '' : 'get off';
   if (ridable()) return 'ride';
-  return mode !== 'walk' || ship.coming || me.slide && !beside() ? '' : beside() ? (surveyed() ? 'lift off' : 'board') : 'call ship';
+  return mode !== 'walk' || ship.coming || me.slide && (!me.slide.on || !beside()) ? '' : beside() ? (surveyed() ? 'lift off' : 'board') : 'call ship';
 }
 
 // Which way a point lies from the way you face: radians to the right of straight ahead. It is taken in the
@@ -16134,13 +16696,13 @@ function drawText() {
   if (!opts.line) return drawOver(cols, bar);
   put(0, bar, ' '.repeat(tgrid.cols), 3);
   put(0, bar + 1, ' '.repeat(tgrid.cols), 3);
-  const tag = mode === 'fly' ? ' FLY  ' : mode === 'walk' ? (me.hang ? ' CLIMB' : me.mount ? ' RIDE ' : me.slide ? ' SLIDE' : me.seated ? ' SIT  ' : ' WALK ') : ' planet.txt ';
+  const tag = mode === 'fly' ? ' FLY  ' : mode === 'walk' ? (me.hang ? ' CLIMB' : me.mount ? ' RIDE ' : me.slide ? (kite.open ? ' GLIDE' : ' SLIDE') : me.seated ? ' SIT  ' : ' WALK ') : ' planet.txt ';
   put(0, bar, tag, 4);
   // After the world's name, the one key that does something here and now, or what the ship is doing by itself. (With
   // touch the button that does it says so.)
   const does = fDoes(), hint = !playing ? '' : !touched && document.pointerLockElement !== canvas ? 'click to steer'
              : ship.setting > 0 && mode === 'fly' ? 'setting down' : ship.leaving && mode === 'fly' ? 'lifting off' : ship.coming && mode === 'walk' ? 'ship coming'
-             : touched ? '' : firstTime() ? `${first.key} ${first.word}` : does ? `f ${does}` : ship.guide && mode === 'fly' ? (ship.guide.lands ? 'landing' : 'going down') : '';
+             : touched ? '' : (!does || does === 'call ship') && firstTime() ? `${first.key} ${first.word}` : does ? `f ${does}` : ship.guide && mode === 'fly' ? (ship.guide.lands ? 'landing' : 'going down') : '';
   // [text, side, importance, style]: on a narrow screen the least important parts are left out
   let parts = [[ui.note, 0, 9]];
   if (mode !== 'loading') {
@@ -16176,9 +16738,9 @@ function drawText() {
 // What the yard is waiting for. (The first of the blocks are the land's six faces, the others their colours; and the shaders
 // are built beside all of that, the last of them by far the longest)
 function doing() {
-  if (yard.steps < 6) return 'raising the land';
-  if (yard.steps < 12) return 'painting it';
-  return owed.length ? `building shaders ${sideways ? `${owed.filter(isMade).length} of ${owed.length}` : ''}`.trim() : '';
+  if (sideways && owed.length) { going.owed = Math.max(going.owed, owed.length); reached(`s${going.owed - owed.length + owed.filter(isMade).length}`); }
+  if (yard.steps >= 12 && !owed.length) reached('up');
+  return `${yard.steps < 6 ? 'raising the land' : yard.steps < 12 ? 'painting it' : owed.length ? 'building shaders' : 'almost there'}  ${howFar()}%`;
 }
 // What goes over the picture besides: the chart, the journal, the buttons of a phone, a message, a prompt
 function drawOver(cols, bar) {
@@ -16203,7 +16765,7 @@ function drawOver(cols, bar) {
       const y0 = Math.round(r.top * k / tgrid.ch), y1 = Math.round(r.bottom * k / tgrid.ch), style = keys.has(b.dataset.k) ? 4 : 12;
       for (let y = y0; y < y1; y++) put(x0, y, ' '.repeat(x1 - x0), style);
       // (f's button says what f does here, and is dim where it does nothing)
-      const f = b.dataset.k === 'f', walks = mode === 'walk', label = !f ? (walks && b.dataset.k === 'c' ? (me.seated || me.slide ? 'stand' : slidable() ? 'slide' : 'sit') : walks && b.dataset.k === ' ' ? (me.hang ? 'lunge' : me.mount ? 'leap' : 'jump') : b.textContent) : does ? does.replace(' ship', '') : mode === 'walk' ? 'call' : 'land';
+      const f = b.dataset.k === 'f', walks = mode === 'walk', label = !f ? (walks && b.dataset.k === 'c' ? (me.seated || me.slide && !kite.open ? 'stand' : kite.open || slidable() ? 'slide' : 'sit') : walks && b.dataset.k === ' ' ? (me.hang ? 'lunge' : me.mount ? 'leap' : planet.atmo && (kite.open || me.slide && !me.slide.on || me.up > .2) ? 'glide' : 'jump') : b.textContent) : does ? does.replace(' ship', '') : mode === 'walk' ? 'call' : 'land';
       if (f && b.getAttribute('aria-label') !== label) b.setAttribute('aria-label', label);
       put(Math.floor((x0 + x1 - label.length) / 2), Math.floor((y0 + y1 - 1) / 2), label, style);
     }
@@ -16592,6 +17154,7 @@ function drawChart(cols, bar) {
   const out = ship.parked || ship.coming || ship.aloft;
   if (out) mark(norm(ship.pos), '&', 1);
   put(c0, r0, '@', 1 + DISC);
+  chartLines(spot, on, taken);
   // The landform, in the dim ink, where no other mark stands. One with a course is a line along it, a stroke to a
   // character: | or a slope where it is steep, and where it runs nearer level the one that lies as high in the row as
   // the line does there, ` or ' at the top, - in the middle, . at the foot (a _, or the _ of the row above, where it is level).
@@ -16620,7 +17183,7 @@ function drawChart(cols, bar) {
     if (!other || !taken.has(y * 4096 + x) && Math.hypot((x - c0) / D.RX, (y - r0) / D.RY) <= 1) put(x, y, '+', 2 + on(x, y));
   }
   const key = ['@ you', out && '& ship', !dim && signals < p.beacons.length && '! signal', signals && 'x read', shown.some(f => !f.got) && '? unknown', shown.some(f => f.got) && '* found',
-    p.mark.got && `${course.length > 1 ? '--' : '+'} ${p.mark.what}`].filter(Boolean);
+    p.mark.got && `${course.length > 1 ? '--' : '+'} ${p.mark.what}`, strung.all.length && `.. ${strung.all.filter(f => f.done).length} of ${strung.all.length} lines`].filter(Boolean);
   // on one line if it fits, on more if not
   const lines = [];
   for (const k of key) {
@@ -17272,7 +17835,7 @@ async function newPlanet(seed, at, wake) {
     Object.assign(sky, { ahead: 0, rate: 1, slots: {} });
     me.seated = false; me.sit = 0; me.mount = me.hang = me.drift = null; me.wide = 0; me.grip = 1;
     me.go = [0, 0, 0]; me.off = [0, 0, 0]; me.dip = me.dipV = 0;
-    me.slide = me.slid = null;
+    me.slide = me.slid = null; kite.open = false; kite.spread = 0;
     planet.visit = false; sleeper = null; planet.hill = planet.since = null; townFor(null); dream.none = null; dream.due = 0; quake = null;
     Object.assign(almanac, { sun: null, from: null, job: null, fresh: true });
     design(seed);
@@ -17282,14 +17845,15 @@ async function newPlanet(seed, at, wake) {
     if (dream.kind && dream.kind !== planet.walks) { if (dream.made) gl.deleteProgram(dream.made.p); dream.made = null; dream.on = dream.want = dream.never = false; }
     if (murk.now) dream.want = true;   // (that one walks from the start)
     ui.note = `charting ${planet.name}`;
-    await buildFaces(n => { yard.steps = n; });
+    if (going.was.end) setsOff('next');
+    await buildFaces(n => { yard.steps = n; reached(`h${n}`); });
     for (let f = 0; f < 6; f++) { planet.mat[f].fill(0); planet.albedo[f].fill(0); }
     await eased(measure());
     await eased(landmark());
     await eased(scatter());
     for (let f = 0; f < 6; f++) {
       await eased(paintFace(f));
-      yard.steps = 7 + f;
+      yard.steps = 7 + f; reached(`c${f + 1}`);
     }
     placeBeacons();
     await eased(placeFinds());
@@ -17306,6 +17870,7 @@ async function newPlanet(seed, at, wake) {
     // (again, if the graphics were lost and made anew meanwhile)
     for (let of = -1; of !== madeAt;) { while (!booted || lost) await nextFrame(); of = madeAt; await eased(uploading()); }
     await eased(drawIcon());
+    await eased(seekLines());
     document.title = `${planet.words ? planet.words.name : planet.name} - planet.txt`;
     if (planet.words) await pressed(planet.words);
     // what the world's signals will say of it and its landform's line, measured now the world is finished
@@ -17326,11 +17891,13 @@ async function newPlanet(seed, at, wake) {
     ship.leaving = ship.coming = ship.down = me.rest = null;
     ui.until = 0; ui.held = null;
     try { history.replaceState(null, '', planet.words && planet.words.link ? homeLink() : '?seed=' + encodeURIComponent(seed) + (wake ? '&wake' : '')); } catch (e) { /* some browsers refuse on file:// */ }
+    reached('land');
     await owing();
     // (who comes to meet its giant finds the scene that has it)
     darken();
     for (; (wake || murk.now) && !dream.on && !dream.never; await new Promise(r => setTimeout(r, 30))) if (!lost) build();
     await firstUse();
+    reached('end');
     await lingers(at || wake ? 0 : yard.first ? 2000 : 1000);
     yard.first = yard.quick = false;
     yard.open = yard.since ? 0 : 1;   // (1 where nobody has seen it: a page that draws nothing)
@@ -17428,7 +17995,7 @@ function frame(now) {
     townStep(dt);
     rushing();
     patter();
-    scraping();
+    lightsNow(); scraping();
     playTune();
     fogOpens(real);
     felt_();
@@ -17471,6 +18038,35 @@ function govern(real) {
 // The planet is still in memory, so it only needs uploading again.
 let lost = false, lostTimer = 0;
 const notice = document.getElementById('notice');
+// How far the loading has got. A shader says nothing until it is there, so what there is to go by is how long everything took
+// the last time here (or PLAN, the first time): each thing done brings it to where that was then, and in between it creeps on
+// toward the next, never quite there. When a world is up its own times are kept for the next one. page: of a page just
+// opened; next: of another world in the same page; both in ms from the start
+const TOOK = 'planet.txt/took', PLAN = {
+  page: { p1: 400, p2: 700, p3: 900, p4: 1100, h1: 1500, h2: 1650, h3: 1800, h4: 1950, h5: 2100, h6: 2250, c1: 2500, c2: 2650, c3: 2800, c4: 2950, c5: 3100, c6: 3250, land: 3700, s1: 4400, s2: 5200, s3: 6000, up: 6100, end: 6300 },
+  next: { h1: 250, h2: 400, h3: 550, h4: 700, h5: 850, h6: 1000, c1: 1200, c2: 1350, c3: 1500, c4: 1650, c5: 1800, c6: 1950, land: 2300, up: 2400, end: 2500 },
+};
+const going = { of: 'page', from: 0, at: 0, base: 0, shown: 0, owed: 0, was: {}, plan: PLAN.page };
+let took = {};
+try { took = JSON.parse(localStorage.getItem(TOOK)) || {}; } catch (e) { /* no storage */ }
+function setsOff(of) { Object.assign(going, { of, from: of === 'page' ? 0 : performance.now(), base: 0, shown: 0, owed: 0, was: {}, plan: took[of] && took[of].end > 0 ? took[of] : PLAN[of] }); going.at = going.from; }
+function reached(what) {
+  const G = going, P = G.plan, now = performance.now();
+  if (what in G.was) return;
+  G.was[what] = Math.round(now - G.from); G.at = now;
+  if (P[what]) G.base = Math.max(G.base, P[what] / P.end);
+  if (what !== 'end') return;
+  G.shown = 1; took[G.of] = G.was;
+  try { localStorage.setItem(TOOK, JSON.stringify(took)); } catch (e) { /* no storage */ }
+}
+function howFar() {
+  const G = going, P = G.plan;
+  let next = 1;
+  for (const k in P) if (!(k in G.was) && P[k] / P.end > G.base) next = Math.min(next, P[k] / P.end);
+  G.shown = Math.max(G.shown, Math.min(lerp(G.base, next, 1 - Math.exp(-1.2 * (performance.now() - G.at) / Math.max((next - G.base) * P.end, 80))), .99));
+  return Math.floor(G.shown * 100);
+}
+setsOff('page');
 function tell(what, busy = false) { notice.textContent = what; notice.hidden = !what; notice.classList.toggle('busy', busy); }
 // if the browser does not hand the graphics back, say so instead of waiting forever
 const stuck = () => {
@@ -17541,14 +18137,14 @@ else newPlanet(firstSeed, asked.get('seed') === firstSeed && asked.get('at'), SL
 addEventListener('hashchange', () => { if (/[#&]w=/.test(location.hash)) take(location.href); });
 (async () => {
   const first = () => [yard.p, final, cells, loose];
-  tell('building shaders', true);
+  tell(`building shaders  ${howFar()}%`, true);
   programs();
   await inside;
   await fontReady;
   await nextFrame();
   while (!gl.isContextLost() && !first().every(isMade)) {
     const made = first().filter(isMade).length;
-    if (sideways && !booted) tell(`building shaders ${made} of 4`, true);
+    if (sideways && !booted) { if (made) reached(`p${made}`); tell(`building shaders  ${howFar()}%`, true); }
     await new Promise(r => setTimeout(r, 30));
   }
   if (!booted && !gl.isContextLost()) boot();
@@ -17607,6 +18203,9 @@ steam 0.480 0.242,2.128,0.497 //NYwAAAAAAAAAAAAFhpbmcAAAAPAAAARgAAFPQACgwNDRIZGS
 loon 0.117 0.140,1.530,0.469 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
 wings 0.617 0.093,1.677,0.429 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
 creak 0.962 0.070,0.900,0.220;1.040,0.900,0.130;2.011,0.899,0.334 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
+kite 0.689 0.231,0.759,0.145;1.305,0.675,0.060;2.282,0.688,0.243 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
+flap 1.792 0.098,0.412,0.068;0.593,0.427,0.093;1.116,0.414,0.085;1.626,0.414,0.084;2.141,0.409,0.046;2.648,0.412,0.084;3.181,0.389,0.054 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
+box 0.404 0.073,2.049,0.009 //NYwAAAAAAAAAAAAFhpbmcAAAAPAAAAPwAAGDAACAoKDRcXHCIiKCguNDQ4PT1AQERISE1QUFNXV1paX2JiZmlpbm5ydXV6fX2BgYWKio2RkZSZmZ2doKWlqa6usbG1urq9wcHFxcrNzdHW1trd3eLi5unp7vHx9fX6+/v9/v7/AAAAAExhdmM2MC4zMQAAAAAAAAAAAAAAACQCfAAAAAAAABgwUsPr0QAAAAAAAAAAAAAA//MYxAAAAANIAAAAAPzhGil/8EAASEAOwxP/4yZv//y4VE0P//MYxBcAAANIAUAAAP/yJlAqP///9Rgw5guQiBAP///xzCoQ//MoxC4WC86MAYCQAEPG4nQxJ8PkEoEgFkH////4N2C2CCAuQiAlMniICCZE3Q1f/////+QAiCoADDAcC7Vu4bDt6WOf/y8M//N4xBA5E87dv4GxAkoBIVgMpRIsd2PIHXvAAH7RO4GrE3gGBsHwFAB8IABcGx4OcYZDDY4WmRY4TsIAGAGAfFlVEOMhv+mNrwBQIANAWEKntSSRl/9SSQs4DAQCUDAKBQGwWBgQCGBgXAt65Dy6Y/8JADAwaBFBQAQGBYL4GGYCgGGIToGGIGIGBoGoCwBQMGgMQMSBBQMNolvUpBk6k/0jJGYwFgwgYcA4hZcDYEACAkDA2CQDCGFQEQZgMBoGAMCYBBtLTIERQ3NmTRo2/OOp6kkv4ZCBABP//9Tf//rNav/+iYssZUQlGCAaBgMLjoDNZqAyHAgMUiUD//M4xBodGkpYAdWwAAhisA59+TA1YHnAyGCXAw0A5BoAwDASAIBgAQeyLEOaTrfUZE0bLYnS6akNEJQMAAMQFgpA3OEfG6KKX///////////60UUWRI4MvC4TURA08qGoi///yoKgrX///////NIxAQgYqokAP9FDP//3+d6RwlkKTgjADQAAQGAGgJpgFgFwYEGFVmAcC/o6BxGGQhWpuqSRGaDKCqmFyAURgm4BKYFMACGMoBmHwEGEIHmAYEoCHTwy/+a5z+1GZtLcCbdwtOYcBwevKyAiUDgLWo48OSivrf/7ae+Zv//0f/dv///7/////Uepa8QiLyq//NIxAUe6qokAAfomEwgAEAQBOYBgAHGA3gGpglwFcYLsDaGEighBgTYvIZV3fbGEsCfxgCQO6YAQBwBcB/FAEwEgFZgAgAkDgAQiAB2OT+/5/91rWK+mdNZZ0kMAAAcwC0B0MLlAuwOqMAaCich2n1pL/2362///v/nf////////866/9WlLxARZQZGCzoB//NIxAwf0qogAJ/qxKADBEwBUAyMA+AiTAywiwwbkUKMKCCEzDbhck11eWbM1oD/TCtwWwwSQC5MClAbAMwDsDGYSBQIhugtBEpFVB91PZIdoiw0hcIY1BMJBA8QM0fIDBgbDHhdkYUzc87Ko6l+2v////7O3/////9/f/532+bq/7X6BPkiM6H4APKARYwA//NIxA8eCcIkAJ/o0NANzAKgI4wIMIXMAGEzzAYgMIwmMIdNgoTLzMIwcEwjICaMDnAMTAfgBQwEkAJMAqACDAFQAsCgAaXkN4fvL963/6fd930lcURXMAgAMDCCgSsDiAAt7FKEHIoXE+n/1/////5z////yVX//UZkYUSIijhhQBoHgDDQDJINA2oSAOGM//M4xBkY4QIoAK/44EA+HDDA4RHgxVeLeMEoD8DAOgUUwAMCWAgCuKjAdC4MAiVihbm3+81//r9fBUNRGNOUpqYNHB80rixGWbA1Ff2V/f/7fLu////5JcrMuf50WRJohcAgwBAMzA7D6MJ0//M4xBQVWPo0AAe2jI8MOwM0xvCPzqb6HNlYZ0xDQgDB0A7MDsBoxwFDBJbj0OzGsf//////paK1SxFfRAWm1TSaMSmbhN3///r////9CsLdmZdBaZeQAgImAkCAYKIi5gFk/mCkA8Yhod54//MoxB0VePowAAe2jP29ZsjiTmJsC0YN4D5gaAFGMgIGFC0agbWKfn//////08vsX7jcwoSHaSpbx/6SuGH///+r////0f/9//M4xAIVsPowAK/q4Es4Yk6PQqAdsHAgKEYDPARA1AOQOWqIwNkLwMDVWRDB/wf4wEwC/MAfAWjACAC8A0KAkAw9gZAYRIv/5YOGJkTw7QtOA4OGAcCyELZ4/////////6HtmXO00lYIYABE//M4xAoViPYoAAe2jCAoYAQJZgYigGFiX0YhQfZjrEyn0/tWbvgwJi1hDGE8CCYKYDRlgOHEyQDMG4xqz///7//+ZkFqllLxA1lOQJonJKEVv///9v////Uq/94W7024Ct5bgwAMARMAcAPj//M4xBIV8PYoAAfwcAGkEXMBJCgwwFEMDfB+zMyEZsxr8HtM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
 </script>
 </body>
 </html>
