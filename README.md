@@ -22,13 +22,20 @@ colour none of its ground has (a world that is almost all ocean may have fewer).
 the wide gap in the ring where the world has one, low over the land and up to the nearest signal, where it waits. Press `F` to
 land, and walk into the light: a signal only counts on foot. `F` lands from any height, too. Turn the nose, and it flies where you look
 instead; hold `W` and it dives, levels out and skims the land. Let go of it out in space, and it comes round to the planet again.
-Low over the land by day the ship's shadow runs along with it, and comes up to meet it as it sets down.
+
+The ship was put together by hand, out of worn plates: a long neck, an eye painted on either side of the bow, and one red wing
+that came off some other ship. You fly it from behind (`V` looks out of it instead). It banks before you do, tucks its wings in for a
+dive and holds them out to slow down, and low over the land by day its shadow runs along with it, and comes up to meet it as it sets
+down. Standing, it folds its wings over its back, ticks as it cools, and turns its bow after you as you walk round it.
+
+![the ship from behind as it leans into a turn over a bay, mountains ahead, one wing red and one white, its ring of an engine burning](shots/ship.jpg)
+
 Nothing sits on the screen but the world. The key that does something where you are, such as `f land`,
 comes up for a moment and goes again; `esc` opens the menu. The ship sets
 down a few steps from where it lets you out, behind you or to one side with its hatch toward you,
 and as you step out the eye comes up to the skyline, so the first thing you see on foot is the land
-and where it ends. Walk off, press `F`, and the ship comes to you: it lifts off where it stands,
-flies over low with its lamps lit and comes down before you, a little to one side, or wherever near
+and where it ends. Walk off, press `F`, and the ship comes to you: it unfolds where it stands,
+flies over low with its lamps lit and its shadow ahead of it, and comes down before you, a little to one side, or wherever near
 you the ground will bear it; in under three seconds from close by and never more than eight from the
 far side of the planet. Where none will, on a reef or at the foot of a cliff, it holds in the air by
 you instead.
@@ -105,9 +112,16 @@ the memory card keeps its line and counts it with the world's finds.
 There is a little more to find. The first signals you read each mark a place on the chart (`tab`)
 where something else stands, three at most: a ring of standing stones, no two alike and one of them
 fallen, with a gap that faces the place where the sun comes up there, and shadows that reach across
-the ring at the ends of the day; the wreck of a lander like your own, on scorched ground, one of its
-tanks torn off and lying beside it; a cairn of flat stones on the planet's highest ground. They count
-for nothing; they are there to be walked up to. The rest is looking around.
+the ring at the ends of the day; the wreck of a ship like your own, on scorched ground, half in it, with
+an eye still on its bow; a cairn of flat stones on the planet's highest ground. They count
+for nothing; they are there to be walked up to.
+
+Over the next rise, or the one after, there is mostly something that somebody left: a door that stands in the open by itself, a
+bell in a gate, a swing on the bough of a fir, a pile of flat stones, a row of street lamps nobody has lit, a telescope on three
+legs, a pool that steams in the snow, a field of pinwheels, the ribs of something very large. Each has one thing to do, and `F`
+does it. What you did is still done when you come back.
+
+![a door standing open by itself on a dark hillside at night, daylight falling out of it onto the grass, a hare looking on](shots/door.jpg)
 
 The chart is laid in flat inks, as a printed one is: one for the land, a darker one for the sea, and one
 between them for the shallows, where the water is less than 5 m deep and the surf stands up; a lava sea
@@ -162,7 +176,8 @@ the part of an address that a browser never sends anywhere. A text too long for 
 | `J` | memory card: the worlds you have found something on; arrows choose, `enter` goes there, `G` meets a finished world's giant |
 | `P` | save the view as a text file |
 | `L` | copy a link to this place and moment |
-| `V` | show the render under the text |
+| `V` | fly the ship from behind, or look out of it |
+| `X` | show the render under the text |
 | `-` `=` | bigger or smaller characters |
 | `M` | sound |
 | `?` | keys |
@@ -188,8 +203,8 @@ with the planet's name and the same link. In orbit, before the dive, `L` copies 
 
 | | |
 |---|---|
-| ![the sun low over a headland and the sea, the planet's ring standing in the sky beside it](shots/sunset.jpg) | ![the parked lander on a meadow among fir trees](shots/lander.jpg) |
-| `?seed=amber`: sunset over the sea under a ring | `?seed=coral`: the lander parked among firs |
+| ![the sun low over a headland and the sea, the planet's ring standing in the sky beside it](shots/sunset.jpg) | ![the ship standing on a meadow among fir trees, its wings folded over its back](shots/lander.jpg) |
+| `?seed=amber`: sunset over the sea under a ring | `?seed=coral`: the ship, folded up among firs |
 | ![tall humped animals with long necks among rock spires in a desert](shots/desert.jpg) | ![glowing crystals on a frozen plain, the planet's ring across the sky](shots/crystals.jpg) |
 | `?seed=dust`: a desert, and what lives there | `?seed=glacier`: a crystal field on a frozen world |
 | ![a lava sea glowing at sunset, the ring standing up from the horizon](shots/lava.jpg) | ![a ringed ocean planet seen from orbit, drawn in characters, with signal beams rising from it](shots/orbit.jpg) |
@@ -304,6 +319,13 @@ at them, or if the ship comes in low; at night their eyes give your lamp back. S
 ground and go up all together when you get close, songbirds call from the firs by day, each kind with a phrase of its
 own, and on the worlds with grass there are crickets and fireflies once it is dark.
 
+Between them go smaller ones, about their own business. Hares sit up to look at you, and flatten when the shadow of the hawk goes
+over them; a red fox is after them too. Coveys lie so close in the grass that they burst out of it at your feet. There are lizards on
+the warm rock and jerboas in the dust, butterflies on the flowers and moths round your lamp, crabs that go sideways into the wash, waders that run
+along the edge of it, fish that leap, and a long way out, now and then, the breath of a whale. On the ice a white
+fox may come along with you for a while. Sit still, and they come closer. And before a hill gets up, everything that lives on it
+runs out of it and past you.
+
 Things grow there too. Grass stands in tufts, each a few strokes (`\|/`) that lean over as the wind goes by, flowers
 come in drifts of a kind, reeds line the streams, and there are shells on the beaches and dry stalks in the snow. Each
 stands in a place of its own and is there again when you come back. The firs are small at the edge of a wood and tall
@@ -390,12 +412,12 @@ Drawing is three passes on the GPU.
    from a text, that text: its water reads its marks from it, along each row, in place of `-~=`.
    Close by, a cell also draws the shapes of things. The first pass notes, for anything within
    70 m, which part of it a pixel shows: which tier of a fir, which band of a rock spire, which
-   of a crystal's six faces, which piece of the lander, which stone of a ring. Where the
+   of a crystal's six faces, which plate of the ship, which stone of a ring. Where the
    distance steps between neighbouring samples (the edge of a thing against what is behind it)
    or the part changes, the cell takes the line character that runs that way, `| [ ] _ / \`.
    Behind a line drawn lighter than a dark or glowing thing the colour darkens; on a pale lit
-   one the line is the darker. Within 40 m things are drawn in lines; past 60 m they are painted
-   as before.
+   one the line is the darker. The rest of a thing is drawn in strokes that lie along it, round a giant's leg and down a slope, and
+   each has a place there that it keeps.
 3. Stamp the glyphs from an atlas at full resolution over the first pass's own picture, a little darkened, so the edge
    of a thing is as sharp as it was drawn, add bloom, and write the words on top.
 
@@ -424,18 +446,19 @@ This is what keeps the picture steady.
 - The sky is left without characters, as one to every cell was a grid laid over the picture. Clouds are drawn as an
   engraver would: in short strokes that lie along their edges, the more of them the harder the edge.
 
-The height map is too coarse for anything small. So the lander, the things to find and the
-dozen trees nearest you are drawn as real shapes, signed distance functions marched in the same shader. Each tree
-grows out of the terrain's plain cone as you walk up to it. The lander is a small machine with a front and
-a back: an eight-sided stage on four legs, the engine's bell under it, a cabin with its hatch over the
-ladder, a tank either side, a mast with a dish behind. Its legs are thinner than a character from a few
-steps off, so they get no outline: a line down either side would leave nothing of the leg. The shadows
-of these shapes are cast as the clouds' are, by asking what stands between a point of the ground and the
-sun: the ship's shadow, the bars of the standing stones, the patch under the wreck.
+The height map is too coarse for anything small. So the standing stones, the cairn and the
+one or two dozen trees nearest you are drawn as real shapes, signed distance functions marched in the same shader. Each tree
+grows out of the terrain's plain cone as you walk up to it. Their shadows
+are cast as the clouds' are, by asking what stands between a point of the ground and the
+sun: the bars of the standing stones, the patch under the cairn.
+
+The ship is some flat plates on joints, moved in the script, wing by wing, and drawn as triangles, as games drew them twenty-five years ago. The crystals
+round you are, too. Everything small that somebody left is made of the same few rounded and squared pieces as the animals.
 
 The animals are not marched. Each is thirty or forty rounded pieces, drawn as triangles over the marched picture before
 the characters are chosen, with the depth the march left deciding what hides them; a herd costs next to nothing. The
-plants cost less still: where each of their strokes stands is worked out on the CPU, and they are laid on the picture there. The giants
+plants cost less still: where each of their strokes stands is worked out on the CPU, and they are laid on the picture there, to
+nineteen metres off, and where there is time to spare to twice as far. The giants
 are marched. Each is some two dozen pieces on a skeleton whose pose is worked out from the clock alone, on two feet, on four or on
 its knuckles, and a copy of the same shape in the script, alike to a millimetre, is what you hold on to. Only the one of the world you
 are on is built into the shader, aside, while you play. The small ones on the memory card are the same pieces, drawn as the

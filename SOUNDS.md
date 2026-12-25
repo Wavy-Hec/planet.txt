@@ -64,3 +64,8 @@ All were made mono, cut, cleaned of the noise of the place, brought to one loudn
 | `kite` | freesound 438636, "G39-19-Parachute Swish Snap.wav" | craigsmith | 3 snaps: the kite opening |
 | `flap` | freesound 57280, "RAH_Flapping_Fabric_3.flac" | _earthbound_ | 7 flaps: its cloth as it flies and turns |
 | `box` | freesound 732943, "Hand Crank Music Box [G5 Note]" | moodyfingers | the one note, played higher and lower: the lines of light |
+| `bell` | freesound 131348, "Bell at Daitokuji temple,kyoto.wav" | nahmandub | 1 stroke and all its ringing |
+| `bell+` | freesound 760049, "Big Bell" | ManDaKi | 1 stroke, laid under the first an octave lower |
+| `latch` | freesound 881855, "Wood_Door_Latch_23" | Patitodilluvio_ | 1: the door |
+| `hinge` | freesound 390123, "Door Creak 02" | XPLOman | 1: the door |
+| `rope` | freesound 876514, "wood creaking", a wooden swing going to and fro | fsharpinfinity | 4 creaks |
