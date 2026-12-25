@@ -1732,11 +1732,13 @@ vec3 wonderShade(vec3 p, vec3 to) {
   float deep = .5 - .5 * dot(q, uWonder[3].xyz) / uWonder[0].w;
   vec2 c = (at * .5 + .5) * vec2(textureSize(uWonderSun, 0)) - .5, f = c - floor(c);
   vec3 sum = vec3(0.);
+  float flecks = -1.;
   for (int k = 0; k < 4; k++) {
     ivec2 o = ivec2(k & 1, k >> 1);
     vec4 s = texelFetch(uWonderSun, ivec2(floor(c)) + o, 0);
-    float past = (deep - s.r - s.g / 255.) * 2. * uWonder[0].w - .5, w = (o.x == 1 ? f.x : 1. - f.x) * (o.y == 1 ? f.y : 1. - f.y);
-    sum += w * mix(vec3(1.), s.b > .99 ? vec3(0.) : thruIce(1.5 * s.b * s.b * 12. + .3), smoothstep(0., .5, past));
+    float past = s.r > .998 ? -1. : (deep - s.r - s.g / 255.) * 2. * uWonder[0].w - .5, w = (o.x == 1 ? f.x : 1. - f.x) * (o.y == 1 ? f.y : 1. - f.y);   // (.998: nothing of it lies there)
+    if (s.a < .75 && flecks < 0.) flecks = .75 * smoothstep(.6, .72, n3(vec3(at * uWonder[0].w * .5, 3.)) * .6 + n3(vec3(at * uWonder[0].w * 1.3, 9.)) * .4);   // (what leaves let through)
+    sum += w * mix(vec3(1.), s.a < .75 ? vec3(flecks) : s.b > .99 ? vec3(0.) : thruIce(1.5 * s.b * s.b * 12. + .3), smoothstep(0., .5, past));
   }
   return sum;
 }
@@ -3028,6 +3030,7 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
 #endif
   vec3 sun = uSunCol * sunTint(mu, 1.5) * vis;
   if (clearIce) amb += (sun * smoothstep(.2, -.5, dot(n, uSun)) * 1.1 + skyLit * .5 + dusky * .5) * thruIce(12. * itsFace.a * itsFace.a);
+  if (isWonder() && uAtmo <= 0.) amb += uSunCol * max(mu, 0.) * (.07 + .13 * max(.4 - dot(n, d), 0.));   // (what the bright ground under it throws up: there is no sky there to do it)
   vec3 past = wonderShade(p + n * (isWonder() ? .3 + .9 * (1. - ndl) : .2), uSun);
   sun *= past;
   if (mat == ${ICE}. && !isWonder()) amb += skyLit * vec3(.05, .19, .34) * (1. - past.b);   // (in the shade of the ice the light is blue)
@@ -5206,7 +5209,7 @@ void main() {
   float shows = 1., onPale = 0.;   // onPale: whether its ink is dark, on snow and rock by day
   bool stroked = false;   // whether it is a stroke that lies along the ground, whose ink is quieter: as bright as a dot's, they were rain
   vec2 stands = vec2(.5);   // where in its cell the character stands
-  if (centre.a > 199.5 / 255. && (ground || m == ${SPIRE})) {
+  if (centre.a > 199.5 / 255. && (ground || m == ${SPIRE} || m == ${TREE} && abs(centre.a - 252. / 255.) < .002)) {
     // (on the sleeper's skin they are worked out where that is drawn: strokes() in SCENE)
     int which = int(centre.g * 255. + .5), at = int(texelFetch(uDepth, ivec2(cell) * per + per / 2, 0).a * 255. + .5);
     shows = which > 0 && which < 5 ? 1. : 0.;
@@ -5263,7 +5266,7 @@ void main() {
   // wind; close together where the light is, and hardly any in the dark of the tree. Which cells have one goes by a number of the cell's own, so that they
   // stay as you go by. (The firs on a sleeper's back have no such thing: theirs lean one way in one tuft and the other in the next)
   int needle = 0;
-  if (m == ${TREE}) {
+  if (m == ${TREE} && !stroked) {
     int mark = int(texelFetch(uWoodFace, ivec2(cell) * per + per / 2, 0).a * 255. + .5);
     float pick = dither + .5;
     if (!its) {
@@ -7419,7 +7422,7 @@ function fly(dt) {
   cam.pos = s.pos; cam.fwd = s.fwd; cam.up = s.up;
 }
 
-const floorAt = d => Math.max(standsAt(d) ?? heightAt(d), planet.sea ? -.9 : -1e9);   // (or the top of what stands there: standsAt())
+const floorAt = d => Math.max(bearsAt(d) ?? heightAt(d), planet.sea ? -.9 : -1e9);   // (or the top of what stands there: bearsAt())
 // No ground to stand on: sea or lava more than a metre deep, and the lava of a volcano, in its crater and
 // running down from it. That is all the lava there is on the upper half of a planet's heights; the veins
 // lower down are narrow enough to step over.
@@ -7529,7 +7532,7 @@ function walk(dt) {
       const to = norm(add(here, mul(way, step)));
       // the slope is judged over a fixed 0.75 m so the limit is the same at any frame rate
       const next = norm(add(here, mul(way, .75))), rise = floorAt(next) - base, wall = Math.min(steepest(to), steepest(next));
-      if (rise >= .75 * wall || lowAt(to, base)) return null;
+      if (rise >= .75 * wall || lowAt(to, base, m.dir) || lowAt(next, base, m.dir)) return null;
       if (deep(to) && !deep(m.dir) && !(planet.sea === 1 && sleeper && sleeper.pose && sleeper.woke !== null && !sleeper.ending && gapTo(m.dir, sleeper.pose.d) < 80)) { wet = true; return null; }   // (whoever has fallen into deep water makes for the shore)
       // No step goes in under a tree or the ship. Someone already under one (set down there by the ship)
       // walks freely until they are out, or two trees close together would hold them where they stand.
@@ -7945,7 +7948,7 @@ function skyline(d, way, r) {
 function land(lee = false) {
   // (a ship that has come down by itself is seen and heard to settle, and the eye is brought to rest; one that
   // a link has put here simply stands, and the view is the one the link was taken with)
-  const why = landing(), d = norm(ship.pos), own = ship.setting !== 0;
+  const d = norm(ship.pos), why = lee && bearsAt(d) !== null ? '' : landing(), own = ship.setting !== 0;   // (a link may put one down on something high)
   ship.setting = 0;
   if (why) return say(why);
   me.dir = d;
@@ -9682,6 +9685,7 @@ function arrive(at) {
   const walking = how === 'w' && !deep(d);
   time = clamp(clock, 0, 1e7);
   sky.ahead = clamp(ahead, 0, 1e7);
+  if (walking) me.h = height - EYE + .6;
   const high = walking ? floorAt(d) + EYE : how === 'w' ? groundAt(d) + 30 : clamp(height, groundAt(d) + 2, planet.R * 5);
   ship.pos = mul(d, planet.R + high);
   [ship.fwd, ship.up] = lookFrom(d, heading, pitch, walking ? 0 : roll);   // (on foot nothing is rolled)
@@ -10140,7 +10144,7 @@ const gapTo = (a, b) => len(sub(a, b)) * planet.R;   // metres between two place
 const veer = (way, up, a) => add(mul(way, Math.cos(a)), mul(cross(way, up), Math.sin(a)));
 const toward = (d, to) => { const v = sub(to, mul(d, dot(to, d))), l = len(v); return l > 1e-9 ? mul(v, 1 / l) : levelAt(d)[0]; };
 // ground they can walk on, and ground they would stop to graze on, with room round it
-const walkable = d => { const m = matAt(d); return m !== TREE && m !== CRYSTAL && m !== SPIRE && m !== LAVA && (!planet.sea || heightAt(d) > .25) && slopeAt(d) < .85 && !keptBy(d); };
+const walkable = d => { const m = matAt(d); return m !== TREE && m !== CRYSTAL && m !== SPIRE && m !== LAVA && (!planet.sea || heightAt(d) > .25) && slopeAt(d) < .85 && !keepsOff(d); };
 const pasture = d => living.breed.on.includes(matAt(d)) && walkable(d) && heightAt(d) > (planet.sea ? 1 : -1e9) && slopeAt(d) < .5;
 function meadow(d, m) {
   if (!pasture(d) || planet.hill && gapTo(d, planet.hill) < 44) return false;
@@ -12749,7 +12753,7 @@ function dismount(h = 0) {
 }
 // where it can go: not up a wall, into a tree or into lava; but down one, if that is no more than 8 m under where it stands (from).
 // In water over its depth it swims
-const fordable = (d, from = -1e9) => { const m = matAt(d), h = heightAt(d); return m !== TREE && m !== CRYSTAL && m !== SPIRE && m !== LAVA && (planet.sea < 2 || h > .2) && (planet.sea === 1 && h < -1 || slopeAt(d) < 1.5 || h < from + .3 && h > from - 8); };
+const fordable = (d, from = -1e9) => { const m = matAt(d), h = heightAt(d); return !barsBeast(d) && m !== TREE && m !== CRYSTAL && m !== SPIRE && m !== LAVA && (planet.sea < 2 || h > .2) && (planet.sea === 1 && h < -1 || slopeAt(d) < 1.5 || h < from + .3 && h > from - 8); };
 function ride(dt) {
   const m = me, b = m.mount, B = living.breed, s = b.size;
   let right = cross(m.fwd, m.dir);
@@ -16125,8 +16129,9 @@ function rumble(t, vol, pan) {
 // ---- one great thing
 //
 // On every world stands one thing that is seen from afar and that you want to go to before anybody has told you anything: in the ice a sea that froze as it
-// broke, in the ocean an arch that the water has worn, in the lava a stand of pipes that breathe. Each is for one thing that your body does, and nowhere
-// is it done as well as there.
+// broke, in the ocean an arch that the water has worn, in the lava a stand of pipes that breathe, on green worlds a tree taller than the hills, in the desert a
+// hand held out over the sand, on the moor a ring of mushrooms as big as houses, and where there is no air a wheel that once turned in the sky. Each is for one
+// thing that your body does, and nowhere is it done as well as there.
 //
 // What bears you is land: heights cut into the finished maps, as the bed of a stream is, so whatever walks, climbs, slides, lands, snows and throws a shade
 // there does it by itself. What hangs over you is a mesh, and comes in by the firs' door (drawWood()): it is drawn before the scene into the same three textures,
@@ -16136,6 +16141,7 @@ function rumble(t, vol, pan) {
 //
 // WONDERS has what stands on each kind of world. Such a one is made of the numbers `span` gives it, which go by the world's seed, and says of itself:
 //   what, sign: what it is, and its sign and name on the chart; high, r: how high it is about, and how far from its middle it changes anything, m; near: how far from its signal
+//   tries, shows: how many places are tried round each signal (44), and how much it matters that it is seen from there (1)
 //   ways, faces: how many ways round it is tried in a place, and from which side it is best seen, radians round from its x to its y
 //   fit(at, way, q, most): how ill a place suits it (at(x, y): the height of the land x metres along it and y across from there; way: on which side the signal lies; most: of anything
 //     worse than that it need not be told)
@@ -16143,6 +16149,11 @@ function rumble(t, vol, pan) {
 //   land(x, y, h), coat(x, y, z, h, ink): the height it gives a point of the land whose own is h; and its colour, its ground and how it glows. within(x, y): where it asks at all
 //   build(M, Q): what hangs over you (builder()); open(x, y): where the ground under that is free, if its sides leave a doubt
 //   keeps(x, y, m): whether that is its own, and m metres round it: nothing else is put there
+//   tops(x, y, h): how high its road is at x, y for somebody whose feet are at h, null where it has none: truer than the lid, which is a square of its sides in every .8 m; solid(x, y): [from, to]
+//     of what is solid there without having sides, as a crown of leaves is; under(x, y, h): what one treads on up there; heap: whether it is made of many solids that go through one another, each
+//     whole and turned the same way
+//   turns: that one goes up in its hollow and down again, and is led the way he goes (sense, 1 or -1, which inside() heeds, as it does with mid, the way back to its middle); push: how hard he can
+//     push himself on there, m/s2, at first and once he has swung back; free: that the beasts of the place may go about under it; sinks(): how far each of its parts is pressed down just now (caps, with how high each is)
 // and, if there is anything to it: air(p), how fast the air rises there; step(dt, p, Q), what it does with whoever is near; voice(out) and sounds(V, p, Q, t), what is heard; flecks(t),
 // small things that fly about it, and puffs(steam, glow, Q), steam and the light under it; run(Q), the way the lights hang through it; inside(x, y, z), a hollow one slides round in (rollsIn())
 // The place: x metres along it and y across from its middle, as a direction; and where a place p of the world lies on it, with its height over the datum
@@ -16182,6 +16193,24 @@ function rowOf(f, a, b) {
   const n = Math.ceil(b - a), T = Float64Array.from({ length: n + 2 }, (_, i) => f(a + i));
   return x => { const y = clamp(x - a, 0, n), i = Math.floor(y); return T[i] + (T[i + 1] - T[i]) * (y - i); };
 }
+// A road of its own, over the land or through the air: a line of places [x, y, z, how far it goes to either side], and rim(q), how much higher or lower it is q of the way from its middle to its
+// edge, as a share of that. Gives how high it is at x, y for somebody whose feet are at h, and null beside it
+function roadOf(line, rim) {
+  const all = line.slice(1).map((b, i) => { const a = line[i], ex = b[0] - a[0], ey = b[1] - a[1], l = ex * ex + ey * ey; return [a[0], a[1], a[2], a[3], ex, ey, b[2] - a[2], b[3] - a[3], l || 1e-6, (Math.sqrt(l) + Math.max(a[3], b[3])) ** 2]; });
+  return (x, y, h) => {
+    let best = null, off = 9;
+    for (const [ax, ay, az, aw, ex, ey, ez, ew, l, far] of all) {
+      const px = x - ax, py = y - ay;
+      if (px * px + py * py > far) continue;
+      const t = clamp((px * ex + py * ey) / l, 0, 1), wide = aw + ew * t, q = Math.hypot(px - ex * t, py - ey * t) / wide;
+      if (q > 1) continue;
+      const z = az + ez * t + rim(q) * wide;
+      // (where it goes over itself the one he is on; and at a bend the stretch he is nearer to)
+      if (z <= h + .8 && (best === null || z > best + 1.5 || q < off && z > best - 1.5)) { best = z; off = q; }
+    }
+    return best;
+  };
+}
 
 const WONDERS = {};
 function* layWonder() {
@@ -16195,7 +16224,7 @@ function* layWonder() {
   const all = [];
   for (const [i, b] of p.beacons.entries()) {
     const [e, g] = levelAt(b.dir), late = firsts.includes(b) ? 0 : 12;
-    for (let k = 0; k < 44; k++) {
+    for (let k = 0; k < (T.tries || 44); k++) {
       if (k % 11 === 10) yield;
       const a = span(0, 6.2832), d = outFar(b.dir, add(mul(e, Math.cos(a)), mul(g, Math.sin(a))), span(T.near[0], T.near[1]));
       if (p.beacons.some(o => o !== b && gapTo(o.dir, d) < T.r + 45) || p.finds.some(f => gapTo(norm(f.pos), d) < T.r + 14) || p.mark && gapTo(p.mark.d, d) < Math.min(p.mark.r, 160) + T.r) continue;
@@ -16220,7 +16249,7 @@ function* layWonder() {
     return many;
   };
   let best = null;
-  for (const o of all.sort((a, b) => a.c - b.c)) { if (best && o.c >= best.c) break; o.c += [0, 4, 11, 24][hidden(o)]; if (!best || o.c < best.c) best = o; }
+  for (const o of all.sort((a, b) => a.c - b.c)) { if (best && o.c >= best.c) break; o.c += [0, 4, 11, 24][hidden(o)] * (T.shows || 1); if (!best || o.c < best.c) best = o; }
   if (!best) return;
   const Q = p.wonder = { ...best.q, what: T.what, T, by: best.b, c: best.c, r: T.r, been: false, base: heightAt(best.q.d), lid: null, mesh: null, cos: Math.cos((T.r + 14) / R) };
   T.settle((x, y) => heightAt(placeOn(Q, x, y)), Q, (m, x, y, k = 0) => noise(x / m + 31.7 + k, y / m + 11.3, k * 1.7 + 5.1));
@@ -16290,7 +16319,8 @@ function reliefOf(ids) {
 // lengths along it that its grain goes by; and between them sheets and round things. Which way it faces is worked out from how they lie.
 const POINT = 14;   // numbers to a point: where it is from the middle, which way it faces, its colour and what it is of; how thick, along, round, and which grain it has
 function builder(Q) {
-  const P = [], tri = [], loose = [], mid = mul(Q.d, planet.R + Q.base);
+  const P = [], tri = [], loose = [], sprays = [], lots = [], mid = mul(Q.d, planet.R + Q.base);
+  let over = false;
   const M = {
     mid, at: P, tri, loose,
     // one point of it. ink: [r, g, b] in light; o: { of, thick, along, round, grain }
@@ -16299,8 +16329,15 @@ function builder(Q) {
       P.push({ x, y, z, w, n: [0, 0, 0], ink, of: o.of ?? ICE, thick: o.thick ?? 99, along: o.along ?? x, round: o.round ?? y, grain: o.grain ?? 0 });
       return P.length - 1;
     },
+    // A spray of leaves: four points round the place c of the wonder, a to its tip and b to its side, that faces n whichever way it lies, as the mass of leaves does that it is on. ink:
+    // its colour; tip: how far out in the crown it is, 0 to 1. Nobody stands on it, and it throws no shade (the masses do that)
+    spray(c, a, b, n, ink, tip) { sprays.push(...c, ...a, ...b, ...n, ...ink, tip); },
+    // (those that come after this belong together, round the place c and no further from it than m)
+    lot(c, m) { lots.push([sprays.length / 16, c, m]); },
     // (loose: of no weight, which nobody stands on or runs into)
-    face(a, b, c, light = false) { if (a === b || b === c || a === c) return; if (light) loose.push(tri.length); tri.push(a, b, c); },
+    face(a, b, c, light = false) { if (a === b || b === c || a === c) return; if (light) loose.push(tri.length); if (over) tri.push(a, c, b); else tri.push(a, b, c); },
+    // (whoever builds by one hand only says here that it is the other: what is mirrored is inside out. To the eye that is all one, but not to lidOf())
+    mirrored(yes) { over = yes; },
     // rows of points as a sheet; back: the other side of it is the outside; closed: each row goes round to its beginning
     sheet(rows, { back = false, closed = false, light = false } = {}) {
       for (let i = 1; i < rows.length; i++) { const a = rows[i - 1], b = rows[i], n = a.length; for (let k = 0; k < (closed ? n : n - 1); k++) { const l = (k + 1) % n; if (back) { M.face(a[k], b[l], b[k], light); M.face(a[k], a[l], b[l], light); } else { M.face(a[k], b[k], b[l], light); M.face(a[k], b[l], a[l], light); } } }
@@ -16313,7 +16350,7 @@ function builder(Q) {
         n[0] = uy * vz - uz * vy; n[1] = uz * vx - ux * vz; n[2] = ux * vy - uy * vx;
         for (const q of [a, b, c]) { q.n[0] += n[0]; q.n[1] += n[1]; q.n[2] += n[2]; }
       }
-      const at = new Float32Array(P.length * POINT);
+      const SPRAY = 16, many = sprays.length / SPRAY, first = P.length, at = new Float32Array((first + many * 4) * POINT);
       let far = 0;
       P.forEach((q, i) => {
         const m = len(q.n) || 1, k = i * POINT;
@@ -16321,20 +16358,32 @@ function builder(Q) {
         at[k + 9] = q.of; at[k + 10] = q.thick; at[k + 11] = q.along; at[k + 12] = q.round; at[k + 13] = q.grain;
         far = Math.max(far, len(q.w));
       });
-      Q.mesh = { mid, far, at, tri: P.length < 65536 ? Uint16Array.from(tri) : Uint32Array.from(tri), n: tri.length };
+      const { d, e, g } = Q, cast = tri.length;
+      for (let i = 0, k = first * POINT; i < many; i++) {
+        const o = i * SPRAY, [cx, cy, cz, ax, ay, az, bx, by, bz, nx, ny, nz] = sprays.slice(o, o + 12), w = sub(mul(placeOn(Q, cx, cy), planet.R + cz), mid);
+        for (let j = 0; j < 4; j++, k += POINT) {
+          const u = j === 1 || j === 2 ? 1 : 0, v = j > 1 ? 1 : -1, a = u * 2 - 1;
+          for (let c = 0; c < 3; c++) { at[k + c] = w[c] + e[c] * (ax * a + bx * v) + g[c] * (ay * a + by * v) + d[c] * (az * a + bz * v); at[k + 3 + c] = e[c] * nx + g[c] * ny + d[c] * nz; at[k + 6 + c] = sprays[o + 12 + c]; }
+          at[k + 9] = TREE; at[k + 10] = sprays[o + 15]; at[k + 11] = u; at[k + 12] = v; at[k + 13] = 20 + (i % 997) / 1000;
+        }
+        const p = first + i * 4;
+        tri.push(p, p + 1, p + 2, p, p + 2, p + 3);
+        far = Math.max(far, len(w) + 3);
+      }
+      Q.mesh = { mid, far, at, tri: first + many * 4 < 65536 ? Uint16Array.from(tri) : Uint32Array.from(tri), n: tri.length, cast, lots: lots.map(([k, c, r], i) => ({ from: cast + k * 6, n: ((i + 1 < lots.length ? lots[i + 1][0] : many) - k) * 6, r, at: sub(mul(placeOn(Q, c[0], c[1]), planet.R + c[2]), mid) })) };   // (cast: so much of it is solid and throws a shade; lots: and the leaves, by the masses they are on)
     },
   };
   return M;
 }
 // The lid: on squares of so many metres, from how high to how high there is something solid, two such stretches at the most, each over the datum. Every upright line
 // meets the mesh going in and coming out; where it only comes out, it is solid from the ground up
-const LID = .8;
+const LID = .8, TALL = 2;   // (and how much room somebody wants to stand up)
 function lidOf(M) {
-  const P = M.at, T = M.tri, light = new Set(M.loose), W = planet.wonder.T;
+  const P = M.at, T = M.tri, last = planet.wonder.mesh.cast, light = new Set(M.loose), W = planet.wonder.T;
   let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9, top = -1e9, sum = 0;
   for (const q of P) { x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y); top = Math.max(top, q.z); }
-  const nx = Math.ceil((x1 - x0) / LID) + 2, ny = Math.ceil((y1 - y0) / LID) + 2, MOST = 8, meets = new Float32Array(nx * ny * MOST), looks = new Uint8Array(nx * ny * MOST), many = new Uint8Array(nx * ny), L = { x0, y0, nx, ny, top, lo: new Float32Array(nx * ny * 3).fill(1e9), hi: new Float32Array(nx * ny * 3).fill(-1e9) };
-  for (let t = 0; t < T.length; t += 3) {
+  const nx = Math.ceil((x1 - x0) / LID) + 2, ny = Math.ceil((y1 - y0) / LID) + 2, MOST = W.heap ? 32 : 8, meets = new Float32Array(nx * ny * MOST), looks = new Uint8Array(nx * ny * MOST), many = new Uint8Array(nx * ny), L = { x0, y0, nx, ny, top, lo: new Float32Array(nx * ny * 3).fill(1e9), hi: new Float32Array(nx * ny * 3).fill(-1e9) };
+  for (let t = 0; t < last; t += 3) {
     if (light.has(t)) continue;
     const a = P[T[t]], b = P[T[t + 1]], c = P[T[t + 2]], D = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
     if (Math.abs(D) < 1e-9) continue;
@@ -16353,15 +16402,31 @@ function lidOf(M) {
     }
   }
   for (let k = 0; k < many.length; k++) {
-    if (!many[k]) continue;
+    const x = x0 + k % nx * LID, y = y0 + (k / nx | 0) * LID, more = W.solid ? W.solid(x, y) : null;
+    if (!many[k] && !more) continue;
     // (which of them look up goes by how all its sides are turned. Where one is missing, at a ragged edge, only what has both a floor and a roof counts)
-    const o = k * MOST, z = [], up = i => looks[o + i] === (sum > 0 ? 1 : 0);
-    if (many[k] % 2 && !up(0)) { for (let i = 1, a = 0; i < many[k]; i++) if (up(i)) { z.push(meets[o + a], meets[o + i]); a = ++i; } }
-    else { const free = many[k] % 2 && W.open && W.open(x0 + k % nx * LID, y0 + (k / nx | 0) * LID) ? 1 : 0; if (many[k] % 2 && !free) z.push(-1e3); for (let i = free; i < many[k]; i++) z.push(meets[o + i]); }
-    const land = heightAt(placeOn(planet.wonder, x0 + k % nx * LID, y0 + (k / nx | 0) * LID));
+    const o = k * MOST, up = i => looks[o + i] === (sum > 0 ? 1 : 0);
+    let z = [];
+    // (of many solids that go through one another: it is solid from where the first is gone into to where the last is come out of, and what has no other side is left out)
+    if (W.heap) { let c = 0, from = 0; for (let i = 0; i < many[k]; i++) if (!up(i)) { if (!c++) from = meets[o + i]; } else if (c && !--c) z.push(from, meets[o + i]); }
+    else if (many[k] % 2 && !up(0)) { for (let i = 1, a = 0; i < many[k]; i++) if (up(i)) { z.push(meets[o + a], meets[o + i]); a = ++i; } }
+    else { const free = many[k] % 2 && W.open && W.open(x, y) ? 1 : 0; if (many[k] % 2 && !free) z.push(-1e3); for (let i = free; i < many[k]; i++) z.push(meets[o + i]); }
+    // (and what is solid there though it has no sides: solid())
+    if (more) { let [a, b] = more; const rest = []; for (let i = 0; i < z.length; i += 2) if (z[i + 1] < a || z[i] > b) rest.push([z[i], z[i + 1]]); else { a = Math.min(a, z[i]); b = Math.max(b, z[i + 1]); } z = [...rest, [a, b]].sort((p, q) => p[0] - q[0]).flat(); }
+    const land = heightAt(placeOn(planet.wonder, x, y));
+    while (z.length && z[1] < land + (z[0] < -900 ? -1 : .35)) z.splice(0, 2);   // (what lies under the land is as good as nothing; but what goes on level with it, as the ice does with the snow behind it, has to bear)
+    // (where there is no room for anybody it is solid as well, between two of them and, but for the hollow one slides through, over the land: whoever got in there would never get out)
+    for (let i = 2; i < z.length;) if (z[i] - z[i - 1] < TALL) { z[i + 1] = Math.max(z[i + 1], z[i - 1]); z.splice(i - 1, 2); } else i += 2;
+    if (z.length && z[0] - land < TALL && !W.open) z[0] = -1e3;
     // (what is solid from the ground up has a row of its own, the third)
     let n = 0;
-    for (let i = 0; i < z.length && n < 2; i += 2) if (z[i + 1] > land + .35) { const a = k * 3 + (z[i] < -900 ? 2 : n++); L.lo[a] = z[i]; L.hi[a] = z[i + 1]; }
+    for (let i = 0; i < z.length && n < 2; i += 2) { const a = k * 3 + (z[i] < -900 ? 2 : n++); L.lo[a] = z[i]; L.hi[a] = z[i + 1]; }
+  }
+  // (nor is there any getting out of a slit one square wide between two walls: it is filled as high as the lower of them)
+  const { lo, hi } = L, was = hi.slice(), wall = k => was[k * 3 + 2];
+  for (let j = 1; j < ny - 1; j++) for (let i = 1; i < nx - 1; i++) {
+    const k = j * nx + i, m = Math.max(Math.min(wall(k - 1), wall(k + 1)), Math.min(wall(k - nx), wall(k + nx)));
+    if (m > -1e8 && m > (wall(k) > -1e8 ? wall(k) : heightAt(placeOn(planet.wonder, x0 + i * LID, y0 + j * LID))) + 1.2) { lo[k * 3 + 2] = -1e3; hi[k * 3 + 2] = m; }
   }
   return L;
 }
@@ -16560,6 +16625,7 @@ WONDERS.frozen = span => {
     // where its roof has fallen in, a ragged window: whether there is none at u, q radians round; more: that much further out, m
     holed(u, q, more = 0) { const x = u - hole[0], y = (q - hole[1]) * R(u); return x * x + y * y < 40 && Math.hypot(x, y * 1.15) < hole[2] * (1 + .42 * wob(2.1, u, y, 9)) + more; },
     build(M) {
+      M.mirrored(hand < 0);
       const inner = 25, over = 6, outer = 15, lines = [];
       // the lip, a metre at a time: up the wall and over, its inside; and from behind the crest forward over it, its outside
       const n = WAVE.to - WAVE.from;
@@ -16653,13 +16719,29 @@ layout(location = 1) in vec3 aFace;
 layout(location = 2) in vec4 aInk;     // its colour, and what ground it is of
 layout(location = 3) in vec4 aOwn;     // how much of it there is behind this, two lengths along it, m, and which grain it has
 uniform vec3 uFrom, uFwd, uRight, uUp; // its middle from the eye, and how the eye looks
+uniform vec3 uMid;
 uniform vec2 uFov;
+uniform vec4 uBlow;                    // which way the wind goes, and how hard (woodWind()); under 0 it stands still
+uniform float uClock;
+uniform vec2 uSinks[10];               // of the caps: how far each is pressed down just now, and how high it stands
 uniform vec3 uCast[3];                 // or, for its shade: the two ways across the light, over half the width of that picture, and toward the light, over half its depth
 uniform int uPass;
 out vec3 vAt, vFace;
 out vec4 vInk, vOwn;
 void main() {
   vAt = uFrom + aAt; vFace = aFace; vInk = aInk; vOwn = aOwn;
+  if (aOwn.w > 19.5 && uBlow.w >= 0.) {
+    // (leaves: every spray goes to and fro by itself, its tip the most, and they all lean with the gusts that cross the grass)
+    vec3 here = uMid + aAt;
+    float gust = max(sin(uClock * .55 - dot(here, uBlow.xyz) * .11), 0.), own = fract(aOwn.w) * 397.;
+    gust *= gust;
+    vAt += (uBlow.xyz * (.6 + sin(uClock * 1.6 + own)) + normalize(here) * .7 * sin(uClock * 2.1 + own * 1.7)) * (.05 + uBlow.w * (.1 + .3 * gust * gust)) * (.25 + aOwn.y);
+  }
+  if (aOwn.w > 14.99 && aOwn.w < 17.95) {
+    // (a cap goes down where it is struck, and swings; its stem gives way the more the higher up)
+    vec2 s = uSinks[int(fract(aOwn.w + .001) * 10. + .02)];
+    vAt -= normalize(uMid + aAt) * s.x * (aOwn.w < 16.95 ? 1. : clamp(aOwn.y / max(s.y, 1.), 0., 1.));
+  }
   float z = dot(vAt, uFwd);
   gl_Position = uPass == 1 ? vec4(dot(aAt, uCast[0]), dot(aAt, uCast[1]), -dot(aAt, uCast[2]), 1.) : vec4(dot(vAt, uRight) / uFov.x, dot(vAt, uUp) / uFov.y, z - .24, z);
 }`;
@@ -16672,7 +16754,7 @@ uniform float uPix;
 uniform int uPass;
 uniform vec3 uMid, uFrom;              // where its middle is, and that from the eye
 uniform vec4 uGate;                    // seen through a door: nothing is drawn on this side of that plane
-uniform float uClock;                  // for what runs down it
+uniform float uClock;                  // for what runs down it, and for leaves
 uniform float uBeat[5];                // how far each of the pipes has begun to glow
 in vec3 vAt, vFace;
 in vec4 vInk, vOwn;
@@ -16721,17 +16803,98 @@ void main() {
     if (runs) discard;
     // (for its shade: how deep it lies to the light, in two bytes, and how much of it the light has to go through)
     float z = gl_FragCoord.z * 255.;
-    oFace = vec4(floor(z) / 255., fract(z), sqrt(clamp(vOwn.x / 12., 0., 1.)), 1.); oCoat = vec4(0.);
+    oFace = vec4(floor(z) / 255., fract(z), int(vInk.a + .5) == ${ICE} ? sqrt(clamp(vOwn.x / 12., 0., 1.)) : 1., int(vInk.a + .5) == ${TREE} ? .5 : 1.); oCoat = vec4(0.);   // (half: through leaves some of it comes in flecks)
     return;
   }
   if (uGate != vec4(0.) && dot(uGate.xyz, uMid - uFrom + vAt) < uGate.w) discard;
   float t = length(vAt), px = t * uPix, F = px * 8., grain = vOwn.w;
   vec3 rd = vAt / t, n = normalize(vFace), up = normalize(uMid - uFrom + vAt), p = uMid - uFrom + vAt, alb = vInk.rgb;
-  if (dot(n, rd) > 0.) n = -n;
+  bool leaves = grain > 18.5;
+  if (dot(n, rd) > 0. && !leaves) n = -n;   // (a leaf faces as the crown does there, from whichever side it is seen)
   int of = int(vInk.a + .5);
   vec2 lies = vec2(vOwn.y + .34 * vOwn.z, vOwn.z), uv = lies;   // (along the cords that the ice is drawn in)
   float much = .45, vOwnX = sqrt(clamp(vOwn.x / 12., 0., 1.));
-  if (of == ${ICE}) {
+  if (leaves) {
+    vOwnX = clamp(vOwn.x, 0., 1.);
+    if (t < 1.1 && n3(vAt * 7.) * .9 + .1 > smoothstep(.4, 1.1, t)) discard;   // (with the eye in among them those before it are not there)
+    if (grain > 19.5) {
+      // A spray: some forty leaves, each pointed and lying its own way, cut out one by one as far as the picture can show it. Further off they run into one another, and
+      // only the edge of the spray is ragged
+      float id = floor(fract(grain) * 1000. + .5), more = smoothstep(.07, .2, px), got = -1., tone = .5;
+      vec2 q = vec2(vOwn.y * 8., vOwn.z * 3.6), b = floor(q - .5);
+      for (int k = 0; k < 4; k++) {
+        vec2 c = b + vec2(k & 1, k >> 1);
+        uint h = lot(ivec2(c) + 64, int(id));
+        vec3 r = vec3(h & 255U, h >> 8 & 255U, h >> 16 & 255U) / 255.;
+        vec2 o = c + .5 + (r.xy - .5) * .7, d = q - o;
+        float e = o.x / 8. - .54, wide = 1.05 - (e < 0. ? 3.4 : 4.3) * e * e;   // (how broad the spray is there)
+        if (abs(o.y) / 3.6 > wide - .16 * r.x || r.y <= got || abs(e) > .54) continue;
+        vec2 to = normalize(vec2(1.1 - .9 * abs(r.z - .4), (o.y > 0. ? .75 : -.75) + (r.z - .5) * 1.9));
+        d = vec2(dot(d, to), dot(d, vec2(-to.y, to.x)));
+        if (abs(d.y) < mix(.36 * (1. - d.x * d.x / .6), .8, more)) { got = r.y; tone = r.z; }
+      }
+      if (got < 0.) discard;
+      alb *= mix(1., .66 + .68 * tone, fine(px, .1));
+      n = normalize(n + (fract(vec3(tone * 7.3, tone * 13.7, tone * 23.1)) - .5) * .55 * fine(px, .12));
+      uv = vec2(vOwn.z * 1.4 + id * 3.7, vOwn.y * 3.4 + id * 1.3); much = .34 * smoothstep(.2, .7, vOwnX);
+    } else {
+      // (the dark in the middle of them, that is leaves too)
+      if (abs(dot(n, rd)) < .62 * n3(p * 1.5) + .25 * n3(p * 4.3)) discard;
+      alb *= .5 + n3(p * 2.6) * mix(1., .4 + 1.2 * n3(p * 6.1), fine(F, .3));
+      n = normalize(n + (vec3(n3(p * 2.1), n3(p * 2.1 + 13.), n3(p * 2.1 + 29.)) - .5) * 1.5 * fine(F, .8));
+      much = .12;
+    }
+    alb *= mix(.3, 1.12, vOwnX);
+  } else if (abs(grain - 12.) < .5) {
+    // Bark: long ridges that part and join again, pale along their backs and dark between, and moss on whatever looks up (in place of how thick it is: how much moss)
+    float along = vOwn.y, turn = vOwn.z + 1.4 * n3(vec3(along * .13, vOwn.z * .1, 2.)), a = n3(vec3(turn * .95, along * .13, 3.)), b = n3(vec3(turn * 2.9, along * .37, 9.));
+    float deep = (1. - smoothstep(0., .1, abs(a - .5))) * fine(F, 1.3), cut = (1. - smoothstep(0., .12, abs(b - .5))) * fine(F, .42);
+    float f1 = fine(F, 1.2), f2 = fine(F, .35);
+    vec3 rough = vec3(0.);
+    if (f1 > 0.) rough += (vec3(n3(p * .9), n3(p * .9 + 13.), n3(p * .9 + 29.)) - .5) * .7 * f1;
+    if (f2 > 0.) rough += (vec3(n3(p * 3.1), n3(p * 3.1 + 13.), n3(p * 3.1 + 29.)) - .5) * .45 * f2;
+    n = normalize(n + rough);
+    alb *= (1. - .66 * deep) * (1. - .42 * cut) * mix(1., .72 + .56 * n3(p * .6), .8 * fine(F, 1.8));
+    float moss = clamp(vOwn.x, 0., 1.) * smoothstep(.18, .62, dot(n, up) + .7 * (n3(p * .8) - .5));
+    alb = mix(alb, vec3(.085, .135, .03) * (.6 + .8 * n3(p * 2.1)), moss);
+    uv = vec2(vOwn.z, along); much = .34 * (1. - .6 * moss);
+  } else if (abs(grain - 13.) < .5) {
+    // what lies on top of it: earth and leaf mould, worn along the middle, and moss
+    n = normalize(n + (vec3(n3(p * 1.3), n3(p * 1.3 + 13.), n3(p * 1.3 + 29.)) - .5) * .55 * fine(F, .8));
+    alb *= mix(1., .6 + .8 * n3(p * 2.6), .8 * fine(F, .4)) * mix(1., .75 + .5 * n3(p * .7), fine(F, 1.5));
+    uv = vec2(vOwn.z, vOwn.y); much = .3;
+  } else if (abs(grain - 11.) < .5) {
+    // plates, each with its own tone and dented a little, dark along their seams, and dust in those; and on what was its outside the windows, dark
+    vec2 q = vec2(vOwn.y / 2.618, vOwn.z / 2.8 + .5), k = floor(q), f = abs(fract(q) - .5);
+    float own = float(lot(ivec2(k) + 200, 4) >> 8) / 16777216., seam = max(smoothstep(.5 - .05, .5, f.x), smoothstep(.5 - .045, .5, f.y));
+    alb *= mix(1., (.8 + .36 * own) * (1. - .62 * seam), fine(F, 1.3)) * mix(1., .82 + .36 * n3(p * .8), fine(F, 1.6));
+    alb = mix(alb, vec3(.2, .13, .085), smoothstep(.62, .8, n3(vec3(vOwn.y * .5, vOwn.z * 1.3, own * 9.))) * .5 * fine(F, 1.2));
+    n = normalize(n + (vec3(own, fract(own * 7.3), fract(own * 23.7)) - .5) * .12 * fine(F, 1.3) + (vec3(n3(p * 1.3), n3(p * 1.3 + 13.), n3(p * 1.3 + 29.)) - .5) * .18 * fine(F, .8));
+    if (grain > 11.15 && max(f.x * 1.5, f.y) < .3 && own > .25) { alb = vec3(.012, .013, .016); n = normalize(n + .3); }
+    uv = vec2(vOwn.z * 1.3, vOwn.y); much = .15;
+  } else if (grain > 14.99 && grain < 17.95) {
+    vec3 soft = (vec3(n3(p * 1.1), n3(p * 1.1 + 13.), n3(p * 1.1 + 29.)) - .5);
+    if (grain < 15.95) {
+      // the skin of a cap: it has not grown as fast as what is under it, and is torn into scales, close together in the middle and far apart by the brim, and pale between
+      vec2 q = vec2(vOwn.y / max(vOwn.z, .3), vOwn.z);
+      float out_ = vOwn.z, scale = n3(vec3(p * 1.25)) * .6 + n3(vec3(p * 2.9)) * .4, torn = smoothstep(.02, .1, scale - .36 - .013 * out_);
+      alb = mix(alb * mix(1., .72, fine(F, 1.)), mix(alb, vec3(.62, .52, .38), .5) * 1.15, (1. - torn) * fine(F, 1.4) * smoothstep(1., 5., out_));
+      alb *= mix(1., .8 + .4 * n3(p * .6), fine(F, 2.));
+      n = normalize(n + soft * .5 * fine(F, 1.));
+      uv = vec2(vOwn.y, vOwn.z); much = .26;
+    } else if (grain < 16.95) {
+      // gills, from the stem out, a hundred and more of them and between those shorter ones: the light goes some way into them
+      float many = 36. * exp2(floor(log2(max(vOwn.z, .4) * .55))), f = abs(fract(vOwn.y * many / 6.2832) - .5) * 2., per = vOwn.z * 6.2832 / many, shows = fine(px * 3., per);
+      alb *= mix(.72, .34 + .76 * smoothstep(.15, .8, f), shows);
+      uv = vec2(vOwn.y * vOwn.z, vOwn.z); much = .3;
+    } else {
+      // its stem, in fibres, with the snake's bands on it that tear as it grows
+      float band = n3(vec3(vOwn.z * .5, vOwn.y * 1.1, 4.)) * .65 + n3(vec3(vOwn.z * 1.7, vOwn.y * 2.4, 8.)) * .35;
+      alb *= mix(1., .62 + .5 * smoothstep(.42, .54, band), .8 * fine(F, .8)) * mix(1., .8 + .4 * n3(vec3(vOwn.z * 5., vOwn.y * .5, 2.)), fine(F, .25));
+      n = normalize(n + soft * .5 * fine(F, 1.));
+      uv = vec2(vOwn.z, vOwn.y); much = .3;
+    }
+  } else if (of == ${ICE}) {
     // cords in it, broad ones and fine ones among them, and between them it is clear and darker
     float wind = 1.6 * n3(vec3(lies * vec2(.11, .16), 3.)), a = n3(vec3(lies.x * .9 + wind, lies.y * .07, 7.)), b = n3(vec3(lies.x * 2.7 + wind * 2., lies.y * .16, 17.));
     float cords = mix(.5, a, fine(F, 1.1)) * .62 + mix(.5, b, fine(F, .37)) * .38;
@@ -16770,6 +16933,13 @@ void main() {
     if (of == ${ROCK}) alb *= mix(1., (.78 + .44 * own) * (1. - .55 * back) * (1. - .5 * crack), near_) * mix(1., .74 + .52 * n3(vec3(p.xz * .9, vOwn.z * .12)), .6 * fine(F, 1.2));
     alb *= mix(1., .72 + .56 * n3(p * 1.1), .8 * fine(F, .9));
     much = of == ${ROCK} ? .4 : .3; uv = vec2(vOwn.z * 1.4, vOwn.y);
+    // (sand that lies on it, smooth, where there is any: in its grain, past 14)
+    if (grain > 14. && grain < 15.) {
+      float lies = smoothstep(.3, .55, grain - 14. + .5 * (n3(p * .45) - .5) + .25 * (n3(p * 1.9) - .5)) * smoothstep(.35, .7, dot(normalize(vFace), up) * sign(dot(normalize(vFace), up)));
+      alb = mix(alb, vInk.rgb * mix(1., .86 + .28 * n3(p * 2.2), fine(F, .5)), lies);
+      n = normalize(mix(n, normalize(vFace) * (dot(normalize(vFace), rd) > 0. ? -1. : 1.), .85 * lies));
+      much *= 1. - .6 * lies;
+    }
   }
   vec2 mark = strokeAt(uv, much);
   n /= abs(n.x) + abs(n.y) + abs(n.z);
@@ -16821,10 +16991,14 @@ function drawWonder(eye, fwd, right, up, box = null, gate = [0, 0, 0, 0]) {
   gl.useProgram(W.p.p);
   gl.uniform1i(u.uNoise, 3); gl.uniform1i(u.uPass, 0);
   gl.uniform3fv(u.uMid, M.mid); gl.uniform3fv(u.uFrom, from); gl.uniform3fv(u.uFwd, fwd); gl.uniform3fv(u.uRight, right); gl.uniform3fv(u.uUp, up); gl.uniform2f(u.uFov, cam.fx, cam.fy);
-  gl.uniform1f(u.uPix, 2 * cam.fy / (view.down * 6)); gl.uniform4fv(u.uGate, gate); gl.uniform1f(u.uClock, time % 4096);
+  gl.uniform1f(u.uPix, 2 * cam.fy / (view.down * 6)); gl.uniform4fv(u.uGate, gate); gl.uniform1f(u.uClock, time % 4096); gl.uniform4fv(u.uBlow, woodWind(eye));
+  { const sinks = new Float32Array(20); if (Q.T.sinks) Q.T.sinks().forEach((v, i) => { sinks[i * 2] = v; sinks[i * 2 + 1] = Q.T.caps[i].h; }); gl.uniform2fv(u.uSinks, sinks); }
   gl.uniform1fv(u.uBeat, Q.T.breath ? [0, 1, 2, 3, 4].map(k => Q.T.breath(k).warm) : new Float32Array(5));
   gl.bindVertexArray(W.vao);
-  gl.drawElements(gl.TRIANGLES, M.n, W.kind, 0);
+  gl.drawElements(gl.TRIANGLES, M.cast, W.kind, 0);
+  // (the leaves mass by mass, those near by first, so that what they hide is not worked out; and none of those behind the eye or beside the picture)
+  for (const l of M.lots) { const q = add(from, l.at), a = dot(q, fwd); l.far = a < -l.r || Math.hypot(dot(q, right), dot(q, up)) > Math.max(a, 0) * wide + l.r * Math.hypot(1, wide) ? -1 : len(q); }
+  for (const l of [...M.lots].sort((a, b) => a.far - b.far)) if (l.far >= 0) gl.drawElements(gl.TRIANGLES, l.n, W.kind, l.from * (W.kind === gl.UNSIGNED_SHORT ? 2 : 4));
   wood.clear = false;
   gl.bindVertexArray(lifeShapes.quad);
   gl.disable(gl.DEPTH_TEST); gl.disable(gl.SCISSOR_TEST);
@@ -16843,9 +17017,9 @@ function wonderSun() {
   W.across = [mul(a, k), mul(b, k), mul(to, k)];
   gl.bindFramebuffer(gl.FRAMEBUFFER, W.sun); gl.viewport(0, 0, WONDER_SUN, WONDER_SUN);
   gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); gl.depthMask(true);
-  gl.clearColor(1, 1, 1, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.clearBufferfv(gl.COLOR, 0, [1, 1, 1, 1]); gl.clearBufferfv(gl.DEPTH, 0, [1]);
   gl.useProgram(W.p.p); gl.uniform1i(W.p.u.uNoise, 3); gl.uniform1i(W.p.u.uPass, 1); gl.uniform3fv(W.p.u.uCast, W.across.flat());
-  gl.bindVertexArray(W.vao); gl.drawElements(gl.TRIANGLES, M.n, W.kind, 0);
+  gl.bindVertexArray(W.vao); gl.drawElements(gl.TRIANGLES, M.cast, W.kind, 0);
   gl.disable(gl.DEPTH_TEST);
 }
 // and the scene is told of it: where its middle is, and how far round that its shade is drawn, 0 where there is none to be seen; and the light that is thrown by
@@ -16927,7 +17101,7 @@ WONDERS.ocean = span => {
       const path = [];
       for (let i = 1; i < way.length; i++) for (let k = i === 1 ? 0 : 1; k <= 5; k++) path.push(curveAt(way, i - 1, k / 5));
       const rows = path.map((q, i) => { const a = path[Math.max(i - 1, 0)], b = path[Math.min(i + 1, path.length - 1)], dx = b[0] - a[0], dz = b[2] - a[2], l = Math.hypot(dx, dz) || 1; return ring(q, null, [-dz / l, dx / l], q[3], q[4], 26); });
-      M.sheet(rows, { closed: true, back: hand > 0 });
+      M.sheet(rows, { closed: true, back: hand < 0 });
       // the needle, and the stump of what stood beyond it
       for (const [x, y, high, a, lean, n] of [[49, -5 + any[0] * 3, 25 + 4 * any[1], 6.4, .06 * any[2], 16], [63, 1 + 4 * any[3], 5.5, 4.6, .1, 12]]) {
         const up = Array.from({ length: 13 }, (_, k) => { const s = k / 12, z = lerp(-12, high, s), w = a * (1 - .5 * smooth(.35, 1, s)) * (s > .95 ? .72 : 1); return ring([x * size + lean * z, y + lean * z * .5, z], null, [-1, .001], w, w * 1.15, n, .42); });
@@ -17154,31 +17328,735 @@ WONDERS.molten = span => {
 };
 const basalt = k => mix3(linear(hex('#4e4d52')), linear(hex('#3a3536')), k);
 
+// ---- the old tree
+//
+// It has stood there longer than anything about it, and is taller than any hill near. One of its roots comes out of the grass on the side of the signal, as broad as a cart, goes up to
+// the trunk, round it once and a little more, and into the fork, where the limbs part and leaf mould has made a floor. Lightning has had one side of it: there a great bough goes out bare
+// from under the leaves and is broken off over nothing, and the rest of it lies in the grass below. So one goes up on foot, out along that, and off. Its places are in degrees round from
+// the signal, metres out from the middle of the trunk, and metres up.
+const OAK = {
+  from: 75, round: 400, bough: 262, fork: 24.4,   // where the great root meets the trunk, and how far round it goes up; which way the bare bough goes; how high the floor of the fork is
+  roots: [[75, 1, 0], [122, .8, 21], [168, .95, 25], [214, .7, 17], [262, 1, 27], [312, .8, 19], [8, .9, 23]],   // which way they go, how far each makes the trunk stand out over it, and how far it goes
+  limbs: [
+    [[58, 2, 19, 3.1], [58, 6, 26.5, 2.7], [66, 8.5, 34, 2.2], [78, 7.5, 44, 1.5], [70, 7, 54, .5]],
+    [[180, 2, 19, 3], [180, 7, 27, 2.6], [168, 13.5, 34, 2], [146, 20, 39.5, 1.4], [132, 29, 42, .5]],
+    [[64, 8, 32.5, 2], [76, 14, 36, 1.7], [86, 23, 38, 1.3], [92, 33, 36, .9], [98, 42, 29, .35]],
+    [[316, 2, 19, 3], [316, 7, 27, 2.4], [310, 11.5, 34.5, 1.9], [302, 14, 42, 1.2], [300, 12, 50, .4]],
+    [[8, 2, 19, 3], [8, 7, 27, 2.6], [5, 15, 33, 2], [12, 24, 37, 1.3], [14, 34, 34, .7], [20, 41, 27, .3]],
+  ],
+  // its crown: masses of leaves, each half so wide and half so tall
+  crown: [
+    [60, 5, 54, 10.5, 6.5], [140, 13, 50.5, 10.5, 6], [20, 15, 48.5, 10.5, 5.5], [300, 12, 49, 9.5, 5.5], [220, 14, 47, 8, 4.8],
+    [90, 25, 45, 11.5, 5.8], [130, 27, 42, 10.5, 5.5], [55, 27, 43, 10, 5.5], [15, 28, 40, 9.5, 5], [335, 26, 42.5, 9.5, 5], [175, 26, 40, 9.5, 5], [306, 24, 40, 7.5, 4], [212, 25, 38, 7, 4],
+    [95, 38, 36, 9, 5], [68, 37, 33, 8.5, 4.6], [120, 39, 32, 8.5, 4.6], [35, 36, 32, 8.5, 4.4], [4, 37, 30, 7.5, 4.2], [342, 34, 32.5, 7, 4], [155, 37, 31, 8, 4.4], [190, 32, 31, 6, 3.8],
+    [102, 45, 27, 6, 4], [60, 43.5, 25.5, 6, 3.6], [134, 44, 24.5, 5.5, 3.6], [22, 42.5, 25, 5.5, 3.4],
+  ],
+};
+WONDERS.temperate = span => {
+  const hand = span(0, 1) < .5 ? -1 : 1, any = Array.from({ length: 60 }, () => span(-1, 1)), DEG = Math.PI / 180, own = Math.floor(span(0, 1e6)), turned = span(0, 360), turns = span(0, 1);
+  const at = (a, r, z = 0, ...more) => [r * Math.cos(a * DEG), r * Math.sin(a * DEG), z, ...more], apart = (a, b) => Math.abs(((a - b) % 360 + 540) % 360 - 180);
+  let wob = () => 0, base = 0;
+  // the trunk: how thick it is at a height, how far it leans from its foot, and how it stands out in ridges over its roots and under its limbs
+  const thick = rowOf(lineOf([[-6, 11.5], [-2, 9.4], [1, 7.7], [4, 6.6], [8, 5.8], [13, 5.3], [18, 5.4], [21.5, 6], [24, 7], [26, 7.7]]), -8, 30), leans = z => { const k = (Math.max(z, 0) / 25) ** 2; return [(.6 + .5 * any[0]) * k, 2.6 * k]; };
+  const ridges = (g, z) => {
+    let f = .03 * Math.sin(g * .157 + z * .3) + .02 * Math.sin(g * .297 - z * .45);
+    if (z < 15) for (const [a, m, far] of OAK.roots) f += .34 * m * Math.exp(-((apart(g, a - 1.6 * z) / 15) ** 2)) * smooth(far ? 15 : 6, 0, z);   // (the great one lies against it)
+    if (z > 12) for (const L of OAK.limbs) if (L[0][2] < 25) f += .2 * Math.exp(-((apart(g, L[0][0]) / 17) ** 2)) * smooth(12, 24, z);
+    return f;
+  };
+  // a line through some places, bending as it goes, so many steps from one to the next
+  const through = (keys, n) => { const out = []; for (let i = 0; i < keys.length - 1; i++) for (let k = 0; k < n; k++) out.push(curveAt(keys, i, k / n)); out.push(keys[keys.length - 1]); return out; };
+  const masses = OAK.crown.map(([a, r, z, w, c], i) => { const [x, y] = at(a + 3 * any[i], r); return { a, x, y, z: z + .8 * any[59 - i], w, c }; });
+  const Q_ = () => planet.wonder, w_ = () => breeze() / 9;
+  const T = {
+    what: 'tree', sign: 'T the old tree', high: 58, r: 62, ways: 10, tries: 88, shows: 1.6, near: [130, 235], hand, faces: 0, heap: true, free: true,
+    // on low and fairly level ground, out of the water, with nothing higher close by
+    fit(at, to, q, most) {
+      const side = 5 * (1 - Math.cos(to));
+      if (side >= most) return side;
+      const mid = at(0, 0), hs = [12, 26, 42, 56].map(r => [0, 1, 2, 3, 4, 5, 6, 7].map(k => at(r * Math.cos(k * .785), r * Math.sin(k * .785))));
+      if (mid < 1.6 || Math.min(...hs[0], ...hs[1], ...hs[2]) < .5) return 1e7;
+      const flat = hs.slice(0, 3).flat(), rough = Math.max(...flat) - Math.min(...flat);
+      return side + .6 * rough + .5 * Math.max(Math.max(...hs[3]) - mid - 6, 0) + 1.2 * Math.max(mid + 60 - planet.cloudAlt - 8, 0) + (matAt(q.d) === SNOW ? 12 : 0);
+    },
+    settle(at, Q, w) { wob = w; base = mean([[0, 0], [9, 0], [-9, 0], [0, 9], [0, -9]].map(([x, y]) => at(x, y))) + 1.4; Q.base = base; },
+    // it stands on a rise of its own making, higher over each of its roots
+    land(x, y0, h) {
+      const y = hand * y0, r = Math.hypot(x, y);
+      if (r > 58) return h;
+      const g = Math.atan2(y, x) / DEG;
+      let z = base + .7 - .055 * r + .7 * wob(9, x, y, 1);
+      for (const [a, m, far] of OAK.roots) if (far) z += 1.1 * m * smooth(far + 8, 6, r) * smooth(3, 7, r) * Math.exp(-((apart(g, a) * DEG * r / 2.4) ** 2));
+      return lerp(h, z, smooth(50, 14, r));
+    },
+    // in its shade there is earth and old leaves, and moss about its feet
+    coat(x, y0, z, h, ink) {
+      const y = hand * y0, r = Math.hypot(x, y) + 5 * wob(11, x, y, 2);
+      if (r > 44) return false;
+      const m = smooth(44, 26, r), q = (clamp(z / 30, 0, 1) * 255 | 0) * 3, moss = smooth(-.1, .35, wob(6, x, y, 3) + .35 * smooth(18, 8, r)), mould = [.36, .29, .19];
+      for (let i = 0; i < 3; i++) ink[i] = lerp(lerp(planet.lush[q + i], planet.dry[q + i], .4), lerp(mould[i], [.3, .38, .16][i], moss), .85 * m);
+      ink[3] = m > .5 && moss < .5 ? DRY : GRASS; ink[4] = 0;
+      return true;
+    },
+    keeps(x, y, m) { const a = apart(Math.atan2(hand * y, x) / DEG, OAK.bough), r = Math.hypot(x, y); return r < 40 + m || r < 62 + m && a < 20; },
+    build(M, Q) {
+      const P = (q, ink, o) => M.point(q[0], hand * q[1], base + q[2], ink, o), ground = (x, y) => heightAt(placeOn(Q, x, hand * y)) - base;
+      const bark = linear(hex('#8a7c68')), dead = linear(hex('#a39a8b')), mould = linear(hex('#6d5a3a')), moss = linear(hex('#5f7a33'));
+      // (whatever is round has a lid on either end, though nobody sees them in the wood: lidOf() counts what is gone into and come out of)
+      const ends = (first, last, line, ink) => [first, last].forEach((ring, e) => { if (!ring) return; const c = P(line[e ? line.length - 1 : 0], ink(e), { of: SPIRE, grain: 12, thick: 0 }); ring.forEach((a, k) => { const b = ring[(k + 1) % ring.length]; if (hand > 0 !== !!e) M.face(b, a, c); else M.face(a, b, c); }); });
+      // a round thing along a line of places [x, y, z, how thick]: n points to a ring, the first of them on top; much: how much moss it has, rough: how uneven it is
+      const limb = (line, n, ink, much = .8, rough = .12, foot = 0) => {
+        let u = null, along = 0;
+        const rows = line.map((q, i) => {
+          const a = line[Math.max(i - 1, 0)], b = line[Math.min(i + 1, line.length - 1)], t = norm(sub(b, a));
+          u = sub(u || [0, 0, 1], mul(t, dot(u || [0, 0, 1], t))); u = norm(len(u) < .05 ? cross(t, [1, .2, 0]) : u);
+          const s = cross(t, u);
+          if (i) along += len(sub(q, line[i - 1]));
+          return Array.from({ length: n }, (_, k) => { const g = k / n * 6.2832, r = q[3] * (1 + rough * (1.6 * wob(2.6, q[0] + 3 * k, q[1] + q[2], 5) + .5 * Math.sin(g * 3 + along * .3))); return P([0, 1, 2].map(e => q[e] + r * (u[e] * Math.cos(g) + s[e] * Math.sin(g))), ink(i / (line.length - 1)), { of: SPIRE, grain: 12, along: along + foot, round: g * q[3], thick: much }); });
+        });
+        M.sheet(rows, { closed: true, back: hand > 0 });
+        ends(rows[0], rows[rows.length - 1], line, ink);
+        return rows;
+      };
+      // and one that is a road: broad, and trodden along its top, whose edges are as rim() says
+      const road = (line, rim, top, under, much, broken = false) => {
+        let along = 0;
+        const rows = line.map((q, i) => {
+          const a = line[Math.max(i - 1, 0)], b = line[Math.min(i + 1, line.length - 1)], t = norm(sub(b, a)), u = norm(sub([0, 0, 1], mul(t, t[2]))), s = cross(t, u), w = q[3], k = i / (line.length - 1);
+          if (i) along += len(sub(q, line[i - 1]));
+          const put = (x, z, ink, o) => P([0, 1, 2].map(e => q[e] + w * (s[e] * x + u[e] * z)), ink, { along, round: x * w * 1.2 - z * w, ...o });
+          return [[-1, -.72, -.36, 0, .36, .72, 1].map(x => put(x, rim(Math.abs(x)), top(k, Math.abs(x)), { of: DRY, grain: 13 })),
+            [[1, rim(1)], [1.17, -.22], [1.02, -.72], [.6, -1.06], [0, -1.2], [-.6, -1.06], [-1.02, -.72], [-1.17, -.22], [-1, rim(1)]].map(([x, z], j) => put(x * (1 + (j % 8 ? .14 * wob(2.2, along + x, i * .7 + z * 2, 6) : 0)), z, under(k), { of: SPIRE, grain: 12, thick: much(k) }))];
+        });
+        M.sheet(rows.map(r => r[0]), { back: hand > 0 }); M.sheet(rows.map(r => r[1]), { back: hand > 0 });
+        ends(rows[0].flat(), broken ? null : rows[rows.length - 1].flat(), line, under);
+        return rows;
+      };
+      // the great root: out of the ground, to the trunk, round it and into the fork
+      const keys = [[-79, 49, -1.6, 1.1], [-75, 42, .8, 1.7], [-67, 34, 2.1, 2.2], [-55, 26, 3.5, 2.5], [-38, 19, 5, 2.7], [-17, 13.2, 6.6, 2.7], [0, 0, 7.6, 2.6], [20, 0, 8.6, 2.5], [40, 0, 9.5, 2.5]].map(([a, r, z, w]) => {
+        const [lx, ly] = leans(z), [x, y] = at(a + OAK.from, r || thick(z) + 1.7);
+        return [lx + x, ly + y, r > 20 ? Math.max(z, ground(x, y) + (r > 45 ? -1.6 : .8)) : z, w];
+      }), up = [];
+      for (let i = 0; i < 6; i++) for (let k = 0; k < 5; k++) up.push(curveAt(keys, i, k / 5));
+      for (let g = 0; g <= OAK.round; g += 8) { const z = lerp(7.6, OAK.fork, g / OAK.round), [lx, ly] = leans(z), [x, y] = at(OAK.from + g, thick(z) + 1.7 + 1.2 * smooth(270, 325, g) * smooth(395, 365, g) - 3.4 * smooth(OAK.round - 45, OAK.round, g)); up.push([lx + x, ly + y, z, 2.5]); }
+      up.forEach((q, i) => { q[3] *= 1 + .16 * wob(5, i * 1.8, 0, 9); });   // (in its last turn it goes out round the foot of a limb)
+      const hollow = q => .17 * smooth(.45, .95, q), worn = q => mix3(mould, moss, smooth(.35, .9, q));
+      road(up, hollow, (k, q) => worn(q), () => bark, () => .9);
+      // the trunk, and the floor of the fork. (Where the road comes in over its rim that lies as low as the road does)
+      const rim_ = g => lerp(25.3, lerp(7.6, OAK.fork, (360 + g - OAK.from) / OAK.round) - .6, smooth(54, 26, apart(g, 98)));
+      const N = 42, H = 25, rows = [], [fx, fy] = leans(OAK.fork);
+      for (let i = 0; i <= H; i++) {
+        const z = lerp(-3.4, 25.3, i / H), [lx, ly] = leans(z);
+        rows.push(Array.from({ length: N }, (_, k) => { const g = k / N * 6.2832, r = thick(z) * (1 + ridges(g / DEG, z)) + .3 * wob(3, g * 6, z, 7); return P([lx + r * Math.cos(g), ly + r * Math.sin(g), Math.min(z, rim_(g / DEG))], bark, { of: SPIRE, grain: 12, along: z, round: g * 6.4, thick: .7 }); }));
+      }
+      M.sheet(rows, { closed: true, back: hand > 0 });
+      { const foot = P([0, 0, -3.4], bark); for (let k = 0; k < N; k++) if (hand > 0) M.face(rows[0][(k + 1) % N], rows[0][k], foot); else M.face(rows[0][k], rows[0][(k + 1) % N], foot); }
+      const floor = [[.93, 25.1], [.8, 24.7], [.55, 24.4], [.25, 24.3]].map(([k, z]) => Array.from({ length: 21 }, (_, j) => { const g = j / 21 * 6.2832, r = thick(25) * k * (1 + ridges(g / DEG, 25)); return P([fx + r * Math.cos(g), fy + r * Math.sin(g), k > .7 ? Math.min(z, rim_(g / DEG)) : z], worn(1 - k * .4), { of: DRY, grain: 13, along: r * Math.cos(g), round: r * Math.sin(g) }); })), mid = P([fx, fy, 24.3], moss, { of: DRY, grain: 13 });
+      const rim = Array.from({ length: N }, (_, k) => rows[H][k]);
+      for (let k = 0; k < N; k++) { const l = (k + 1) % N, a = floor[0][k >> 1], b = floor[0][(l >> 1) % 21]; if (hand > 0) { M.face(rim[k], rim[l], b); M.face(rim[k], b, a); } else { M.face(rim[k], b, rim[l]); M.face(rim[k], a, b); } }
+      M.sheet(floor, { closed: true, back: hand > 0 });
+      for (let k = 0; k < 21; k++) if (hand > 0) M.face(floor[3][k], floor[3][(k + 1) % 21], mid); else M.face(floor[3][k], mid, floor[3][(k + 1) % 21]);
+      // its other roots, that go into the ground
+      for (const [i, [a, m, far]] of OAK.roots.entries()) if (far) {
+        const q = [[3, 5.5], [7.2, 4], [11, 2.4], [far * .7, .9], [far, -.3], [far + 4, -1.6]].map(([r, z], k) => { const [x, y] = at(a + 9 * any[20 + i] * smooth(6, far, r), r); return [x, y, k < 2 ? z : ground(x, y) + z * .5 - .3, 1.9 * m * (1 - .75 * smooth(4, far + 4, r))]; });
+        limb(through(q, 4), 9, () => bark, 1);
+      }
+      // the limbs, and from the nearest of them a branch to each mass of leaves
+      const lines = OAK.limbs.map((L, i) => through(L.map(([a, r, z, w], k) => { const [x, y] = at(a, r), much = k > 1 ? 1 : 0; return [x + fx + 1.1 * much * any[24 + i * 5 + k], y + fy + 1.1 * much * any[(29 + i * 5 + k) % 60], z, w]; }), 4));
+      for (const L of lines) limb(L, 10, () => bark, .8, .14);
+      for (const c of masses) {
+        let best = null;
+        for (const L of lines) L.forEach((q, i) => { if (i < 5 || q[2] > c.z - .5) return; const m = Math.hypot(q[0] - c.x, q[1] - c.y, (q[2] - c.z) * 1.3); if (!best || m < best.m) best = { m, q }; });
+        if (!best || best.m < 3) continue;
+        const { q } = best, w = Math.min(q[3] * .62, .25 + .035 * best.m), mid = [lerp(q[0], c.x, .5) + .09 * best.m * any[Math.abs(c.a) % 60], lerp(q[1], c.y, .5), lerp(q[2], c.z, .42) + .06 * best.m, w * .7];
+        limb(through([[q[0], q[1], q[2], w], mid, [c.x, c.y, c.z, .16]], 4), 6, () => bark, .5);
+      }
+      // the bare bough: moss as far as the leaves go, and past them grey and weathered, with what is left of its branches; and at its end the splinters
+      const [bx, by] = leans(24), dir = OAK.bough * DEG, out_ = (r, s, z, w) => [bx + r * Math.cos(dir) - s * Math.sin(dir), by + r * Math.sin(dir) + s * Math.cos(dir), z, w];
+      const bare = through([out_(1, 0, 23.9, 2.3), out_(5, .1, 24.8, 2.35), out_(10.5, .9, 27, 2.15), out_(17, -1.1, 30.4, 1.95), out_(23, -1.3, 32.6, 1.8), out_(29.5, 1.1, 33.6, 1.6), out_(36, 1.9, 34.2, 1.45), out_(43, .2, 36, 1.25)], 4), round = q => -.2 * q * q;
+      const rows_ = road(bare, round, (k, q) => mix3(mix3(mould, moss, smooth(.1, .8, q)), dead, smooth(.42, .66, k)), k => mix3(bark, dead, smooth(.42, .66, k)), k => .9 * smooth(.66, .42, k), true);
+      const last = bare[bare.length - 1], before = bare[bare.length - 2], on = norm(sub(last, before)), ring = rows_[rows_.length - 1].flat(), heart = P([0, 1, 2].map(e => last[e] - on[e] * .8 - (e === 2 ? .7 : 0)), mul(dead, .35), { of: SPIRE, grain: 12, thick: 0 });
+      ring.forEach((a, k) => { const b = ring[(k + 1) % ring.length], p = M.at[a], q = M.at[b], long = .25 + 2.6 * lot(own, k) ** 3, tip = M.point((p.x + q.x) / 2 + on[0] * long, (p.y + q.y) / 2 + hand * on[1] * long, (p.z + q.z) / 2 + on[2] * long, dead, { of: SPIRE, grain: 12, thick: 0, along: long, round: k * .4 }); if (hand > 0) { M.face(a, b, heart); M.face(a, b, tip, true); M.face(a, tip, heart, true); M.face(tip, b, heart, true); } else { M.face(b, a, heart); M.face(a, tip, b, true); M.face(a, heart, tip, true); M.face(tip, heart, b, true); } });   // (the splinters are in nobody's way)
+      for (const [k, a, long, w] of [[.5, 70, 4.2, .55], [.62, -62, 6.5, .6], [.72, 48, 2.6, .42], [.83, -75, 3.4, .4]]) {
+        const q = bare[Math.round(k * (bare.length - 1))], g = (OAK.bough + a + 14 * any[Math.round(k * 50)]) * DEG, to = (r, s = 0) => [q[0] + r * Math.cos(g) - s * Math.sin(g), q[1] + r * Math.sin(g) + s * Math.cos(g), q[2] - .7 + .3 * r + .3 * s];
+        limb([[...to(0), w], [...to(long * .45, .1 * long), w * .85], [...to(long * .7, -.04 * long), w * .72], [...to(long, .06 * long), w * .5], [...to(long + .1, .06 * long), .05]], 6, () => dead, 0, .3);
+      }
+      // and what fell, where it fell
+      const lies = [[40, -7, 1.35], [45, -4, 1.3], [50, -2.4, 1.15], [55, .6, .95], [59, 1.4, .6]].map(([r, s, w]) => { const q = out_(r, s, 0, w); q[2] = ground(q[0], q[1]) + w * .55; return q; });
+      limb(through(lies, 3), 9, () => mul(dead, .8), .7);
+      { const q = lies[1], g = dir + 1.1; limb([[q[0], q[1], q[2], .5], [q[0] + 3 * Math.cos(g), q[1] + 3 * Math.sin(g), q[2] + 1.6, .36], [q[0] + 5 * Math.cos(g), q[1] + 5 * Math.sin(g), q[2] + 3.4, .1]], 6, () => mul(dead, .8), .3); }
+      const paths = [roadOf(up.map(q => [q[0], hand * q[1], base + q[2], q[3]]), hollow), roadOf(bare.map(q => [q[0], hand * q[1], base + q[2], q[3]]), round)];
+      T.tops = (x, y, h) => {
+        let best = null;
+        for (const f of paths) { const z = f(x, y, h); if (z !== null && (best === null || z > best)) best = z; }
+        const r = Math.hypot(x - fx, hand * y - fy);
+        if (r < 5.6) { const z = base + 24.3 + .9 * smooth(2, 6.4, r); if (z <= h + .8 && (best === null || z > best)) best = z; }
+        return best;
+      };
+      T.up = up; T.bare = bare;
+      leavesOf(M, P, masses, wob, { hand, base, turned, turns, own });
+    },
+    // (its crown is of leaves and no sides: from how high to how high it is, for the ship and the kite)
+    solid(x, y0) {
+      const y = hand * y0;
+      let lo = 1e9, hi = -1e9;
+      for (const c of masses) { const k = 1 - ((x - c.x) ** 2 + (y - c.y) ** 2) / (c.w * c.w * .7); if (k > 0) { const h = c.c * .84 * Math.sqrt(k); lo = Math.min(lo, base + c.z - h); hi = Math.max(hi, base + c.z + h); } }
+      return hi > lo ? [lo, hi] : null;
+    },
+    under: (x, y, h) => (h > base + 40 ? GRASS : DRY),
+    // The way the lights go: somebody slides down the great root, from the fork round the trunk and out into the grass
+    run(Q) {
+      const run = [], line = T.up.slice(2, -2).reverse().map(([x, y, z]) => [x, hand * y, z]);
+      let i = 0, on = 0, v = 4;
+      for (let t = 0; t < 30 && i < line.length - 1; t += .1) {
+        const a = line[i], b = line[i + 1], k = on / Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+        run.push({ d: placeOn(Q, lerp(a[0], b[0], k), lerp(a[1], b[1], k)), h: base + lerp(a[2], b[2], k), t });
+        const l = Math.hypot(b[0] - a[0], b[1] - a[1]), fall = (a[2] - b[2]) / Math.hypot(l, a[2] - b[2]);
+        v += (11.9 * (fall - .09) + 1.2 * smooth(9, 5, v) - .00435 * v * v) * .1; on += v * .1;
+        while (i < line.length - 1) { const q = line[i], n = line[i + 1], long = Math.hypot(n[0] - q[0], n[1] - q[1], n[2] - q[2]); if (on < long) break; on -= long; i++; }
+      }
+      return run;
+    },
+    // Whoever goes off the end of the bare bough has the kite open over him before he has fallen far, and it stays open till he takes it in hand; and the birds that sat about there go up
+    step(dt, at, Q) {
+      const [x, y0, z] = liesOn(Q, mul(me.dir, planet.R + me.h)), y = hand * y0, dir = OAK.bough * DEG, out_ = x * Math.cos(dir) + y * Math.sin(dir), off = Math.abs(y * Math.cos(dir) - x * Math.sin(dir)), s = me.slide;
+      if (mode !== 'walk' || me.hang || me.mount) return;
+      if (out_ > 26 && off < 5 && z > base + 30) { if (!(time - T.birds < 40 && time >= T.birds)) { T.birds = time; T.wings = true; } if (z < base + 40 && (s ? s.on : me.vr === 0)) T.stood = time; }
+      if (T.stood !== undefined && time - T.stood > .3 && time - T.stood < 1.6 && out_ > 36 && !kite.open && (s ? !s.on : me.vr < 0) && me.h > floorAt(me.dir) + 9) { T.stood = undefined; opensKite(); me.slide.blown = true; }
+      if (s && s.blown && held(' ')) s.blown = false;
+    },
+    // the wind comes up all round the crown
+    air([x, y, z]) { const r = Math.hypot(x, y), h = z - base; return 6.6 * smooth(70, 56, r) * lerp(.4, 1, smooth(16, 32, r)) * smooth(9, 18, h) * smooth(100, 80, h); },
+    // What is heard: the wind in all those leaves, as the sea is heard; the limbs, that groan now and then, and more under whoever goes out on the bare one; and by day the birds that live there
+    voice(out) { return { leaves: bandOf('trees', out, { type: 'lowpass', hz: 2200, q: 0, slow: .86 }), low: bandOf('wind', out, { type: 'lowpass', hz: 260, q: 0, slow: .7 }), groans: time + 3 + 6 * Math.random(), sings: time + 1 }; },
+    sounds(V, [x, y0, z], Q, t) {
+      const y = hand * y0, r = Math.hypot(x, y), h = z - base, far = Math.hypot(Math.max(r - 26, 0), h - 38), w = breeze() / 9, gust = .6 + .4 * Math.sin(time * .37) * Math.sin(time * .21 + 1), day = dot(Q.d, sunDir());
+      V.leaves.set((.5 + 2.2 * w) * gust * 1.5 / (1 + (far / 34) ** 2), 1300 + 2600 * smooth(60, 10, far), t, .4);
+      V.low.set(1.6 * w * gust * smooth(46, 14, Math.hypot(r, h - 20)), 180 + 160 * w, t, .5);
+      const out_ = T.stood !== undefined && time - T.stood < .5;
+      if (time > V.groans || V.groans - time > 30) { V.groans = time + (out_ ? 1.6 : 7) + (out_ ? 2 : 14) * Math.random(); if (r < 60 && h < 60) play('creak', (out_ ? .42 : .22 + .2 * w) / (1 + (r / 30) ** 2), { rate: (out_ ? .72 : .42) + .16 * Math.random(), hz: 1500, side: Math.random() - .5 }); }
+      if (time > V.sings || V.sings - time > 30) {
+        const much = smooth(-.12, .12, day) * lerp(1, .45, smooth(.3, .8, day)) * (rains() ? 1 - shower.now : 1);
+        V.sings = time + (1.2 + 5 * Math.random()) / Math.max(much, .15);
+        const c = masses[Math.floor(Math.random() * masses.length)], p = mul(placeOn(Q, c.x, hand * c.y), planet.R + base + c.z), m = len(sub(p, cam.pos));
+        if (Math.random() < much && m < 150) birdSays(Math.floor(Math.random() * 5), .09 / (1 + (m / 34) ** 2), t, placed(p, .8));
+      }
+      if (T.wings) { T.wings = false; for (let i = 0; i < 4; i++) play('wings', .3, { at: t + .12 * i, rate: 1.25 + .3 * Math.random(), side: Math.random() - .5 }); }
+    },
+    // What is to be seen of all that: the birds, a few about the top of it and the rest when they go up; leaves that come down, one now and then; and by night the glow-worms in it, some
+    // hundred of them, that light up together, in a wave that goes through the whole crown
+    flecks(t) {
+      const out = [], up = dot(Q_().d, sunDir()), day = smooth(-.1, .08, up), since = T.birds === undefined ? 1e9 : t - T.birds, put = (x, y, z, ...more) => out.push([x, hand * y, base + z, ...more]);
+      if (day > 0) for (let i = 0; i < 26; i++) {
+        const a = i * .618034 % 1, b = i * .754878 % 1, c = i * .56984 % 1, few = i < 5, age = since - .05 * i - .5 * b;
+        const beat = '^-v-'[Math.floor(t * (7 + 3 * c) + i) % 4];
+        if (few) { const g = t * (.14 + .1 * a) * (i % 2 ? 1 : -1) + i * 1.7, r = 16 + 24 * b; put(r * Math.cos(g), r * Math.sin(g), 62 + 9 * c + 2 * Math.sin(t * .4 + i), day, (t * .3 + b * 5) % 3 < 1.4 ? beat : '-', [.06, .06, .07]); continue; }
+        if (age < 0 || age > 17) continue;
+        const go = smooth(0, 3, age), g = OAK.bough * DEG + (a - .5) * 1.1 * (1 - go * .3) + (i % 3 ? 1 : -1) * (.05 + .42 * age) * go, r = lerp(22 + 9 * b, 40 + 22 * c, go) * lerp(1, .45, smooth(11, 17, age));
+        put(r * Math.cos(g), r * Math.sin(g), 34 + 7 * b + 20 * (.5 + .8 * c) * smooth(0, 5, age) - 14 * smooth(11, 17, age), day * smooth(17, 15, age), beat, [.06, .06, .07]);
+      }
+      for (let i = 0; i < 11; i++) {
+        const a = i * .618034 % 1, b = i * .754878 % 1, secs = 15 + 9 * b, turn = t / secs + a * 9, s = turn % 1, n = Math.floor(turn), g = (lot(own + i, n) * 6.283), r = 5 + 34 * Math.sqrt(lot(own + i, n + 50)), z = lerp(24 + 8 * b, .4, s);
+        put(r * Math.cos(g) + 3 * s * (1 + w_()) + .9 * Math.sin(t * 1.9 + i), r * Math.sin(g) + .7 * Math.cos(t * 1.4 + i * 2), z, smooth(0, .05, s) * (.3 + .7 * day), Math.sin(t * 2.6 + i) > 0 ? ',' : "'", mul([.78, .52, .2], .25 + .75 * day));
+      }
+      const night = smooth(.02, -.12, up);
+      if (night > 0) for (let i = 0; i < 260; i++) {
+        const c = masses[i % masses.length], a = lot(own + i, 81) * 6.283, s = lot(own + i, 82) * 1.7 - .8, k = Math.sqrt(1 - Math.min(s * s, 1)), x = c.x + (c.w + 2.4) * k * Math.cos(a), y = c.y + (c.w + 2.4) * k * Math.sin(a), z = c.z + (c.c + 2) * s, beat = (t / 3.1 + (x * .6 + y - z * .5) / 95 + .1 * lot(own + i, 83)) % 1;
+        const lit = smooth(0, .07, beat) * smooth(.46, .16, beat);
+        put(x + .5 * Math.sin(t * .5 + i), y + .5 * Math.cos(t * .4 + i), z, night * (.22 + .78 * lit), lit > .5 ? '*' : '.', mul([1, .92, .42], .35 + .65 * lit));
+      }
+      return out;
+    },
+  };
+  return T;
+};
+// The leaves: the dark in the middle of each mass, and all over it sprays, some lying along it and some standing out, those that look out into the day pale and those that look at the next mass dark.
+// One side of the tree has begun to turn
+function leavesOf(M, P, masses, wob, { hand, base, turned, turns, own }) {
+  const green = linear(hex('#6b8a3c')), old = linear(hex('#b3843a')), dark = linear(hex('#3a4f26'));
+  masses.forEach((c, m) => {
+    const w = c.w * .74, h = c.c * .74, core = Array.from({ length: 7 }, (_, i) => { const p = (i / 6 - .5) * Math.PI; return Array.from({ length: 10 }, (_, k) => { const g = k / 10 * 6.2832, r = 1 + .16 * wob(3, m * 9 + Math.cos(g) * 4, Math.sin(g) * 4 + i, 8); return P([c.x + w * r * Math.cos(p) * Math.cos(g), c.y + w * r * Math.cos(p) * Math.sin(g), c.z + h * r * Math.sin(p)], dark, { of: TREE, grain: 19, thick: .12 }); }); });
+    M.sheet(core, { closed: true, back: hand > 0, light: true });
+    M.lot([c.x, hand * c.y, base + c.z], c.w * 1.1 + 3);
+    const n = Math.round(.21 * 4.19 * (c.w * c.w + 2 * c.w * c.c)), gone = turns < .75 ? smooth(70, 20, Math.abs(((c.a - turned) % 360 + 540) % 360 - 180)) : 0;
+    for (let i = 0; i < n; i++) {
+      const L = k => lot(own + m * 1000 + i, k), s = 1 - 2 * (i + .5) / n, g = i * 2.39996 + m, k = Math.sqrt(1 - s * s), far = .9 + .2 * L(1), nx = k * Math.cos(g), ny = k * Math.sin(g), x = c.x + c.w * nx * far, y = c.y + c.w * ny * far, z = c.z + c.c * s * far;
+      if (s < -.35 && L(2) < .45) continue;
+      let open = 9;
+      for (const o of masses) if (o !== c) open = Math.min(open, ((x - o.x) / o.w) ** 2 + ((y - o.y) / o.w) ** 2 + ((z - o.z) / o.c) ** 2);
+      if (open < .68) continue;
+      const f = norm([nx / c.w, ny / c.w, s / c.c]), side = norm(cross(f, [.31, .17, .94])), other = cross(f, side), t = L(3) * 6.2832, lift = .12 + .7 * L(4) ** 1.4, along = norm(add(add(mul(side, Math.cos(t) * (1 - lift)), mul(other, Math.sin(t) * (1 - lift))), add(mul(f, lift), [0, 0, -.22])));
+      const b0 = norm(cross(along, f)), b1 = cross(along, b0), roll = (L(5) - .5) * 1.9, b = add(mul(b0, Math.cos(roll)), mul(b1, Math.sin(roll))), long = 1.45 + .75 * L(6), wide = 1.05 + .45 * L(7);
+      const tone = .82 + .36 * L(8), ink = mix3(green, old, clamp(gone * 1.25 - .5 * L(9), 0, 1)), n_ = norm(add(f, [0, 0, .3]));
+      M.spray([x, hand * y, base + z], [along[0] * long, hand * along[1] * long, along[2] * long], [b[0] * wide, hand * b[1] * wide, b[2] * wide], [n_[0], hand * n_[1], n_[2]], mul(ink, tone), clamp(.16 + .5 * smooth(.68, 1.6, open) + .34 * smooth(-.7, .7, s), 0, 1));
+    }
+  });
+}
+
+// ---- the hand
+//
+// A forearm comes up out of the sand, and at the end of it lies an open hand, palm up, as if somebody down there had held it out once and gone to sleep over it. It is of the stone of the
+// place, in beds, and older than anything that walks here. The wrist is the highest of it but for two of the fingers. One runs up the arm from behind, and slides: past the ball of the thumb
+// into the hollow of the palm and out along a finger, which the wind has worn hollow, each otherwise bent up at its end; and off that. The third is broken, and its end lies in the sand. The
+// wind blows in from before it and sings between them, and goes up there, so that a kite comes round again to the wrist.
+//
+// It is made of round bones that run into one another, and one skin is laid over all of them (skinOf()). x goes along it from the arm to the fingers, y to the side of the thumb.
+const PALM = {
+  size: 1.12, held: 12,   // (held: how high over the sand)
+  // the four fingers: where each begins, which way it goes, degrees; how steeply each of its three joints rises and how long it is; how thick it is at each end of those
+  fingers: [
+    { at: [17, 10.6, 9.6], way: 17, rise: [-6, -2, 13], long: [18.5, 13, 9.5], thick: [4.7, 4.2, 3.8, 3] },
+    { at: [19, 2.4, 9.8], way: 4, rise: [2, 32, 66], long: [19, 14.5, 11.5], thick: [4.8, 4.3, 3.9, 3.1] },
+    { at: [17.4, -6, 10], way: -11, rise: [7, 34], long: [17.5, 9.5], thick: [4.6, 4.2, 3.9] },
+    { at: [13.4, -13.6, 11], way: -27, rise: [22, 50, 76], long: [15, 12, 10], thick: [3.9, 3.5, 3.1, 2.4] },
+  ],
+  // the thumb, the ball of it and the heel of the hand, and the wrist and the arm: from, to, how thick at either end
+  rest: [
+    [[-14, 10, 21.5], [1, 20, 16.5], 7.4, 5.8], [[1, 20, 16.5], [11, 30, 19], 5.2, 4.6], [[11, 30, 19], [19, 36.5, 25], 4.5, 3.1], [[-13, -9.5, 20.5], [6, -13.8, 12.6], 7.2, 5.4],
+    ...[-3.6, 3.6].flatMap(y => [[[-19, y, 25], [-29, y, 28], 5.8, 5.3], [[-29, y, 28], [-41, y, 24.6], 5.3, 6.3], [[-41, y, 24.6], [-85, y * 1.6, -18], 6.3, 10]]),
+  ],
+  // the lines of the palm, as [x, y] along each
+  lines: [[[12, 10], [4, 7], [-4, 5], [-11, 4], [-17, 3.4]], [[12, 9], [5, 3.5], [-2, -2.5], [-8, -7]], [[15, -16], [9, -10], [9.5, -3], [14, 4.5]]],
+};
+WONDERS.arid = span => {
+  const hand = span(0, 1) < .5 ? -1 : 1, S_ = PALM.size * span(.97, 1.05), any = Array.from({ length: 30 }, () => span(-1, 1)), DEG = Math.PI / 180;
+  let wob = () => 0, base = 0, lift = 0;   // (lift: how high its own nought is, that of all the numbers above)
+  // Its bones, in plain numbers: from, how far to, how thick at either end; the gutters along the fingers after them; and of every finger where its joints are and which way is up there
+  const bones = [], worn = [], ways = [];
+  const bone = (a, b, r0, r1, to = bones) => to.push([...a, ...sub(b, a), 1 / dot(sub(b, a), sub(b, a)), r0, r1 - r0]);
+  PALM.fingers.forEach((f, i) => {
+    let p = f.at;
+    const way = (f.way + 1.5 * any[i]) * DEG, path = [];
+    f.long.forEach((l, j) => {
+      const up = (f.rise[j] + 2 * any[4 + i * 3 + j]) * DEG, q = add(p, mul([Math.cos(up) * Math.cos(way), Math.cos(up) * Math.sin(way), Math.sin(up)], l)), n = [-Math.sin(up) * Math.cos(way), -Math.sin(up) * Math.sin(way), Math.cos(up)];
+      bone(p, q, f.thick[j], f.thick[j + 1]); bone(add(p, mul(n, f.thick[j] * (j ? 1.27 : 1.4))), add(q, mul(n, f.thick[j + 1] * 1.27)), f.thick[j] * (j ? .62 : .75), f.thick[j + 1] * .62, worn);
+      if (!j) path.push([...p, f.thick[0], n]);
+      path.push([...q, f.thick[j + 1], n]); p = q;
+    });
+    ways.push(path);
+    bone([2, f.at[1] * .4, 21.2], [f.at[0], f.at[1], f.at[2] + f.thick[0] * 1.4], 4.8, f.thick[0] * .75, worn);   // (and from the palm into it)
+    bone([-19, f.at[1] * .55, 25], f.at, 5.2, f.thick[0] + .5);   // (what carries it through the palm, from the wrist)
+  });
+  for (const [a, b, r0, r1] of PALM.rest) bone(a, b, r0, r1);
+  bone([-33, .4, 34.4], [-20, 1, 33.6], 3, 3.4, worn); bone([-20, 1, 33.6], [-9, 2.4, 28.6], 3.4, 4, worn);   // (and over the wrist, down to the palm)
+  // the end of the third, where it fell
+  { const y = -16 + 3 * any[20], z = -PALM.held + 1.4, a = [57, y, z + .5], b = [67, y - 4 + 2 * any[21], z], c = [73.5, y - 4.5 + 2 * any[21], z - .6]; bone(a, b, 3.9, 3.4); bone(b, c, 3.4, 2.3); }
+  const parts = [...bones, ...worn], N = bones.length, stump = ways[2][2], third = PALM.fingers[2].way * DEG;
+  const off = (b, x, y, z) => { const u = x - b[0], v = y - b[1], w = z - b[2]; let t = (u * b[3] + v * b[4] + w * b[5]) * b[6]; t = t < 0 ? 0 : t > 1 ? 1 : t; const a = u - b[3] * t, c = v - b[4] * t, d = w - b[5] * t; return Math.sqrt(a * a + c * c + d * d) - b[7] - b[8] * t; };
+  // Which of them there is anything of within m metres of a place, and how far that is from the skin, less than 0 inside: the nearer of two bones, run into one another over 3.4 m; then the
+  // hollow of the palm and the gutters are taken out of that
+  const away = new Float64Array(parts.length), some = (x, y, z, m) => { let least = 1e9; for (let i = 0; i < parts.length; i++) { away[i] = off(parts[i], x, y, z); if (i < N && away[i] < least) least = away[i]; } const out = []; for (let i = 0; i < parts.length; i++) if (away[i] < (i < N ? least + 3.4 + 2 * m : m + 1)) out.push(i); return out; };
+  const far = (x, y, z, list) => {
+    let d = 1e9, i = 0;
+    for (; i < list.length && list[i] < N; i++) { const e = off(parts[list[i]], x, y, z), h = 3.4 - Math.abs(d - e); d = Math.min(d, e); if (h > 0) d -= h * h / 13.6; }
+    if (d > 6) return d;
+    const a = (x - 8) / 24, b = (y - .6 - .1 * x) / 10.8, c = (z - 20.9 - (x < 10 ? .5 * (10 - x) : 0)) / 9, bowl = 9 * (1 - Math.sqrt(a * a + b * b + c * c));
+    { const h = 4 - Math.abs(d - bowl); d = Math.max(d, bowl); if (h > 0) d += h * h / 16; }
+    for (; i < list.length; i++) { const e = -off(parts[list[i]], x, y, z), h = 1.6 - Math.abs(d - e); d = Math.max(d, e); if (h > 0) d += h * h / 6.4; }
+    // (the third is broken across, not straight)
+    if (y < -4 && x > 34 && z > 14) { const n = stump[4], u = x - stump[0], v = y - stump[1], w = z - stump[2]; if (u * u + v * v + w * w < 64) d = Math.max(d, (u * Math.cos(third) + v * Math.sin(third)) * n[2] + w * Math.hypot(n[0], n[1]) + 1.6 + 1.2 * wob(2.3, y * 1.3, z - x, 21)); }
+    return d;
+  };
+  // (kept for whoever stands there: what matters in each square of eight metres)
+  const known = new Map(), about = (x, y, z) => { const k = Math.round(x / 8) * 1e4 + Math.round(y / 8) * 100 + Math.round(z / 8); if (!known.has(k)) known.set(k, some(Math.round(x / 8) * 8, Math.round(y / 8) * 8, Math.round(z / 8) * 8, 9)); return known.get(k); };
+  const T = {
+    what: 'hand', sign: 'W the hand', high: 48, r: 134, ways: 12, tries: 66, shows: 1.6, near: [135, 240], hand, faces: -.5 * hand, free: true, far, some, roads: ways, size: S_,
+    // on open sand, held out toward the signal
+    fit(at, to, q, most) {
+      const side = 9 * (1 - Math.cos(to * hand + .5));
+      if (side >= most) return side;
+      const h = (x, y) => at(x, hand * y), mid = h(0, 0), hs = [];
+      for (const [r, n] of [[24, 6], [48, 9], [74, 12]]) for (let k = 0; k < n; k++) hs.push(h(r * Math.cos(k / n * 6.2832), .75 * r * Math.sin(k / n * 6.2832)));
+      if (matAt(q.d) === LAVA) return 1e7;
+      const m = mean(hs), rough = Math.sqrt(mean(hs.map(v => (v - m) ** 2)));
+      return side + 2.1 * rough + .25 * Math.max(Math.max(...hs) - mid - 5, 0) + .12 * clamp((h(75, 0) + h(60, 20) + h(60, -20)) / 3 - (h(-75, 0) + h(-60, 20) + h(-60, -20)) / 3 + 6, -4, 20) + Math.max(mid + 52 - planet.cloudAlt, 0);
+    },
+    settle(at, Q, w) { wob = w; base = mean([[0, 0], [30, 0], [0, 20], [0, -20], [50, 0], [-40, 0]].map(([x, y]) => at(x, hand * y))) + 3; Q.base = base; lift = base + PALM.held * S_; },
+    // The sand about it lies as the wind has left it: heaped against the arm and along the back of the hand, and blown out under the fingers
+    within: (x, y) => ((x + 14) / 121) ** 2 + (y / 74) ** 2 < 1,
+    land(x0, y0, h) {
+      const x = x0 / S_, y = hand * y0 / S_, m = Math.hypot((x0 + 14) / 121, y0 / 74);
+      if (m > 1) return h;
+      const heap = 11 * Math.exp(-(((x + 90) / 20) ** 2 + (y / 22) ** 2)) + 3.4 * Math.exp(-(((x + 20) / 30) ** 2 + ((y + 22) / 13) ** 2)), blown = 2.4 * Math.exp(-(((x - 14) / 34) ** 2 + (y / 26) ** 2));
+      const z = base + heap - blown + 2.6 * (1 - Math.abs(wob(23, x0 + .5 * y0, 1.7 * y0 - .4 * x0, 1))) ** 2 - 1.5 + .5 * wob(9, x0 + .4 * y0, y0, 2);   // (in dunes, with their crests across the wind)
+      return lerp(h, z, smooth(1, .7, m + .06 * wob(18, x0, y0, 3)));
+    },
+    coat(x0, y0, z, h, ink) {
+      const m = Math.hypot((x0 + 14) / 121, y0 / 74) + .16 * wob(24, x0, y0, 3) + .07 * wob(7, x0, y0, 5);
+      if (m > .97) return false;
+      // (it thins out toward its edge, over the ground that was there)
+      const sand = hex(planet.K.ramp[1][1]), pale = hex(planet.K.ramp[0][1]), k = clamp(.3 + .5 * wob(14, x0, y0 + .5 * x0, 4), 0, 1), on = smooth(.95, .5, m), q = (clamp(z / 30, 0, 1) * 255 | 0) * 3;
+      for (let i = 0; i < 3; i++) ink[i] = lerp(lerp(planet.lush[q + i], planet.dry[q + i], .5), lerp(sand[i], pale[i], .8 * k), on);
+      ink[3] = on > .4 ? SAND : DRY; ink[4] = 0;
+      return true;
+    },
+    keeps(x, y, m) { return ((x + 12) / 110) ** 2 + (y / 62) ** 2 < (1 + m / 80) ** 2; },
+    // how high it is at x, y under somebody whose feet are at h: straight down from there to the skin, where that faces up (beside him it bears nobody)
+    tops(x0, y0, h) {
+      const x = x0 / S_, y = hand * y0 / S_;
+      let z = Math.min((h + .8 - lift) / S_, 48);
+      if (x < -100 || x > 66 || y < -46 || y > 42 || z < -17) return null;
+      let d = far(x, y, z, about(x, y, z));
+      if (d < 0) return null;
+      for (let i = 0; i < 40 && z > -20; i++) { if (d < .012) return far(x, y, z + .3, about(x, y, z)) - d > .09 ? lift + z * S_ : null; z -= Math.max(d * .92, .01); d = far(x, y, z, about(x, y, z)); }
+      return null;
+    },
+    under(x0, y0, h) { const x = x0 / S_, y = hand * y0 / S_; if (x < -33) return ROCK; if (T.lies(x, y, (h - lift) / S_) > .4) return SAND; for (let i = N; i < parts.length; i++) if (off(parts[i], x, y, (h - lift) / S_) < 1.6) return SAND; return ROCK; },
+    // how much sand lies on it there: in the hollow of the palm and in the gutters
+    lies(x, y, z) { const bowl = 1 - Math.hypot((x - 7) / 17, (y - .6 - .1 * x) / 8.5); let g = smooth(.05, .45, bowl) * (z < 25 - .5 * x ? 1 : 0); for (let i = N; i < parts.length; i++) { const d = off(parts[i], x, y, z); if (d < .5) g = Math.max(g, .8 * smooth(.5, -.4, d)); } return g; },
+    // The way the lights go: from the wrist through the palm and out along the first finger, and off the end of it
+    run(Q) {
+      const run = [], way = [[-29, .4], [-20, 1], [-9, 2.4], [1, 5], [9, 7.9], ...ways[0].map(q => [q[0], q[1]])], h = .05, G = 11.9;
+      let i = 0, on = 0, v = 5, z = T.tops(way[0][0] * S_, hand * way[0][1] * S_, lift + 60);
+      if (z === null) return run;
+      let p = null, fly = null;
+      for (let t = 0, n = 0; t < 20; t += h, n++) {
+        if (!fly) {
+          const a = way[i], b = way[i + 1], long = Math.hypot(b[0] - a[0], b[1] - a[1]) * S_, k = on / long, x = lerp(a[0], b[0], k) * S_, y = lerp(a[1], b[1], k) * S_, z1 = T.tops(x, hand * y, z + 1.5);
+          if (z1 === null) { fly = p && [...p.v]; if (!fly) return run; continue; }
+          const was = p, slope = was ? (z1 - z) / Math.max(v * h, .01) : 0, level = 1 / Math.hypot(1, slope);
+          p = { x, y, v: [(b[0] - a[0]) / long * S_ * v * level, (b[1] - a[1]) / long * S_ * v * level, slope * v * level] }; z = z1;
+          v = Math.max(v + (-G * slope * level - .07 * G * level - .00435 * v * v + (v < 9 ? 2.5 : 0)) * h, 4); on += v * level * h;
+          if (on > long) { on -= long; if (++i >= way.length - 1) fly = [...p.v]; }
+        } else { p.x += fly[0] * h; p.y += fly[1] * h; z += fly[2] * h; fly[2] -= G * h; if (z < heightAt(placeOn(Q, p.x, hand * p.y)) + .5) break; }
+        if (n % 2 === 0) run.push({ d: placeOn(Q, p.x, hand * p.y), h: z, t });
+      }
+      return run;
+    },
+    // The wind blows against it from before, and goes up over the fingers
+    air([x0, y0, z]) { const x = x0 / S_, y = hand * y0 / S_, h = z - base; return 7.2 * smooth(24, 46, x) * smooth(92, 76, x) * smooth(48, 34, Math.abs(y)) * smooth(10, 22, h) * smooth(108, 86, h) + 2.6 * smooth(-50, -30, x) * smooth(46, 24, x) * smooth(30, 18, Math.abs(y)) * smooth(40, 48, h) * smooth(84, 66, h); },
+    // What is heard: between each finger and the next the wind has a note, of the tune of the world, low; and over all of it the sand that it carries
+    voice(out) { return { gaps: [0, 1, 2, 3].map(k => [bandOf('wind', out, { hz: 90 + 40 * k, q: 19 }), bandOf('wind', out, { hz: 180 + 80 * k, q: 24 })]), sand: bandOf('wind', out, { type: 'highpass', hz: 3400, q: 0 }) }; },
+    sounds(V, [x0, y0, z], Q, t) {
+      const x = x0 / S_, y = hand * y0 / S_, h = (z - lift) / S_, w = breeze() / 9, fast = me.slide && me.slide.on ? smooth(5, 18, len(me.slide.v)) : 0;
+      if (tune.of !== planet.seed) { compose(); tune.next = time + 9; }
+      V.gaps.forEach(([a, b], k) => {
+        const p = ways[k][1], q = ways[(k + 1) % 4][k === 3 ? 0 : 1], at = k === 3 ? [15, 24, 14] : [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2, (p[2] + q[2]) / 2], far = Math.hypot(x - at[0], y - at[1], h - at[2]), gust = .5 + .5 * Math.sin(time * (.23 + .05 * k) + k * 1.9) * Math.sin(time * .11 + k);
+        const loud = ((.35 + .65 * w) * gust * (.05 * smooth(150, 40, far) + .55 / (1 + (far / 13) ** 2)) + .3 * fast / (1 + (far / 10) ** 2)) * 26, hz = note([0, 2, 3, 4][k]) / 4;
+        a.set(loud, hz * (1 + .012 * fast), t, .3); b.set(loud * .42, hz * 2.01, t, .3);
+      });
+      V.sand.set((.1 + .5 * w) * smooth(60, 20, Math.hypot(x - 10, y)) * smooth(60, 30, h), 3400, t, .5);
+    },
+    // sand, that the wind takes off the ends of the fingers and the wrist
+    flecks(t) {
+      const out = [], day = clamp(.25 + dot(planet.wonder.d, sunDir()) * 2, .2, 1), ink = mul([.93, .78, .55], day), w = breeze() / 9;
+      for (let i = 0; i < 76; i++) {
+        const a = i * .618034 % 1, b = i * .754878 % 1, secs = 1.5 + 1.4 * b, turn = t / secs + a * 7, s = turn % 1, n = Math.floor(turn), k = i % 5, f = k < 4 ? ways[k][ways[k].length - 1] : [-27 + 9 * (lot(i, n) - .5), 11 * (lot(i, n + 40) - .5), 30.6, 6.4], from = [f[0] + (lot(i, n + 7) - .5) * f[3], f[1] + (lot(i, n + 9) - .5) * f[3], f[2] + f[3] * .95];
+        const gust = .4 + .6 * Math.sin(t * .5 + k) ** 2;
+        out.push([(from[0] - (3 + 9 * w) * s * secs * (.6 + .6 * b)) * S_, hand * (from[1] + 1.2 * Math.sin(s * 5 + i)) * S_, lift + (from[2] + (1.6 - 1.4 * b) * s) * S_, Math.min(s * 8, 1) * smooth(1, .4, s) * gust * (.35 + .65 * w), b > .7 ? "'" : '.', ink]);
+      }
+      // (and what lies in the palm runs out of it, between the first finger and the second)
+      for (let i = 0; i < 40; i++) { const b = i * .754878 % 1, s = (t / 1.55 + i * .618034) % 1, a = 1.7 * s; out.push([(27.5 + .5 * Math.sin(i * 2.4) - 1.1 * w * a * a) * S_, hand * (8.6 + .5 * Math.cos(i * 2.4)) * S_, lift + 11 * S_ - 6 * a * a - .8 * a, day * smooth(0, .06, s) * (.45 + .4 * b), b > .6 ? ':' : '.', ink]); }
+      return out;
+    },
+    build(M, Q) {
+      const c = 1.4, pale = linear(hex('#c8ab8c')), red = linear(hex('#a2714f')), sand = linear(hex(planet.K.ramp[1][1])), dark = linear(hex('#5f4130'));
+      const put = ([x, y, z], more) => {
+        const bed = Math.floor(z * S_ / 2.3 + 1.6 * wob(17, x, y, 7)), tone = .8 + .36 * lot(bed + 400, 3);
+        let ink = mul(mix3(red, pale, .35 + .65 * lot(bed + 400, 4)), tone);
+        const l = T.lies(x, y, z);
+        // (the lines of the palm, and the folds at the joints)
+        let line = 0;
+        if (x > -20 && x < 18 && Math.abs(y) < 20 && z < 34) for (const L of PALM.lines) for (let i = 1; i < L.length; i++) { const a = L[i - 1], b = L[i], u = b[0] - a[0], v = b[1] - a[1], t = clamp(((x - a[0]) * u + (y - a[1]) * v) / (u * u + v * v), 0, 1); line = Math.max(line, smooth(1.5, .3, Math.hypot(x - a[0] - u * t, y - a[1] - v * t))); }
+for (const w of ways) for (let i = 1; i < w.length - 1; i++) { const q = w[i], n = q[4], u = x - q[0], v = y - q[1], o = z - q[2], up = u * n[0] + v * n[1] + o * n[2], a = w[i - 1], on = norm(sub(q, a)); if (up > 0 && u * u + v * v + o * o < 40) line = Math.max(line, .8 * smooth(1.3, .3, Math.abs(u * on[0] + v * on[1] + o * on[2] + .6))); }
+        ink = mix3(ink, dark, .62 * line);
+        ink = mix3(ink, sand, .8 * l * (1 - .6 * line));
+        return M.point(x * S_, hand * y * S_, lift + z * S_, ink, { of: ROCK, thick: 99, along: Math.atan2(y, z - 8) * 9, round: z * S_, grain: 14 + .9 * l, ...more });
+      };
+      const skin = skinOf(some, far, [-100, -34, -22], [79, 42, 42], c), ids = skin.at.map(p => put(p));
+      for (const [a, b, e, d] of skin.sides) if (hand > 0) { M.face(ids[a], ids[b], ids[e]); M.face(ids[a], ids[e], ids[d]); } else { M.face(ids[a], ids[e], ids[b]); M.face(ids[a], ids[d], ids[e]); }
+    },
+  };
+  return T;
+};
+// A skin over a thing of many parts: some(x, y, z, m) names those that matter within m of a place, and far(x, y, z, those) says how far that is from it, less than 0 inside. In the box from lo
+// to hi, in cubes of c metres: one point in each that it goes through, and a side wherever two neighbours lie on either side of it. Only the blocks are looked into that it can go through
+function skinOf(some, far, lo, hi, c) {
+  const [X, Y, Z] = [0, 1, 2].map(i => Math.ceil((hi[i] - lo[i]) / c) + 1), D = new Float32Array(X * Y * Z), B = 4, near = [], at = [], sides = [];
+  for (let k = 0; k < Z; k += B) for (let j = 0; j < Y; j += B) for (let i = 0; i < X; i += B) {
+    const x = lo[0] + (i + 1.5) * c, y = lo[1] + (j + 1.5) * c, z = lo[2] + (k + 1.5) * c, list = some(x, y, z, 2.7 * c), d = far(x, y, z, list), inn = Math.abs(d) < 4.4 * c;
+    if (inn) near.push([i, j, k]);
+    for (let w = k; w < Math.min(k + B, Z); w++) for (let v = j; v < Math.min(j + B, Y); v++) for (let u = i, o = (w * Y + v) * X + i; u < Math.min(i + B, X); u++, o++) D[o] = inn ? far(lo[0] + u * c, lo[1] + v * c, lo[2] + w * c, list) : d;
+  }
+  const which = new Int32Array(X * Y * Z).fill(-1), step = [1, X, X * Y], E = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]], o = new Float64Array(8);
+  for (const [a, b, g] of near) for (let k = g; k < Math.min(g + B, Z - 1); k++) for (let j = b; j < Math.min(b + B, Y - 1); j++) for (let i = a; i < Math.min(a + B, X - 1); i++) {
+    const id = (k * Y + j) * X + i;
+    let under = 0, x = 0, y = 0, z = 0, m = 0;
+    for (let q = 0; q < 8; q++) { o[q] = D[id + (q & 1) + (q >> 1 & 1) * X + (q >> 2) * step[2]]; if (o[q] < 0) under++; }
+    if (!under || under === 8) continue;
+    for (const [u, v] of E) if (o[u] < 0 !== o[v] < 0) { const t = o[u] / (o[u] - o[v]); x += lerp(u & 1, v & 1, t); y += lerp(u >> 1 & 1, v >> 1 & 1, t); z += lerp(u >> 2, v >> 2, t); m++; }
+    which[id] = at.length;
+    at.push([lo[0] + (i + x / m) * c, lo[1] + (j + y / m) * c, lo[2] + (k + z / m) * c]);
+  }
+  for (const [a, b, g] of near) for (let k = Math.max(g, 1); k < Math.min(g + B, Z - 1); k++) for (let j = Math.max(b, 1); j < Math.min(b + B, Y - 1); j++) for (let i = Math.max(a, 1); i < Math.min(a + B, X - 1); i++) {
+    const id = (k * Y + j) * X + i, d = D[id] < 0;
+    for (let e = 0; e < 3; e++) {
+      if (d === D[id + step[e]] < 0) continue;
+      const u = step[(e + 1) % 3], v = step[(e + 2) % 3], p = which[id], q = which[id - u], r = which[id - u - v], s = which[id - v];
+      if (p >= 0 && q >= 0 && r >= 0 && s >= 0) sides.push(d ? [p, q, r, s] : [p, s, r, q]);
+    }
+  }
+  return { at, sides };
+}
+
+// ---- the caps
+//
+// Mushrooms, as big as houses and bigger, that came up in a ring out of the moor, each a little higher than the last. Whoever comes down on one is thrown up by it, as high as the next and a
+// little over; and so on round the ring, higher every time, and off the last of them as high again as that is, where the kite opens. Each sounds its note as it throws, up the scale of the
+// world. By night their gills shine as the firs do, and what they shed when they are struck shines too. One has come down, and lies there on its edge.
+const CAPS = {
+  // the seven: how many degrees round, how far out, how high, how broad (half), how much of its height its brim hangs down, which shape it has, how thick its stem is
+  caps: [[0, 19, 1.7, 4.6, 1, 0, 1.6], [47, 18, 7, 7, .46, 1, 1.15], [98, 17, 13.2, 7.8, .28, 2, 1.25], [149, 17.5, 20.2, 8.6, .3, 0, 1.45], [199, 17, 28.2, 9.4, .33, 1, 1.75], [247, 16, 37.4, 11, .2, 2, 2], [331, 14, 48.5, 16.5, .31, 0, 2.9]],
+  over: 2.9, last: 27, tall: 90,   // (how far over the next one throws, m; how fast the last, m/s; and how high the air rises over that)
+};
+WONDERS.overgrown = span => {
+  const hand = span(0, 1) < .5 ? -1 : 1, any = Array.from({ length: 60 }, () => span(-1, 1)), DEG = Math.PI / 180, own = Math.floor(span(0, 1e6));
+  let wob = () => 0, base = 0;
+  const caps = CAPS.caps.map(([a, r, h, R, falls, shape, stem], k) => {
+    const g = (a + 5 * any[k]) * DEG, foot = r + (k ? 1.6 * any[k + 8] : 0), lean = (.05 + .035 * any[k + 16]) * (k ? 1 : 0);
+    return { k, x: r * Math.cos(g), y: r * Math.sin(g), fx: foot * Math.cos(g + .08 * any[k + 24]), fy: foot * Math.sin(g + .08 * any[k + 24]), h: h * (1 + (k ? .03 * any[k + 32] : 0)), R: R * (1 + .04 * any[k + 40]), falls, shape, stem, tilt: [lean * Math.cos(g + 2 * any[k + 48]), lean * Math.sin(g + 2 * any[k + 48])], hit: -9, a: g };
+  });
+  caps.forEach((c, k) => { const n = caps[k + 1]; c.throws = n ? Math.sqrt(14 * (n.h - c.h + CAPS.over)) : CAPS.last; });
+  // how high the top of one is, so far from its middle (0 to 1), in the shape it has: a parasol, flat with a boss; a bell; a dish that holds the rain
+  const top = (c, q) => { const d = c.k ? c.falls * Math.min(c.h, 22) : c.h + .5; return c.shape === 0 ? d * (.16 * (1 - smooth(0, .34, q)) - .06 - .94 * q ** 2.6) : c.shape === 1 ? d * (.04 - 1.04 * q ** 1.9) : d * (-.18 + .3 * smooth(0, .75, q) - 1.02 * q ** 4.5); };
+  // how far out its brim is on each side: never round, and torn in a place or two
+  const brim = (c, g) => 1 + .035 * Math.sin(g * 3 + c.k * 2) + .03 * Math.sin(g * 5 + c.k) - (c.k > 1 ? .2 * smooth(.2, .02, Math.abs(Math.atan2(Math.sin(g - c.k * 2.1), Math.cos(g - c.k * 2.1)))) + .13 * smooth(.14, .02, Math.abs(Math.atan2(Math.sin(g - c.k * 4.4), Math.cos(g - c.k * 4.4)))) : 0);
+  const T = {
+    what: 'caps', sign: 'P the caps', high: 46, r: 56, ways: 8, tries: 70, shows: 1.6, near: [120, 215], hand, faces: 0, heap: true, caps, free: true,
+    // on fairly level ground, out of the water, with the lowest of them to the signal
+    fit(at, to, q, most) {
+      const side = 4 * (1 - Math.cos(to));
+      if (side >= most) return side;
+      const mid = at(0, 0), hs = [12, 24, 38].flatMap(r => [0, 1, 2, 3, 4, 5, 6, 7].map(k => at(r * Math.cos(k * .785), r * Math.sin(k * .785))));
+      if (Math.min(mid, ...hs.slice(0, 16)) < .8) return 1e7;
+      return side + .8 * (Math.max(mid, ...hs) - Math.min(mid, ...hs)) + Math.max(mid + 48 - planet.cloudAlt - 6, 0) + (matAt(q.d) === SNOW ? 10 : 0);
+    },
+    settle(at, Q, w) { wob = w; base = mean([[0, 0], [15, 0], [-15, 0], [0, 15], [0, -15]].map(([x, y]) => at(x, y))) + .6; Q.base = base; },
+    // a low rise, level where they stand
+    land(x, y, h) { const r = Math.hypot(x, y); return r > 48 ? h : lerp(h, base + .5 * wob(8, x, y, 1) - .02 * Math.max(r - 24, 0), smooth(46, 26, r)); },
+    coat(x, y, z, h, ink) {
+      const r = Math.hypot(x, y) + 5 * wob(9, x, y, 2);
+      if (r > 34) return false;
+      const m = smooth(34, 22, r), q = (clamp(z / 30, 0, 1) * 255 | 0) * 3, moss = smooth(-.2, .3, wob(5, x, y, 3));
+      for (let i = 0; i < 3; i++) ink[i] = lerp(lerp(planet.lush[q + i], planet.dry[q + i], .4), lerp([.3, .24, .2][i], [.27, .36, .2][i], moss), .8 * m);
+      ink[3] = moss > .5 ? GRASS : DRY; ink[4] = 0;
+      return true;
+    },
+    keeps(x, y, m) { return Math.hypot(x, y) < 32 + m; },
+    under: () => SNOW,
+    build(M, Q) {
+      const flesh = linear(hex('#e2d3b8')), skins = ['#a87b4a', '#9a5f3c', '#8d6a58', '#b08a55', '#7d5668', '#a56d40', '#b18656'].map(c => linear(hex(c)));
+      const P = (x, y, z, ink, o) => M.point(x, hand * y, base + z, ink, o);
+      const one = (c, N, put) => {
+        const skin = skins[c.k % 7], deep = Math.max(.5, .055 * c.R + .25), a = Array.from({ length: N }, (_, i) => i / N * 6.2832), high = c.lies ? 0 : c.h, at = (q, g, z) => put(c, q * c.R * brim(c, g) * Math.cos(g), q * c.R * brim(c, g) * Math.sin(g), z);
+        // its skin, from the middle out: dark there, and torn into scales that grow paler toward the brim
+        const rows = [.02, .14, .3, .48, .66, .82, .94, 1].map((q, j) => a.map(g => { const [x, y, z] = at(q, g, high + top(c, q) + (j > 4 ? .16 * wob(2.2, g * 4 + c.k * 9, q * 5, 5) : 0)); return P(x, y, z, mix3(mul(skin, .62), mix3(skin, flesh, .25), smooth(0, .8, q)), { of: ROCK, thick: .05, along: g * c.R, round: q * c.R, grain: 15 + c.k / 10 }); }));
+        M.sheet(rows, { closed: true, back: hand < 0 });
+        { const [x, y, z] = at(0, 0, high + top(c, 0)), mid = P(x, y, z, mul(skin, .55), { of: ROCK, thick: .05, along: 0, round: 0, grain: 15 + c.k / 10 }); for (let i = 0; i < N; i++) if (hand > 0) M.face(rows[0][i], rows[0][(i + 1) % N], mid); else M.face(rows[0][i], mid, rows[0][(i + 1) % N]); }
+        // its brim, and under it the gills, in to the stem
+        const inn = Math.min(c.stem * .95 / c.R, .5), last = rows[rows.length - 1], under = [[1, .35, 1], [.97, .75, .6], [.8, .85, .8], [.55, .8, .9], [inn, .55, .5]].map(([q, d, lit]) => a.map(g => { const [x, y, z] = at(q, g, high + top(c, Math.min(q, .985)) - deep * (d + (q < .9 ? .5 + .8 * (1 - q) : 0))); return P(x, y, z, mix3(flesh, skin, .35), { of: ROCK, thick: 12 * lit * lit, along: g, round: q * c.R, grain: 16 + c.k / 10 }); }));
+        M.sheet([last, ...under], { closed: true, back: hand < 0 });
+        { const u = under[under.length - 1], [x, y, z] = at(0, 0, high + top(c, inn) - deep), mid = P(x, y, z, flesh, { of: ROCK, thick: .1, along: 0, round: 1, grain: 16 + c.k / 10 }); for (let i = 0; i < N; i++) if (hand > 0) M.face(u[i], mid, u[(i + 1) % N]); else M.face(u[i], u[(i + 1) % N], mid); }   // (whole, though the stem hides that)
+      };
+      const stemOf = (c, N, from, to, w, ring) => {
+        const L = 9, rows = Array.from({ length: L + 1 }, (_, i) => { const k = i / L, x = lerp(from[0], to[0], k) + c.R * .09 * Math.sin(k * 3.1) * any[c.k + 8], y = lerp(from[1], to[1], k) + c.R * .09 * Math.sin(k * 3.1) * any[c.k + 16], z = lerp(from[2], to[2], k), r = w * (1 + .55 * smooth(.28, 0, k) + .12 * smooth(.85, 1, k)); return Array.from({ length: N }, (_, j) => { const g = j / N * 6.2832; return P(x + r * Math.cos(g), y + r * Math.sin(g), z, mul(flesh, .82 + .1 * wob(1.7, z, j, 6)), { of: ROCK, thick: .3 * (1 - k), along: z - from[2], round: g * w, grain: 17 + c.k / 10 }); }); });
+        M.sheet(rows, { closed: true, back: hand > 0 });
+        for (const [r, up] of [[rows[0], false], [rows[L], true]]) for (let j = 1; j + 1 < N; j++) if (up === hand > 0) M.face(r[0], r[j], r[j + 1]); else M.face(r[0], r[j + 1], r[j]);
+        // the ring that is left of its veil
+        if (ring) { const k = ring, x = lerp(from[0], to[0], k) + c.R * .09 * Math.sin(k * 3.1) * any[c.k + 8], y = lerp(from[1], to[1], k) + c.R * .09 * Math.sin(k * 3.1) * any[c.k + 16], z = lerp(from[2], to[2], k), S = 14, skirt = [[1.02, .1], [1.9, -.35], [2.1, -.9]].map(([r, d], n) => Array.from({ length: S }, (_, j) => { const g = j / S * 6.2832, e = r * w * (1 + (n ? .1 * wob(1.1, j * .7, n, 8) : 0)); return P(x + e * Math.cos(g), y + e * Math.sin(g), z + d * w, mul(flesh, .95 - .12 * n), { of: ROCK, thick: .1, along: g * w, round: r * w, grain: 17 + c.k / 10 }); })); M.sheet(skirt, { closed: true, back: hand < 0, light: true }); }
+      };
+      for (const c of caps) {
+        one(c, c.R > 9 ? 40 : 28, (c, x, y, z) => [c.x + x, c.y + y, z + x * c.tilt[0] + y * c.tilt[1]]);
+        if (c.k) stemOf(c, c.R > 9 ? 16 : 12, [c.fx, c.fy, -1.2], [c.x, c.y, c.h + top(c, .1) - .8], c.stem, c.k % 2 ? 0 : .72);
+      }
+      // the one that has come down: its cap on edge, half in the ground, and what is left of its stem
+      const g0 = 340 * DEG, down = { ...caps[4], k: 8, R: 8.6, shape: 0, falls: .2, h: 20, stem: 1.6, lies: true }, up = [Math.cos(g0) * .93, Math.sin(g0) * .93, .36], s1 = norm(cross(up, [0, 0, 1])), s2 = cross(up, s1), at0 = [27 * Math.cos(g0) - 3, 27 * Math.sin(g0) - 2, 4.4];
+      const lay = (c, x, y, z) => [0, 1, 2].map(i => at0[i] + s1[i] * x + s2[i] * y + up[i] * z);
+      one(down, 24, lay);
+      stemOf({ ...down, R: 2 }, 10, lay(down, 1.2, -1, -9.5).map((v, i) => (i === 2 ? .7 : v)), lay(down, 0, 0, -1), 1.5, 0);
+      // and the small ones, that stand about among them
+      for (let i = 0; i < 17; i++) {
+        const g = lot(own + i, 1) * 6.283, r = 6 + 23 * Math.sqrt(lot(own + i, 2)), x = r * Math.cos(g), y = r * Math.sin(g), R = .45 + 1.5 * lot(own + i, 3) ** 2;
+        if (caps.some(c => Math.hypot(x - c.fx, y - c.fy) < c.stem * 2 + R + .6) || Math.hypot(x - caps[0].x, y - caps[0].y) < 7) continue;
+        const c = { ...caps[i % 6 + 1], k: 9, x, y, R, h: R * (1.4 + 1.4 * lot(own + i, 4)), falls: .55, stem: R * .17, shape: i % 2, tilt: [.12 * any[i], .12 * any[i + 20]] }, z0 = heightAt(placeOn(Q, x, hand * y)) - base;
+        one({ ...c, k: 9 }, 11, (c, u, v, z) => [x + u, y + v, z0 + z + u * c.tilt[0] + v * c.tilt[1]]);
+        stemOf({ ...c, k: 9, R: 0 }, 6, [x, y, z0 - .3], [x, y, z0 + c.h - .1], c.stem, 0);
+      }
+    },
+    // Whoever comes down on one is thrown
+    step(dt, at, Q) {
+      if (mode !== 'walk' || me.hang || me.mount || yonder.on) return;
+      const up = T.threw, rises = me.slide ? dot(me.slide.v, me.dir) : me.vr;
+      if (up && up.last && !up.done && time - up.t > .5 && (rises < 8 || time < up.t)) { up.done = true; if (rises > -5 && !kite.open && me.h > floorAt(me.dir) + 5) { opensKite(); me.slide.blown = true; } }
+      if (me.slide && me.slide.blown && held(' ')) me.slide.blown = false;
+      const [x, y0, z] = liesOn(Q, mul(me.dir, planet.R + me.h)), y = hand * y0, s = me.slide;
+      if (s ? !s.on : me.vr !== 0 && me.h > floorAt(me.dir) + .02) return;
+      const c = caps.find(c => { const u = x - c.x, v = y - c.y, q = Math.hypot(u, v) / c.R; return q < .97 && Math.abs(z - base - c.h - top(c, q) - u * c.tilt[0] - v * c.tilt[1]) < (c.k ? 1 : .8); });
+      if (!c || time - c.hit < .12 && time >= c.hit) return;
+      c.hit = time; c.fresh = true;
+      const d = me.dir;
+      me.seated = false; me.sit = 0; me.up = 0; me.h += .12; me.spent = false;
+      if (s) { s.v = add(mul(sub(s.v, mul(d, dot(s.v, d))), .7), mul(d, c.throws * (s.on ? 1.3 : 1))); s.on = false; s.air = 0; s.hopped = true; } else me.vr = c.throws;
+      if (!STILL.matches) me.dipV -= 2.6;
+      T.threw = { t: time, k: c.k, last: c.k === caps.length - 1 };
+    },
+    // (how far each is pressed down, and swings back)
+    sinks() { return caps.map(c => { const s = time - c.hit; return s < 0 || s > 2.6 ? 0 : (.2 + .035 * c.R) * Math.exp(-s * 2.6) * Math.cos(s * 11); }); },
+    air([x, y0, z]) { const c = caps[6], h = z - base, r = Math.hypot(x - c.x, hand * y0 - c.y); return 6.5 * smooth(34, 18, r) * smooth(c.h + 2, c.h + 12, h) * smooth(c.h + CAPS.tall * .62, c.h + CAPS.tall * .4, h); },
+    // What is heard: each its own note, up the scale, soft and round, as a big drum is; and the drip under them after rain
+    voice(out) { return { to: way(out, .5) }; },
+    sounds(V, [x, y0, z], Q, t) {
+      const y = hand * y0;
+      for (const c of caps) if (c.fresh) {
+        c.fresh = false;
+        const far = Math.hypot(x - c.x, y - c.y, z - base - c.h), vol = .55 / (1 + (far / 22) ** 2), hz = note(c.k % 5) * 2 ** Math.floor(c.k / 5) / 4;
+        for (const [n, part, secs] of [[1, 1, .8], [2, .3, .42], [3.01, .1, .2], [.5, .6, .6]]) { const o = ac.createOscillator(), g = swell(vol * part * .5, .008, secs, t); o.type = 'sine'; o.frequency.setValueAtTime(hz * n * 1.55, t); o.frequency.exponentialRampToValueAtTime(hz * n, t + .07); o.connect(g).connect(V.to); o.start(t); o.stop(t + secs); }
+        play('thud', vol * .8, { rate: 1.3 - .07 * c.k, hz: 700, to: V.to }); play('brush', vol * .5, { at: t + .05, rate: .7, hz: 2600, to: V.to });
+      }
+    },
+    // what they shed: a cloud of it when one is struck, and now and then a little by itself; it shines by night
+    flecks(t) {
+      const out = [], night = smooth(.05, -.12, dot(planet.wonder.d, sunDir())), pale = [.86, .78, .6], glows = [.62, 1, .9], ink = mix3(mul(pale, .55 + .45 * (1 - night)), glows, night);
+      for (const c of caps) {
+        const since = t - c.hit;
+        if (since >= 0 && since < 5) for (let i = 0; i < 34; i++) { const a = lot(c.k * 50 + i, 1), b = lot(c.k * 50 + i, 2), g = i * 2.39996, go = 1 - Math.exp(-since * 1.5), r = c.R * (.86 + .1 * a) + (2.5 + 4 * b) * go; out.push([c.x + r * Math.cos(g), hand * (c.y + r * Math.sin(g)), base + c.h + top(c, .95) - .8 + (3 * a - .6) * go - .35 * since * b + .3 * Math.sin(since * 3 + i), smooth(5, 2, since) * (.5 + .5 * b), i % 5 ? '.' : '*', ink]); }
+        if (c.k) for (let i = 0; i < 7; i++) { const turn = t / (7 + 3 * lot(i, c.k)) + i * .37, s = turn % 1, n = Math.floor(turn), g = lot(n + i * 9, c.k) * 6.283, r = c.R * Math.sqrt(lot(n + i * 9, c.k + 20)) * .95; out.push([c.x + (r + 1.5 * s) * Math.cos(g) + .5 * Math.sin(t + i), hand * (c.y + (r + 1.5 * s) * Math.sin(g)), base + c.h + top(c, .9) - 1.2 - Math.min(c.h * .8, 9) * s, smooth(0, .1, s) * smooth(1, .6, s) * (.25 + .55 * night), '.', ink]); }
+      }
+      return out;
+    },
+  };
+  return T;
+};
+
+// ---- the wheel
+//
+// Something that turned in the sky once, with people in it, and whatever weight they had came of that. It came down on its edge and has stood there since, leaning a little, its foot in
+// the dust. On one side a piece is out of it, and lies not far off. Down where its floor goes under the dust one can go in on it; and as nobody weighs much there, and no air holds him back,
+// he goes up its side when he slides, and down and up the other, higher each time as long as he pushes, until he is over the top; and there, where the piece is missing, out of it, and a long
+// way off over the hills. One of its windows is still lit.
+const WHEEL = { r: 40, half: 6.2, thick: 3.4, gap: [106, 150], push: [3.2, 4.6], lean: .07, ribs: 7.5 };   // (how far its floor is from its middle, how broad that is (half) and how thick; where the piece is out of it, degrees round from its foot; how hard one pushes, up the first side, and harder once one swings; how far apart its ribs are, degrees)
+WONDERS.airless = span => {
+  const hand = span(0, 1) < .5 ? -1 : 1, any = Array.from({ length: 40 }, () => span(-1, 1)), DEG = Math.PI / 180, own = Math.floor(span(0, 1e6)), { r, half, thick } = WHEEL, gone = WHEEL.gap.map((a, i) => a + 3 * any[i]), lean = WHEEL.lean * (any[2] < 0 ? -1 : 1);
+  let wob = () => 0, base = 0, mid = r;   // (mid: how high its middle is)
+  // how far a place is from its middle, and how far round from its foot, toward the side that is broken
+  const round = (x, z) => [Math.hypot(x, z), Math.atan2(x, -z)], broken = a => { const g = ((a / DEG) % 360 + 360) % 360; return g > gone[0] && g < gone[1]; };
+  // its floor is raised along its edges, so that one stays on it
+  const bank = v => { const k = Math.max(Math.abs(v) / half - .5, 0) * 2; return 2.4 * k * k; };
+  const T = {
+    what: 'wheel', sign: 'O the wheel', high: 84, r: 90, ways: 12, tries: 70, shows: 1.4, near: [140, 240], hand, faces: 1.25, heap: true, sense: 1, push: WHEEL.push, turns: true,
+    // on level ground, and seen from the side, as a ring
+    fit(at, to, q, most) {
+      const side = 8 * (1 - Math.abs(Math.sin(to)));
+      if (side >= most) return side;
+      const hs = [[0, 0], [14, 0], [-14, 0], [28, 0], [-28, 0], [44, 0], [-44, 0], [0, 14], [0, -14], [20, 14], [-20, 14], [20, -14], [-20, -14], [60, 0], [-60, 0], [0, 34], [0, -34]].map(([x, y]) => at(x, y));
+      return side + .9 * (Math.max(...hs) - Math.min(...hs)) + .5 * Math.max(Math.max(...hs.slice(3)) - hs[0] - 4, 0);
+    },
+    settle(at, Q, w) { wob = w; base = mean([[0, 0], [10, 0], [-10, 0], [22, 0], [-22, 0], [0, 10], [0, -10]].map(([x, y]) => at(x, y))) + .3; Q.base = base; mid = r; },
+    // the dust has run in on its floor and lies in the round of it as far up as it will, and is heaped along its sides
+    within: (x, y) => Math.hypot(x / 1.35, y) < 40,
+    land(x0, y, h) {
+      const x = hand * x0, m = Math.hypot(x / 50, y / 32);
+      if (m > 1) return h;
+      const v = y - lean * (T.floor(x) || 0), up = Math.abs(x) < 25 ? T.floor(x) + .1 + bank(clamp(v, -half, half)) * smooth(25, 14, Math.abs(x)) : 1e9, flat = base + .5 * wob(9, x0, y, 1) + 1.6 * Math.exp(-(((Math.abs(x) - 24) / 7) ** 2) - ((v / 9) ** 2));
+      const inn = smooth(half + 7, half + .4, Math.abs(v)) * smooth(26, 21, Math.abs(x)), z = up < 1e8 ? lerp(flat, base + up, inn) : flat;
+      return lerp(h, z, smooth(1, .6, m));
+    },
+    coat() { return false; },
+    // how high its floor is over its foot, so far along
+    floor: x => (Math.abs(x) < r ? mid - Math.sqrt(r * r - x * x) : null),
+    keeps(x, y, m) { return Math.abs(x) < 54 + m && Math.abs(y) < 16 + m || hand * x > 0 && Math.hypot(hand * x - 64, y + 27) < 21 + m; },
+    under: () => ROCK,
+    // (rollsIn()) where somebody is on the inside of it
+    inside(x0, y, z0) {
+      const x = hand * x0, z = z0 - base - mid, [far, a] = round(x, z), v = y - lean * (z + mid);
+      if (far < r - 11 || far > r + 1.5 || Math.abs(v) > half + .5 || broken(a)) return null;
+      const e = .05, slope = (bank(v + e) - bank(v - e)) / (2 * e), l = Math.hypot(1, slope), s = T.sense;
+      return { gap: (r - far - bank(v)) / l, n: [hand * -x / far / l, (-slope) / l, -z / far / l], on: [hand * -z / far * s, lean * x / far * s, x / far * s], mid: [hand * -z / far * s, lean * x / far * s - .055 * v, x / far * s], q: 0, u: a * r };
+    },
+    // the way the lights go: up the whole side of it, over the top and out where the piece is missing
+    run(Q) {
+      const out = [], G = planet.K.g * SLIDE.pull, h = .1;
+      let a = .1, v = 26, t = 0, p = null;
+      for (; t < 40 && !(a < -Math.PI && broken(a)); t += h) { out.push([a, t]); v = Math.sqrt(Math.max(v * v + 2 * G * r * (Math.cos(a) - Math.cos(a - v * h / r)) + 2 * WHEEL.push[0] * .4 * v * h, 150)); a -= v * h / r; }
+      const at = a => { const z = -Math.cos(a) * (r - .4); return [Math.sin(a) * (r - .4), lean * (z + mid), z]; };
+      const run = out.map(([a, t]) => { const [x, y, z] = at(a); return { d: placeOn(Q, hand * x, y), h: base + mid + z, t }; });
+      let [x, y, z] = at(a), vx = -Math.cos(a) * v, vz = -Math.sin(a) * v;
+      for (let i = 0; i < 50; i++) { x += vx * h; z += vz * h; vz -= G * h; t += h; const d = placeOn(Q, hand * x, y); if (base + mid + z < heightAt(d) + .5) break; run.push({ d, h: base + mid + z, t }); }
+      return run;
+    },
+    build(M, Q) {
+      const plate = linear(hex('#b9b4aa')), dark = linear(hex('#5d5a57')), rust = linear(hex('#8a6a50')), P = (x, v, z, ink, o) => M.point(hand * x, v + lean * (z + mid), base + mid + z, ink, { of: ROCK, thick: 99, grain: 11, ...o });
+      // the cut across it: its floor and its raised edges, its sides, and what was its outside, with the windows. [across, how far out from the floor, grain, ink]
+      const cut = [[-half - .7, -2.6, 11, dark], [-half, -2.4, 11, plate], [-half * .75, -.6, 11, plate], [-half * .4, 0, 11, plate], [half * .4, 0, 11, plate], [half * .75, -.6, 11, plate], [half, -2.4, 11, plate], [half + .7, -2.6, 11, dark], [half + .5, 1.2, 11, dark], [half * .8, thick, 11.3, plate], [-half * .8, thick, 11.3, plate], [-half - .5, 1.2, 11, dark]];
+      const sweep = (from, to, put, torn) => {
+        const n = Math.round((to - from) / 2.5), rows = Array.from({ length: n + 1 }, (_, i) => cut.map(([v, out, grain, ink], j) => {
+          const end = i === 0 ? 1 : i === n ? -1 : 0, a = (lerp(from, to, i / n) + end * torn * (2.2 * lot(own + j, i + 5) - .4)) * DEG, dent = .16 * wob(5, a * r, v, 2) * (Math.abs(out) < .5 && Math.abs(v) < half ? .15 : 1), far = r + out + dent;
+          return put(a, far, v, mix3(ink, rust, clamp(.3 * wob(7, a * r, v + out, 3) + .5 * Math.abs(end), 0, .7)), { along: a * r, round: v, grain });
+        }));
+        M.sheet(rows, { closed: true, back: hand < 0 });
+        for (const [k, R_] of [[0, rows[0]], [1, rows[n]]]) for (let j = 1; j + 1 < cut.length; j++) if (k === (hand > 0 ? 0 : 1)) M.face(R_[0], R_[j], R_[j + 1]); else M.face(R_[0], R_[j + 1], R_[j]);
+      };
+      sweep(gone[1], gone[0] + 360, (a, far, v, ink, o) => P(Math.sin(a) * far, v, -Math.cos(a) * far, ink, o), 1);
+      // the piece that is out of it, on its side in the dust
+      const at = [64 + 3 * any[4], -27 + 3 * any[5]], turn = 2.2 + .5 * any[6], tip = .16;
+      sweep(0, 34, (a, far, v, ink, o) => { const b = a - 17 * DEG, u = Math.sin(b) * far, w = Math.cos(b) * far - r, x = at[0] + u * Math.cos(turn) - w * Math.sin(turn), y = at[1] + u * Math.sin(turn) + w * Math.cos(turn), z = heightAt(placeOn(Q, hand * x, y)); return M.point(hand * x, y, z + 2.6 + v * .93 + tip * w - .05 * u, ink, { of: ROCK, thick: 99, ...o }); }, 1);
+      // its hub, and the spokes, by twos to either edge of it; some of them have gone, and hang
+      const tube = (A, B, w, n, ink) => { const t = norm(sub(B, A)), u = norm(cross(t, Math.abs(t[1]) < .8 ? [0, 1, 0] : [1, 0, 0])), s = cross(t, u), rows = [A, mix3(A, B, .5), B].map((c, i) => Array.from({ length: n }, (_, k) => { const g = k / n * 6.2832, q = [0, 1, 2].map(e => c[e] + w * (u[e] * Math.cos(g) + s[e] * Math.sin(g))); return P(q[0], q[1], q[2], ink, { along: i * len(sub(B, A)) / 2, round: g * w }); })); M.sheet(rows, { closed: true, back: hand > 0 }); for (const [k, R_] of [[0, rows[0]], [1, rows[2]]]) for (let j = 1; j + 1 < n; j++) if (k === (hand > 0 ? 1 : 0)) M.face(R_[0], R_[j], R_[j + 1]); else M.face(R_[0], R_[j + 1], R_[j]); };
+      tube([0, -8, 0], [0, 7, 0], 4.4, 14, plate); tube([0, 7, 0], [0, 10.5, 0], 2.3, 10, dark); tube([0, -9.4, 0], [0, -8, 0], 5.3, 14, dark);
+      for (let i = 0; i < 9; i++) for (const e of [-1, 1]) {
+        const a = (12 + 40 * i + (e > 0 ? 9 : -9)) * DEG, s = [Math.sin(a), -Math.cos(a)], lost = broken(a), cutoff = lost ? .45 + .3 * lot(own + i, e + 3) : lot(own + i, e + 9) < .12 ? 0 : 1;
+        if (cutoff) tube([s[0] * 4, 6 * e, s[1] * 4], [s[0] * lerp(4, r - 1, cutoff), lerp(6 * e, (half + .3) * e, cutoff), s[1] * lerp(4, r - 1, cutoff)], .42, 6, dark);
+      }
+    },
+    // One window is lit, high up on the side that is whole
+    puffs(steam, glow, Q) { const a = -128 * DEG, far = r + thick * .85, x = Math.sin(a) * far, z = -Math.cos(a) * far, night = smooth(.15, -.1, dot(Q.d, sunDir())); glow(sub(mul(placeOn(Q, hand * x, 1.2 + lean * (z + mid)), planet.R + base + mid + z), cam.pos), Math.max(1.5, .012 * len(sub(mul(Q.d, planet.R + base + 60), cam.pos))), .25 + .6 * night); },
+    // Nothing is to be heard there but what comes up through whoever is on it: its ribs, one after another as he goes over them, and a hum that rises with his speed; and nothing at all as soon as
+    // he is off it
+    voice() { const out = ac.createGain(), o = ac.createOscillator(), o2 = ac.createOscillator(), f = ac.createBiquadFilter(), g = ac.createGain(); f.type = 'lowpass'; f.frequency.value = 220; g.gain.value = 0; o.type = 'triangle'; o2.type = 'sine'; o.connect(f); o2.connect(f); f.connect(g).connect(out); out.connect(master); o.start(); o2.start(); return { o, o2, g, hear: out, rib: 0, gone: () => { o.stop(); o2.stop(); out.disconnect(); } }; },
+    sounds(V, p, Q, t) {
+      const s = me.slide, on = s && s.on && s.rolls, speed = s ? len(s.v) : 0, hz = note(1) / 8 * (1 + speed / 40);
+      if (tune.of !== planet.seed) { compose(); tune.next = time + 9; }
+      V.g.gain.setTargetAtTime(on ? .16 * smooth(3, 28, speed) : 0, t, .06); V.o.frequency.setTargetAtTime(hz, t, .1); V.o2.frequency.setTargetAtTime(hz * 1.5, t, .1);
+      if (!on) return;
+      const [x0, , z] = liesOn(Q, s.rolls.p), k = Math.floor(round(hand * x0, z - base - mid)[1] / DEG / WHEEL.ribs);
+      if (k !== V.rib) { V.rib = k; play('thud', .22 * smooth(1, 16, speed), { rate: 1.1 + .02 * speed, hz: 420, to: V.hear }); }
+    },
+  };
+  return T;
+};
+
 // ---- what it does with whoever is near
 //
 // Nobody goes through it: not on foot, not sliding, not under the kite nor in the ship, and the eye does not either. Whoever is over what hangs there has the top of
 // it for a floor, and whoever is under it a roof.
 const nearWonder = d => { const Q = planet.wonder; return !!Q && !!Q.lid && d[0] * Q.d[0] + d[1] * Q.d[1] + d[2] * Q.d[2] > Q.cos; };
-// how high the top of it is over d, for somebody whose feet are at h: null where it does not bear him
+// (what of it the land lies over bears nobody; and where the two are level it is the land that bears, just as high as it is there: the ground a slider rides on is evened out over
+// a metre, and would lead him down where the land is cut away under the other)
+function bared(top, d) { if (top === null) return null; const h = heightAt(d); return top < h - 1 ? null : Math.max(top, h); }
+// How high the top of it is over d, for somebody whose feet are at h: null where it does not bear him. It bears whoever is no further under it than a step up, or, if he is falling, than he
+// falls in a frame or two, or he would be through it before he is on it
 function bearsAt(d, h = me.h) {
   if (!nearWonder(d)) return null;
   const Q = planet.wonder, R = planet.R, x = Math.atan2(dot(d, Q.e), dot(d, Q.d)) * R, y = Math.asin(clamp(dot(d, Q.g), -1, 1)) * R;
+  const up = Math.max(.8, me.vr * -.06);
   let best = null;
-  for (const [, hi] of lidsAt(x, y)) if (hi <= h + .8 && (best === null || hi > best)) best = hi;
-  return best;
+  for (const [, hi] of lidsAt(x, y)) if (hi <= h + up && (best === null || hi > best)) best = hi;
+  const own = Q.T.tops ? Q.T.tops(x, y, h + up - .8) : null;
+  return bared(own !== null && (best === null || own > best - 1.3) ? own : best, d);
 }
-// and for whoever stands there: what is solid from the ground up has him on top of it, wherever he was before (a link puts one down there)
-function standsAt(d) {
-  let on = bearsAt(d);
-  if (nearWonder(d)) { const [x, y] = liesOn(planet.wonder, d); for (const [lo, hi] of lidsAt(x, y)) if (lo < -900 && (on === null || hi > on)) on = hi; }
-  return on;
-}
-// whether there is no room to stand up at d, for somebody whose feet are at h
-function lowAt(d, h) {
-  if (!nearWonder(d)) return false;
+// and what it is that he treads on there, 0 where it is the land (trodden())
+function wonderUnder(d) { const on = Q => Q.T.under && nearWonder(d) && bearsAt(d) !== null, Q = planet.wonder; if (!Q || !on(Q)) return 0; const [x, y] = liesOn(Q, d); return Q.T.under(x, y, me.h); }
+// How much room there is over the feet of somebody at d, h: more than anybody wants where nothing hangs there
+function roomAt(d, h) {
+  if (!nearWonder(d)) return 1e9;
   const Q = planet.wonder, R = planet.R, x = Math.atan2(dot(d, Q.e), dot(d, Q.d)) * R, y = Math.asin(clamp(dot(d, Q.g), -1, 1)) * R;
-  return lidsAt(x, y).some(([lo, hi]) => hi > h + .8 && lo < h + 2);
+  let room = 1e9;
+  for (const [lo, hi] of lidsAt(x, y)) if (hi > h + .8 && lo - h < room) room = lo - h;
+  return room;
 }
+// Whether one cannot go there from here: there is no room to stand up. Whoever has got into such a place goes about in it as long as it gets no lower, or he would never get out
+// again
+function lowAt(d, h, here) { const room = roomAt(d, h); return room < TALL && room < roomAt(here, h) - .001; }
 // whether anything of it is over the land at d: the ship does not set down there
 const underWonder = d => nearWonder(d) && (([x, y]) => lidsAt(x, y).length > 0)(liesOn(planet.wonder, d));
 // Out of it again: p is a place from the middle of the planet, r how much room is wanted round it and tall how much over it. The nearest place that is clear, and which way
@@ -17196,11 +18074,16 @@ function outOf(p, r, tall = 0, flat = false) {
 }
 // whoever slides, or flies under the kite, and has met it. (On the ground he has it before him, not under his feet: he is turned aside)
 function meetsWonder(s) {
-  const m = me, R = planet.R, hit = s.on ? outOf(mul(m.dir, R + m.h + .9), .3, .3, true) : outOf(mul(m.dir, R + m.h), .3, 1.5);
+  const m = me, R = planet.R;
+  if (!s.on) { const top = bearsAt(m.dir); if (top !== null && m.h > top - .4) return; }   // (he is over it, and will come down on it)
+  const hit = s.on ? outOf(mul(m.dir, R + m.h + .9), .3, .3, true) : outOf(mul(m.dir, R + m.h), .3, 1.5);
   if (!hit) return;
   const [q, way] = hit, into = -dot(s.v, way);
   m.dir = norm(q); m.h = s.on ? bedAt(m.dir) : len(q) - R;
   if (into > 0) { s.v = add(s.v, mul(way, into * 1.1)); if (into > 3 && time - (s.struck || -9) > .3) { s.struck = time; s.knock = into; } }
+  // (who is wedged, and meets it again at every step for half a second, loses his speed and comes to stand, or he would gain it for as long as he is held)
+  if (!s.met || time - s.met.at > .1) s.met = { from: time }; s.met.at = time;
+  if (time - s.met.from > .5) s.v = mul(s.v, .96);
 }
 
 // ---- in the hollow of the wave
@@ -17219,33 +18102,36 @@ function inHollow(p) {
   const Q = planet.wonder, T = Q.T, [x, y, z] = liesOn(Q, p), w = T.inside(x, y, z);
   if (!w) return null;
   const [ex, ey, up] = axesAt(Q, x, y), to = ([a, b, c]) => add(add(mul(ex, a), mul(ey, b)), mul(up, c));
-  return { ...w, n: norm(to(w.n)), on: norm(to(w.on)) };
+  return { ...w, n: norm(to(w.n)), on: norm(to(w.on)), mid: w.mid && norm(to(w.mid)) };
 }
+// (one gets into it at its wall: whoever slides over the hill behind that is a long way beyond it, and not in it)
 function rollsIn(dt) {
   const m = me, s = m.slide, Q = planet.wonder;
   if (!Q || !Q.T.inside || !nearWonder(m.dir)) { if (s.rolls) s.rolls = null; return false; }
   let p = s.rolls ? s.rolls.p : mul(m.dir, planet.R + m.h), w = inHollow(p);
-  if (!w || !s.rolls && (w.gap > .6 && !(s.v && dot(s.v, w.n) < 0 && w.gap < 2) || kite.open || s.feet)) { if (s.rolls) leavesHollow(s); return false; }
+  if (!w || !s.rolls && (w.gap < -1 || w.gap > .6 && !(s.v && dot(s.v, w.n) < 0 && w.gap < 2) || kite.open || s.feet)) { if (s.rolls) leavesHollow(s); return false; }
   const calm = STILL.matches, G = (planet.K.g || 7) * SLIDE.pull;
   if (!s.rolls) s.rolls = { p, up: m.dir, eye: cam.pos.slice(), off: sub(cam.pos, p), yaw: angleOf(m.fwd, w.on, m.dir), pitch: m.pitch + s.tilt, at: time, still: 0, over: 0, turned: 0, was: w.q };
   const o = s.rolls;
   m.sit = 0;
   // looking about; and left alone, the eye comes back to where the tube leads
   const swing = look.x * SENS + (held('arrowright') - held('arrowleft')) * dt * 1.6;
-  o.yaw = clamp(o.yaw + swing, -2.6, 2.6);
+  o.yaw = Q.T.turns ? angleIn(o.yaw + swing) : clamp(o.yaw + swing, -2.6, 2.6);
+  // (one that is gone up and down again: as soon as he falls back it leads the other way, and the eye, which looks where it did, comes round to that)
+  if (Q.T.turns && dot(s.v, w.on) < -.8) { Q.T.sense *= -1; w = inHollow(p); o.yaw = angleIn(o.yaw + Math.PI); o.swung = 1; }
   o.pitch = clamp(o.pitch - look.y * SENS + (held('arrowup') - held('arrowdown')) * dt * 1.2, -1.2, 1.2);
   o.still = Math.abs(swing) > 1e-4 || Math.abs(look.y) > 0 ? 0 : o.still + dt;
   const f = clamp(held('w') - held('s') - stick.y, -1, 1), r = Math.abs(stick.x) < .12 ? held('d') - held('a') : clamp(held('d') - held('a') + stick.x, -1, 1), space = !!held(' ');
   if (space && !s.held) s.wants = time;
   s.held = space; s.pulls = 0;
-  s.landed = null; s.hops = s.pushes = s.burnt = false; s.splash = s.knock = 0; s.under = ICE;
+  s.landed = null; s.hops = s.pushes = s.burnt = false; s.splash = s.knock = 0; s.under = Q.T.under ? Q.T.under() : ICE;
   const from = m.dir, tuck = f > .15 ? 1 - f / 3 : 1;
   for (let i = 0, n = Math.max(1, Math.ceil(dt * 120 - .01)); i < n; i++) {
     const h = dt / n, up = norm(p);
     let v = s.v;
     const level = sub(v, mul(w.n, dot(v, w.n))), speed = len(v), way = len(level) > .3 ? norm(level) : w.on, side = cross(way, w.n), ahead = veer(norm(sub(w.on, mul(w.n, dot(w.on, w.n)))), w.n, o.yaw);
     // where you look, there you carve; a and d lean you over
-    const a = Math.atan2(dot(ahead, side), dot(ahead, way)), most = lerp(SLIDE.turn[0], 1.25, smooth(5, 26, speed)), want = clamp((clamp(a, -1, 1) * .8 + r * 1.2) * 2.6, -most, most) * (s.on ? 1 : .3);
+    const a = Math.atan2(dot(ahead, side), dot(ahead, way)), most = lerp(SLIDE.turn[0], 1.25, smooth(5, 26, speed)), keeps = w.mid ? 4 * Math.atan2(dot(w.mid, side), dot(w.mid, way)) : 0, want = clamp((clamp(a, -1, 1) * .8 + r * 1.2) * 2.6 + keeps, -most, most) * (s.on ? 1 : .3);   // (mid: where it is narrow, the way back to its middle, that one falls into)
     s.turn += (want - s.turn) * (1 - Math.exp(-h * HOLLOW.grip));
     if (time - s.wants < .14 && s.on) { v = add(v, mul(w.n, SLIDE.hop * .8)); s.wants = -9; s.hopped = true; s.on = false; s.air = 0; s.hops = true; }
     // the air goes the same way, and holds you back only as much as you are faster
@@ -17258,7 +18144,10 @@ function rollsIn(dt) {
       s.dig += ((f < -.15 ? -f : 0) - s.dig) * (1 - Math.exp(-h * 12));
       const less = SLICK[ICE] * G * clamp(1 + s.load / G, 0, 3) + s.dig * SLIDE.brake * .5 + .06 * l * most * (s.turn / most) ** 2;
       v = mul(v, l > .001 ? Math.max(l - less * h, 0) / l : 0); l = len(v);
-      if (f > .15 && l < SLIDE.rink) { s.kick += h / 1.05; const q = s.kick % 1; if (q < .55) v = add(v, mul(l > .5 ? mul(v, 1 / l) : w.on, 9 * (1 - (l / (SLIDE.rink + .6)) ** 2) * f * Math.sin(Math.PI * q / .55) ** 2 * h)); if (q < h / 1.05) { s.foot = -(s.foot || 1); s.pushes = true; } } else s.kick = .1;
+      // (on the wheel one can push only where one has one's weight on one's feet, low down: so it is up one side and the other, higher each time. And there nothing holds him back: he goes on gaining)
+      const weighs = Q.T.turns ? clamp(1.3 * dot(up, w.n), 0, 1) : 1;
+      if (f > .15 && l < SLIDE.rink) { s.kick += h / 1.05; const q = s.kick % 1; if (q < .55) v = add(v, mul(l > .5 ? mul(v, 1 / l) : w.on, 9 * (1 - (l / (SLIDE.rink + .6)) ** 2) * f * Math.sin(Math.PI * q / .55) ** 2 * h * weighs)); if (q < h / 1.05) { s.foot = -(s.foot || 1); s.pushes = true; } } else s.kick = .1;
+      if (f > .15 && l > 6 && Q.T.push) v = mul(v, 1 + (Q.T.push[o.swung || 0] ?? 0) * weighs * f * Math.max(1 - (l / 38) ** 2, 0) * h / l);
       v = veer(v, w.n, s.turn * h);
     } else { v = add(v, mul(up, -G * h)); s.air += h; }
     const q = add(p, mul(v, h)), next = inHollow(q);
@@ -17267,7 +18156,7 @@ function rollsIn(dt) {
     const pulls = -dot(up, next.n) * G;
     if (s.on) {
       const press = -next.gap * 2 / (h * h) - Math.max(pulls, 0);
-      if (next.gap > .004 || pulls > 0 && press < 0) { s.on = false; s.air = 0; s.hopped = false; p = q; }
+      if (next.gap > .004 || pulls > 0 && press < 0) { s.on = false; s.air = 0; s.hopped = false; p = Q.T.turns ? add(q, mul(next.n, Math.max(-next.gap, 0) + .002)) : q; }
       else {
         const into = -dot(v, next.n), on = add(v, mul(next.n, into)), l = len(on), sp = len(v);
         v = l > 1e-4 ? mul(on, sp / l) : v;
@@ -17317,6 +18206,7 @@ function rollsIn(dt) {
   if (s.slow > .5 || s.dig > .5 && speed < 1.6) { leavesHollow(s); getsUp(); }
   return true;
 }
+const angleIn = a => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
 // the angle from one way to another, seen from over `up`: to the right is more
 const angleOf = (v, from, up) => { const a = sub(v, mul(up, dot(v, up))), b = sub(from, mul(up, dot(from, up))); return Math.atan2(dot(a, cross(b, up)), dot(a, b)); };
 // Out of it: from here on the ground is the land again
@@ -17332,6 +18222,14 @@ function leavesHollow(s) {
 }
 // whether it keeps d, and m metres round it, for itself: nothing is put down there, no herd grazes there and no line of lights goes through
 function keptBy(d, m = 0) { const Q = planet.wonder; if (!Q || dot(d, Q.d) < Math.cos((Q.r + m) / planet.R)) return false; const [x, y] = liesOn(Q, d); return Q.T.keeps(x, y, m); }
+// Whether anything of it stands in the way there of a beast, or of whoever rides one: no higher over the ground than such a one is, and more than it steps over. And whether a beast keeps away: where one can go
+// about under it (free) only from that, and elsewhere from all of it
+function barsBeast(d) {
+  if (!nearWonder(d)) return false;
+  const [x, y] = liesOn(planet.wonder, d), h = heightAt(d);
+  return [[0, 0], [1.3, 0], [-1.3, 0], [0, 1.3], [0, -1.3]].some(([u, v]) => lidsAt(x + u, y + v).some(([lo, hi]) => lo < h + 3.6 && hi > h + .9));
+}
+const keepsOff = d => (planet.wonder && planet.wonder.T.free ? barsBeast(d) : keptBy(d));
 // How fast the air rises at p because of it, m/s (airRises())
 function wonderAir(p) { const Q = planet.wonder; return Q && Q.T.air && dot(norm(p), Q.d) > Q.cos ? Q.T.air(liesOn(Q, p)) : 0; }
 // A frame of it: the eye is kept out of it, and once you have been there it is on the chart
@@ -17341,8 +18239,14 @@ function wonderStep(dt) {
   if (!Q || !Q.mesh || !(dt > 0) || mode !== 'walk' && mode !== 'fly') return;
   const p = norm(cam.pos), T = Q.T;
   Q.far = dot(p, Q.d) > 0 ? gapTo(p, Q.d) : 1e9;
+  // (a step up on it, over a root or onto a ledge, is for the legs: the eye comes up after them)
+  const on = Q.far < Q.r + 24 && mode === 'walk' && !me.slide && !me.mount, up = on && me.vr === 0 && Q.trod !== undefined ? me.h - Q.trod - .12 : 0;
+  if (up > .1 && up < 1.2) { const by = mul(me.dir, -up); me.off = add(me.off, by); cam.pos = add(cam.pos, by); }
+  Q.trod = on ? me.h : undefined;
   if (Q.far < Q.r + 30 && !(me.slide && me.slide.rolls)) { const hit = outOf(cam.pos, .35); if (hit) cam.pos = hit[0]; }
   if (Q.far < Q.r + 24) { dry.o = liesOn(Q, cam.pos); dry.a = axesAt(Q, dry.o[0], dry.o[1]); }
+  // (whoever jumps up under what hangs there has it on his head, and comes down again)
+  if (mode === 'walk' && !me.slide && me.vr > 0 && nearWonder(me.dir)) { const [x, y] = liesOn(Q, me.dir), roof = lidsAt(x, y).find(([lo, hi]) => lo < me.h + 1.95 && lo > me.h + .9 && hi > me.h + 1.4); if (roof) { me.h = Math.max(roof[0] - 1.95, floorAt(me.dir)); me.vr = -.01; } }
   if (Q.far < 420 && T.step) T.step(dt, liesOn(Q, cam.pos), Q);
   wonderSounds(dt);
   if (!Q.been && Q.far < Q.r && (([x, y, z]) => (mode === 'walk' ? T.keeps(x, y, 0) : lidsAt(x, y).some(([lo]) => lo > z)))(liesOn(Q, cam.pos))) { Q.been = true; keep(); }
@@ -17374,7 +18278,7 @@ function wonderLine() {
   const Q = planet.wonder, run = Q && Q.T.run ? Q.T.run(Q) : [];
   if (run.length < 60) return null;
   const f = hangs({ run, goal: -1 });
-  for (const l of f.lights) { const k = run.findIndex(q => q.t >= l.t), q = run[k < 0 ? run.length - 1 : k]; l.p = mul(q.d, planet.R + Math.max(q.h, bedAt(q.d)) + 1); }
+  for (const l of f.lights) { const k = run.findIndex(q => q.t >= l.t), q = run[k < 0 ? run.length - 1 : k]; l.p = mul(q.d, planet.R + Math.max(q.h, heightAt(q.d)) + 1); }
   return Object.assign(f, { at: NaN, way: run.filter((q, i) => i % 24 === 0).map(q => q.d) });   // (at: they are not hung anew: lightsNow())
 }
 // what is kept of it, behind the signs of the small places (leftBehind()): that you have been there
@@ -17389,7 +18293,7 @@ function wonderSounds() {
   if (wonderVoice && (wonderVoice.of !== Q || wonderVoice.ac !== ac)) { wonderVoice.out.gain.setTargetAtTime(0, wonderVoice.ac.currentTime, .3); const old = wonderVoice; setTimeout(() => { old.out.disconnect(); if (old.gone) old.gone(); }, 2500); wonderVoice = null; }
   if (!T.voice) return;
   if (!wonderVoice) { if (!on) return; const out = ac.createGain(); out.connect(outside); wonderVoice = { of: Q, ac, out, ...T.voice(out) }; }
-  wonderVoice.out.gain.setTargetAtTime(on ? 1 : 0, ac.currentTime, .3);
+  for (const g of [wonderVoice.out, wonderVoice.hear]) if (g) g.gain.setTargetAtTime(on ? 1 : 0, ac.currentTime, .3);   // (hear: what comes up through one's boots, where there is no air)
   if (on) T.sounds(wonderVoice, liesOn(Q, cam.pos), Q, ac.currentTime);
 }
 // (a band of what goes on and on, and how loud: steady() plays the recording into it)
@@ -20444,7 +21348,7 @@ function isYours(S, T, ways, more) {
 // one on two
 function stepsOn(S) {
   const Y = S.yours, many = S.kind.gait.legs.length, on = many > 2 ? 2 : 1;
-  Y.keep = keepsOff(S);
+  Y.keep = goesRound(S);
   while (Y.last < Y.k + on * 2) waymark(S);
   for (let n = Y.k + 1; n <= Y.k + on; n++) if (!S.spots.has(n)) setsFoot(S, n);
   for (const n of S.spots.keys()) if (n < Y.k - 2 * many) S.spots.delete(n);
@@ -20499,7 +21403,7 @@ function waymark(S) {
   delete Y.ways[Y.last - 12];
 }
 // What it goes round: where, and how wide that is, m
-function keepsOff(S) {
+function goesRound(S) {
   const p = planet, out = p.beacons.filter(b => b !== S.signal).map(b => [b.dir, 8]), here = S.pose.d, near = d => dot(d, here) > 0 && gapTo(d, here) < 90;
   if (ship.parked || ship.aloft || ship.coming) out.push([ship.coming ? ship.coming.at.spot : norm(ship.pos), 5]);
   for (const f of p.finds) out.push([norm(f.pos), f.what === 'stones' ? HENGE + 2 : 3.5]);
@@ -20869,7 +21773,7 @@ function* wayOver(S, from, to) {
   const by = [1, 65, 64, 63, -1, -65, -64, -63], at = c => dirs[c] || (dirs[c] = faceDir(c >> 12, ((c & 63) + .5) * 16 - .5, ((c >> 6 & 63) + .5) * 16 - .5)), highOf = c => (high[c] < 1e8 ? high[c] : (high[c] = bedAt(at(c))));
   // (how high the land stands about it, where its arms would be in it)
   const walls = c => { if (top[c] > -1e8) return top[c]; const x = c & 63, y = c >> 6 & 63; if (x < 1 || x > 62 || y < 1 || y > 62) return top[c] = highOf(c); let h = highOf(c); for (const k of by) h = Math.max(h, highOf(c + k)); return top[c] = h; };
-  for (const [d, m] of keepsOff(S)) if (m > 2.6) { const [e, g] = levelAt(d), r = m + 11; for (let x = -r; x <= r; x += 7) for (let y = -r; y <= r; y += 7) { const far = Math.hypot(x, y), c = walkCell(norm(add(mul(d, R), add(mul(e, x), mul(g, y))))); if (far < r) more[c] = Math.max(more[c], 60 * smooth(r, m, far)); } }
+  for (const [d, m] of goesRound(S)) if (m > 2.6) { const [e, g] = levelAt(d), r = m + 11; for (let x = -r; x <= r; x += 7) for (let y = -r; y <= r; y += 7) { const far = Math.hypot(x, y), c = walkCell(norm(add(mul(d, R), add(mul(e, x), mul(g, y))))); if (far < r) more[c] = Math.max(more[c], 60 * smooth(r, m, far)); } }
   yield;
   const c0 = walkCell(from), c1 = walkCell(to), left = c => R * Math.acos(clamp(dot(at(c), to), -1, 1)), put = (c, f) => { const b = Math.floor(f / 6); (rows[b] || (rows[b] = [])).push(c); };
   cost[c0] = 0; put(c0, left(c0));
@@ -20898,7 +21802,7 @@ function* wayOver(S, from, to) {
 }
 // Where it stops by the light b, coming from there: some fifty metres short of it, on the evenest ground, dry, and with room to lie down on; for there it may have to
 function standsBy(S, b, from) {
-  const p = planet, way = toward(b.dir, from), keep = keepsOff(S).filter(([d]) => gapTo(d, b.dir) < 130 && gapTo(d, b.dir) > 3), reach = S.kind.sleeps[0] / Math.min(S.kind.long, 1);
+  const p = planet, way = toward(b.dir, from), keep = goesRound(S).filter(([d]) => gapTo(d, b.dir) < 130 && gapTo(d, b.dir) > 3), reach = S.kind.sleeps[0] / Math.min(S.kind.long, 1);
   let best = null;
   for (const m of [44, 50, 57, 66, 78]) for (let k = -8; k < 8; k++) {
     const a = k * Math.PI / 8, d = outFrom(b.dir, veer(way, b.dir, a), m), f = toward(d, b.dir), h = [bedAt(d)];
@@ -22238,6 +23142,8 @@ let strode = .9, foot = 1;
 const UNDER = { [SAND]: 'sand', [GRASS]: 'grass', [DRY]: 'earth', [ROCK]: 'rock', [SNOW]: 'snow', [ICE]: 'ice', [LAVA]: 'gravel', [WATER]: 'wade' }, STEP = .5;
 // the ground at d, as a foot finds it: water too in the sea, in a stream, and on the beach while the surf's wash is over it
 function trodden(d) {
+  const up = wonderUnder(d);
+  if (up) return up;
   if (planet.sea && (heightAt(d) < 0 || planet.sea === 1 && washAt(d) > heightAt(d))) return planet.sea > 1 ? LAVA : WATER;
   return (planet.streams || []).some(S => S.at.some(q => gapTo(q.d, d) < q.half)) || poolAt(d) ? WATER : matAt(d);
 }

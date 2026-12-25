@@ -60,13 +60,24 @@ and each light you go through flies apart in sparks and plays the next note of t
 
 ![sliding on your back over evening snow past a street lamp and tall crystals, the planet's ring across the sky, then over an edge and down into a rift of glowing ice, small lamps leading the way](shots/slide.webp)
 
-Some worlds have one great thing on them, large enough to be seen from orbit. On the ice it is a wave that froze as it broke, forty
+Nearly every world has one great thing on it, large enough to be seen from orbit. On the ice it is a wave that froze as it broke, forty
 metres high, and blue where the light comes through it. Slide down its face and in under the lip, along a line of lights, through a tube
 that narrows and falls, and out at the end with the kite open: the wind that blows up the back of it takes you to where you began. In the
 sea stands an arch, worn through by the waves, wide enough for the ship or for a kite, and it answers whoever comes through with a note,
 the louder the faster. A molten world has a stand of basalt columns like the pipes of an organ. Climb onto one that smokes, and wait.
 
+A green world has an old tree. One of its roots winds up round the trunk like a road; walk it to the top and out along the bare bough,
+and step off with the kite. Out of a desert reaches a hand of stone: up the arm, over the palm, and down a finger on your back. In the
+woods stand caps as tall as towers, each of which throws you on to the next, higher every time, and which shine at night. And on a world
+without air somebody has left a wheel, half sunk in the dust, a piece broken out of its rim. Slide up the inside of it on one side, then on the other,
+and you may get all the way over the top.
+
 ![a wave of blue ice forty metres high with a white hare sitting before it; then sliding on your back under its lip past small lights, through a tube of ice toward the daylight at its end, and out over the snow under a red kite](shots/wave.webp)
+
+| | |
+|---|---|
+| ![an enormous old tree over a green valley, a root winding up round its trunk with small lights along it](shots/tree.jpg) | ![a hand of pale stone as large as a hill reaching out of a red desert, the planet's ring behind its fingers](shots/hand.jpg) |
+| ![mushrooms as tall as towers on a hill at night, their undersides glowing green](shots/caps.jpg) | ![a broken wheel standing half sunk in grey dust before the sun, small lights along the inside of its rim](shots/wheel.jpg) |
 
 With the sound on, the signals you have not read call out from a few hundred metres, louder as you come
 closer and in the ear on their side. Each call is a pulse of the beam's light, heard as much later
