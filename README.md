@@ -21,7 +21,8 @@ You start in orbit. Every planet has five signals on the ground, visible as beam
 colour none of its ground has (a world that is almost all ocean may have fewer). Click, and the ship takes you down: through
 the wide gap in the ring where the world has one, low over the land and up to the nearest signal, where it waits. Press `F` to
 land, and walk into the light: a signal only counts on foot. `F` lands from any height, too. Turn the nose, and it flies where you look
-instead; hold `W` and it dives, levels out and skims the land. Let go of it out in space, and it comes round to the planet again.
+instead; hold `W` and it dives, levels out and skims the land. Let go of it low over the land, or get in and touch nothing, and it goes
+on to the nearest signal by itself; let go of it out in space, and it comes round to the planet again.
 
 The ship was put together by hand, out of worn plates: a long neck, an eye painted on either side of the bow, and one red wing
 that came off some other ship. You fly it from behind (`V` looks out of it instead). It banks before you do, tucks its wings in for a
@@ -45,8 +46,9 @@ the way you look. Ice hardly holds you, snow a little, rock most of all. Over a 
 and if you come down on a slope that falls as you do you lose none of it; go fast enough and water carries you, too.
 `space` kicks off, `S` brakes, and `C` has you up and running.
 Hold `space` in the air and a kite opens over you. It has no engine: look down and it goes faster, look up and it
-climbs for as long as your speed lasts. The air rises in the beam of every signal you have read, to 160 metres, and along the slopes
-the wind blows on; from the top of a beam you can sail a third of the way round the world.
+climbs for as long as your speed lasts. The air rises in the beam of every signal you have read: specks of light go up in it, and
+if you stand there and hold `space` so do you, to 160 metres. It rises along the slopes the wind blows on, too. From the top of a beam
+you can sail a third of the way round the world, and the next signal is mostly nearer than that.
 Down some of the slopes runs a line of small lights. A glimmer goes down it now and then and shows how fast; slide it,
 and each light you go through plays the next note of that world's own tune.
 With the sound on, the signals you have not read call out from a few hundred metres, louder as you come
