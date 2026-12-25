@@ -24,10 +24,11 @@ land, and walk into the light: a signal only counts on foot. `F` lands from any 
 instead; hold `W` and it dives, levels out and skims the land. Let go of it low over the land, or get in and touch nothing, and it goes
 on to the nearest signal by itself; let go of it out in space, and it comes round to the planet again.
 
-The ship was put together by hand, out of worn plates: a long neck, an eye painted on either side of the bow, and one red wing
-that came off some other ship. You fly it from behind (`V` looks out of it instead). It banks before you do, tucks its wings in for a
-dive and holds them out to slow down, and low over the land by day its shadow runs along with it, and comes up to meet it as it sets
-down. Standing, it folds its wings over its back, ticks as it cools, and turns its bow after you as you walk round it.
+The ship was put together by hand, out of worn plates: a long neck, an eye painted on either side of the bow, and one red
+wing that came off some other ship. You fly it from behind and a little above (`V` looks out of it instead). It banks before
+you do, tucks its wings in for a dive and holds them out to slow down, and low over the land by day its shadow runs along
+with it, and comes up to meet it as it sets down. Standing, it folds its wings over its back, ticks as it cools, and turns
+its bow after you as you walk round it.
 
 ![the ship from behind as it leans into a turn over a bay, mountains ahead, one wing red and one white, its ring of an engine burning](shots/ship.jpg)
 

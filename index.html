@@ -7464,7 +7464,8 @@ function fly(dt) {
     for (const [at, r, tall] of [...town.solid, ...yonder.solid]) if (tall && gapTo(at, d) < 14) need = Math.max(need, heightAt(at) + tall - Math.max(0, gapTo(at, d) - r - 1) * 1.6);
     if (sp > 2) for (let x = .5; x <= lead + 22; x += .5) need = Math.max(need, groundAt(norm(add(s.pos, mul(vh, x / sp)))) - Math.max(0, x - lead));
   }
-  const soft = planet.R + need + 1.6, hard = planet.R + groundAt(d) + 1;
+  // (seen from outside, the ship has to fit under the eye)
+  const soft = planet.R + need + (s.setting > 0 ? 1.6 : lerp(1.6, 4.9, craft.out)), hard = planet.R + groundAt(d) + 1;
   const r = clamp(was < soft ? was + (soft - was) * (1 - Math.exp(-dt * 12)) : was, hard, planet.R * 6);
   s.borne = r > was;   // the floor is holding the ship up
   if (r !== was) {
@@ -8516,7 +8517,7 @@ const craft = {
   shut: 1, gear: 1, sweep: 0, flare: 0, tuck: 0, neck: [.7, 0], bow: [-.14, 0], small: -1.25, mast: .08, lid: [0, 0], ladder: 0, side: -1, burn: 0, jet: 0, lamps: [0, 0, 0, 0], room: 0,
   turn: [0, 0], out: 1, bank: 0, push: 0, aside: 0, low: 0, shy: 0, beats: 0, beatAt: -9, tally: 0, enters: -9, wary: 0, white: 0, wet: 0, looks: [0, 0], hand: 0,
 };
-const BEHIND = 9, BELOW_ = 2.35, AXIS = .9, STERN = 1.4, BEAT = .62, AHEAD = .6;   // (AHEAD: how far before the middle of its feet its origin lies, on the ground; AXIS, STERN: the point it turns about in the air, so high over its own origin and so far behind it)
+const BEHIND = 10.5, BELOW_ = 2.75, AXIS = .9, STERN = 1.4, BEAT = .62, AHEAD = .6;   // (AHEAD: how far before the middle of its feet its origin lies, on the ground; AXIS, STERN: the point it turns about in the air, so high over its own origin and so far behind it)
 const nearer = (v, to, rate, dt) => v + (to - v) * (1 - Math.exp(-dt * rate)), paced = (v, to, most) => v + clamp(to - v, -most, most);
 // a way turned toward another by a share of the angle between them, round the short way
 const swing = (a, b, k, by) => { const x = cross(a, b), l = len(x), w = Math.atan2(l, dot(a, b)); return w < 1e-5 ? b : norm(spun(a, l > .02 ? mul(x, 1 / l) : by, w * k)); };
@@ -8567,24 +8568,15 @@ function before(dt) {
   c.bank = nearer(c.bank, clamp(c.turn[0] * .7 + slide * .55, -1.2, 1.2), 6, dt);
   c.push = nearer(c.push, s.setting > 0 ? 1.6 : s.guide && !s.guide.low || s.leaving ? .5 : hand, 2.4, dt);
   let x = clamp(c.turn[0] * 1.5, -2.4, 2.4), y = -BELOW_ * slim + clamp(c.turn[1] * .8, -1.1, .2) - .5 * Math.max(c.push, 0) + .07 * calm * Math.sin(time * 1.35), z = BEHIND * slim - STERN + 1.1 * c.push;
-  // Low down it keeps off the ground, and so comes up into the picture: there it draws aside, to the right, out of the middle of
-  // it and out of the way of a signal that would be behind it (what is said is said to the left of it: craftWide())
-  // (and where one would still lie behind a wing, or it has had to come up into the picture, it draws its wings in)
-  let side = 0, shy = 0;
-  for (const b of planet.beacons) {
-    const w = sub(add(b.base, mul(b.dir, 2)), s.pos), far = dot(w, s.fwd);
-    if (b.got || far < z || far > 700) continue;
-    const bx = dot(w, right) / far * z, by_ = dot(w, s.up) / far * z;
-    if (by_ < y + 2.6 && by_ > y - 1.4 && Math.abs(bx - x) < 6) shy = 1;
-    if (bx > x - 2.6 && bx < x + 1.3 && by_ < y + 2.6 && by_ > y - 1.4) side = Math.max(side, 2.6 + bx - x);
-  }
+  // It flies in the middle, with its nose where you are going. Only where the ground under it holds it up in the picture, and as it sets
+  // down, does it draw aside, to the right, and its wings in (what is said is said to the left of it: craftWide())
   const at = (x_, y_) => add(s.pos, add(mul(right, x_), add(mul(s.up, y_), mul(s.fwd, z))));
   let p = at(x, y), d = norm(p);
   const clear = () => { let top = -1e9; const f = toward(d, s.fwd); for (const m of [-1.6, 0, 1.5, 3, 5, 6.5]) top = Math.max(top, groundAt(outFrom(d, f, m))); return planet.R + top + .55 + AXIS; };
   const short = Math.max(clear() - len(p), 0);
   c.low = nearer(c.low, short, short > c.low ? 9 : 3, dt);
-  side = Math.max(side, 3.7 * smooth(.4, 1.5, c.low) + 2.4 * smooth(2, 3.4, c.low), s.setting > 0 ? 3.7 * smooth(14, 8, alt) : 0);
-  c.shy = Math.max(shy, smooth(.3, .9, c.low));
+  const side = Math.max(3.7 * smooth(.4, 1.5, c.low) + 2.4 * smooth(2, 3.4, c.low), s.setting > 0 ? 3.7 * smooth(14, 8, alt) : 0);
+  c.shy = smooth(.3, .9, c.low);
   c.aside = nearer(c.aside, side, 3, dt);
   x += c.aside;
   p = add(at(x, y), mul(d, c.low));
@@ -8592,7 +8584,8 @@ function before(dt) {
   const least = planet.R + groundAt(norm(p)) + .3 + AXIS;
   if (len(p) < least) p = mul(norm(p), least);
   const dive = -dot(s.fwd, out);
-  return { pos: p, yaw: clamp(c.turn[0] * .3, -.5, .5), pitch: clamp(c.turn[1] * .15, -.22, .13) + lerp(.13, -.09, smooth(.3, .8, dive) * smooth(30, 120, speed)) + (s.setting > 0 ? .07 : 0), roll: c.bank, alt, speed, dive };
+  // (tilt: it is seen from a little over its back, so that it is a ship and not an engine that you look at; it levels out as it sets down)
+  return { pos: p, tilt: clamp(c.turn[1] * .15, -.22, .13) + lerp(.42, .14, Math.max(s.setting > 0 ? smooth(15, 5, alt) : 0, smooth(.4, 1.6, c.low))), yaw: clamp(c.turn[0] * .3, -.5, .5), pitch: clamp(c.turn[1] * .15, -.22, .13) + lerp(.13, -.09, smooth(.3, .8, dive) * smooth(30, 120, speed)) + (s.setting > 0 ? .07 : 0), roll: c.bank, alt, speed, dive };
 }
 // The ring at its stern, or its bow, is where the words are said that go in the middle at the foot of the picture. In flight those
 // are said to the left of it: how many columns of the text further, for words that many columns wide (none where there is no room)
@@ -8667,7 +8660,7 @@ function craftStep(dt) {
     ({ z, y } = turnedBy(f, up, 1.12 + .06 * Math.sin(t * .17), -.08 + .16 * late + .03 * Math.sin(t * .29), -.52 - .3 * late + .05 * Math.sin(t * .21)));
   } else if (how === 'flies') {
     F = before(new_ ? 1e3 : dt);
-    ({ z, y } = turnedBy(s.fwd, s.up, F.yaw, F.pitch, F.roll)); to = add(F.pos, sub(sub(mul(z, STERN), mul(y, AXIS)), mul(s.up, 6.5 * (1 - smooth(.5, 1, c.out)))));
+    ({ z, y } = turnedBy(s.fwd, s.up, F.yaw, F.tilt, F.roll)); to = add(F.pos, sub(sub(mul(z, STERN), mul(y, AXIS)), mul(s.up, 6.5 * (1 - smooth(.5, 1, c.out)))));
   } else {
     // (from within there is the bow alone, that comes up into the picture as you set off, and leads the way you turn)
     F = before(new_ ? 1e3 : dt);
@@ -21056,7 +21049,8 @@ function drawOver(cols, bar) {
   // a message goes over the chart and the lists, on a line cleared of them; one that a key's answer covered comes back
   if (ui.held && time >= ui.until) say(ui.held.msg, ui.held.left);
   if (time < ui.until) {
-    const lines = wrap(ui.msg, cols - 4), off = craftWide(cols, Math.max(...lines.map(l => l.length)) + 2), low = opts.line ? Math.min(bar - 2, ui.padRow - 1) : Math.min(low0 - 3, ui.padRow - 4);
+    // (in flight the ship is in the middle, low down: what is said goes over it, against the sky)
+    const over = mode === 'fly' && craft.how === 'flies' && !ui.chart, lines = wrap(ui.msg, cols - 4), off = over ? 0 : craftWide(cols, Math.max(...lines.map(l => l.length)) + 2), low = over ? Math.round(bar * .14) + lines.length - 1 : opts.line ? Math.min(bar - 2, ui.padRow - 1) : Math.min(low0 - 3, ui.padRow - 4);
     tape.hush = [low - lines.length + .4, low + 1.8];
     lines.forEach((l, i) => {
       const y = low - lines.length + 1 + i;
