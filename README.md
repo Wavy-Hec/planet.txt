@@ -392,7 +392,7 @@ slowed to a third: a bison, a crane, an elk, a bear, a loon, and on the desert t
 A planet is 480 to 660 m in radius, three to four kilometres round. It is a height map on the six
 faces of a cube, 1024x1024 each, a point every metre or so, built from the seed with layered
 Perlin noise: one layer for continents, a ridged one for mountains, a fine one for roughness. Some
-kinds of planet add craters or terraces. Trees, crystals and rock spires are stamped in as bumps.
+kinds of planet add craters or terraces. Crystals and rock spires are stamped in as bumps, and trees for the shade they throw.
 Normals, colours and a material for every texel are baked in the same pass. All of that runs once
 on the CPU and takes two or three seconds; the heights are worked out on worker threads where the
 browser has them. The same heights are what the ship and your feet collide with.
@@ -411,7 +411,7 @@ Drawing is three passes on the GPU.
    compared with the cell's six samples. The only letters in the picture are the animals' coats, and on a world made
    from a text, that text: its water reads its marks from it, along each row, in place of `-~=`.
    Close by, a cell also draws the shapes of things. The first pass notes, for anything within
-   70 m, which part of it a pixel shows: which tier of a fir, which band of a rock spire, which
+   70 m, which part of it a pixel shows: which band of a rock spire, which
    of a crystal's six faces, which plate of the ship, which stone of a ring. Where the
    distance steps between neighbouring samples (the edge of a thing against what is behind it)
    or the part changes, the cell takes the line character that runs that way, `| [ ] _ / \`.
@@ -423,11 +423,11 @@ Drawing is three passes on the GPU.
 
 This is what keeps the picture steady.
 
-- A tree or a rock spire is a near-vertical wall, so the height of a ray above the ground says
+- A rock spire is a near-vertical wall, so the height of a ray above the ground says
   little about how far it can safely go. The march reads a small pyramid of maps of the highest
   and steepest ground in each block: long steps where the way is clear, short ones among steep
-  things, so a spire or a tree near you is not stepped over whole.
-- Surface detail (the mottling of the ground, the beds of a cliff and the cracks in them, the tiers of a fir, the strata of a rock, the swell
+  things, so a spire near you is not stepped over whole.
+- Surface detail (the mottling of the ground, the beds of a cliff and the cracks in them, the strata of a rock, the swell
   and the surf) is drawn only where the picture can resolve it. Anything finer than about four
   characters fades out, because the picture would show it only as static.
 - What lies on the ground stays where it lies. Its marks are not one to a cell: each has a place on the land, laid out in
@@ -446,11 +446,16 @@ This is what keeps the picture steady.
 - The sky is left without characters, as one to every cell was a grid laid over the picture. Clouds are drawn as an
   engraver would: in short strokes that lie along their edges, the more of them the harder the edge.
 
-The height map is too coarse for anything small. So the standing stones, the cairn and the
-one or two dozen trees nearest you are drawn as real shapes, signed distance functions marched in the same shader. Each tree
-grows out of the terrain's plain cone as you walk up to it. Their shadows
+The height map is too coarse for anything small. So the standing stones and the cairn are drawn as real
+shapes, signed distance functions marched in the same shader. Their shadows
 are cast as the clouds' are, by asking what stands between a point of the ground and the
 sun: the bars of the standing stones, the patch under the cairn.
+
+The firs are made in a vertex shader out of nothing but where each one stands, how tall and how wide it is, and a number of its
+own: tiers of boughs, and sprays along every bough, no two trees alike, and one in twenty-five or so dead and bare. The farther off a
+tree is, the closer its sprays draw together, until two of them lie on one another and one can be left out, so you never see a tree
+change as you walk up to it. They are drawn before the march, which reads them, goes no farther than they stand, and lights them as it
+lights the land.
 
 The ship is some flat plates on joints, moved in the script, wing by wing, and drawn as triangles, as games drew them twenty-five years ago. The crystals
 round you are, too. Everything small that somebody left is made of the same few rounded and squared pieces as the animals.

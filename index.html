@@ -151,7 +151,7 @@ const SIDE = S;   // (by a name of its own, where S is the sleeper)
 // ticks. The ones that run together into long lines across the screen (- ~ = +) are kept off the land:
 // they are for what really is level and moves, water and lava (dim cloud has ~ too, metal - = and +).
 const VOID = 0, SKY = 1, CLOUD = 2, WATER = 3, SAND = 4, GRASS = 5, DRY = 6, ROCK = 7, SNOW = 8, TREE = 9, LAVA = 10, ICE = 11, CRYSTAL = 12, SPIRE = 13, SHIP = 14, RING = 15, AURORA = 16, METEOR = 17, FOAM = 18, BEAST = 19, CLOTH = 20;
-// the most firs that are drawn in full, as many as SCENE has room for
+// the most firs near by that are asked after each frame: which stand in the way, keep the rain off and are heard
 const FIRS = 20;
 const RAMPS = [
   " .'`+*",       // void
@@ -1385,6 +1385,7 @@ function* highGround() {
   planet.tops = [];
   for (let level = 0; level < LEVELS; level++, n /= 2) {
     const size = S / n, own = tops, sl = slopes;
+    blockTops[level] = [own, sl];   // (bareGround())
     // each block also takes in its eight neighbours
     const all = [];
     for (let f = 0; f < 6; f++) {
@@ -1593,6 +1594,7 @@ precision highp sampler3D;
 precision highp samplerCube;   // the default is lowp, and the height map holds metres
 
 uniform samplerCube uHeight, uNormal, uAlbedo, uMat, uTops;
+uniform samplerCube uCast;   // the heights with a cone for every fir, that throws its shade
 uniform sampler3D uNoise;
 uniform vec3 uPos, uFwd, uRight, uUp, uSun, uSunCol;
 uniform vec2 uFov;
@@ -1612,7 +1614,6 @@ uniform vec4 uMet[2], uMetB[2], uMetC[2];   // up to two meteors: where each sta
 uniform vec4 uFlash;   // a fireball's light on the ground: where it is in the sky and how bright
 uniform vec2 uMist;   // how thick the mist is at the bottom (0: none) and the height it thins over, metres
 uniform vec4 uShower;   // the showers: how much of them there is, 0 while none is in sight (showerStep() in the script), and how far their rain is blown for each metre it falls
-uniform float uSoaked;   // how wet the firs round the eye are, 0 to 1
 uniform float uHalo;   // 1 where the air holds ice: a ring round the sun, and a bright spot either side of it
 uniform float uChorus;   // 1 once every signal is read: the beams burn again, all together
 uniform vec4 uGiant, uGiantB;   // a giant planet in the sky: which way and how big, radians (0: none); its axis and a seed
@@ -1628,22 +1629,13 @@ uniform vec3 uAlong[2];   // two long waves along the coast, which make a wave b
 uniform sampler2D uRingTex;   // the ring across its width, as design() lays it out
 uniform vec3 uRock;
 uniform vec4 uFind[3], uFindB[3];   // the things to find, the stones first, then the wreck, then the cairn: where and what (0 none, 1 stones, 2 wreck, 3 cairn); which way it faces and one number more
-uniform int uTreeN;
-uniform vec2 uTreeFade;
-uniform vec3 uTreeCol, uTreeAlt, uTreeGlowCol;   // the trees' colour, and the colour they glow if they glow
+uniform vec3 uTreeCol, uTreeGlowCol;   // the trees' colour, and the colour they glow if they glow
 uniform float uTreeGlow, uTreeNight;   // how much they glow; 1 if only at night
 uniform vec4 uMark;   // where the giants of a grove light the ground round them: its middle, and the cosine of its reach
 uniform vec4 uBeacon[5];
 uniform vec4 uGate;      // seen through a door (seeThrough() in the script): the plane the rays begin at, as those before it are on this side of it; 0 anywhere else
 #define SLEEPER 0
 #define QUIET 0
-// (a giant takes the room of eight of them: a phone need not give a shader more than 224 rows for all it is told)
-#if SLEEPER
-#define FIRS 12
-#else
-#define FIRS ${FIRS}
-#endif
-uniform vec4 uTree[FIRS], uTreeB[FIRS];   // the nearest trees: base position and height; radius and a seed
 #if QUIET
 // The fog of the quiet world (murk in the script): how much of it is left, 0 to 1, how much light a metre of it takes, how high
 // over the datum its top lies, and how far everything has gone white; and how strong your own lamp is in it
@@ -1715,6 +1707,29 @@ float ground(vec3 p) {
   float h = textureLod(uHeight, p, 0.).r;
   return uSea.a > .5 ? max(h, 0.) : h;
 }
+// The firs are drawn before all this, by themselves (drawWood() in the script): which way the nearest of them faces here and how far out on its
+// bough this is, its colour and which tree and tier it is, and how deep it lies.
+uniform sampler2D uWoodFace, uWoodCoat, uWoodDeep;
+bool isFir = false;        // whether it is one that is seen here (surface())
+vec4 firFace, firCoat;     // which way it faces, and in w how far out on its bough this is; its colour, and in w which tree and tier it is
+float wall = 1e9;          // how far off it is: nothing past it is looked for
+// (stretch: how long the ray is for a metre ahead. Where one ray stands for four samples it takes the nearest)
+void woodAt(float stretch) {
+  vec2 c = (vUv * .5 + .5) * vec2(textureSize(uWoodDeep, 0));
+  ivec2 at = ivec2(floor(c - .25)), best = at;
+  float d = texelFetch(uWoodDeep, at, 0).r;
+  if (abs(fract(c.x) - .5) > .25) for (int i = 1; i < 4; i++) {
+    float e = texelFetch(uWoodDeep, at + ivec2(i & 1, i >> 1), 0).r;
+    if (e < d) { d = e; best = at + ivec2(i & 1, i >> 1); }
+  }
+  if (d >= 1.) return;
+  firFace = texelFetch(uWoodFace, best, 0); firCoat = texelFetch(uWoodCoat, best, 0);
+  vec2 q = firFace.xy * 2. - 1.;
+  float z = 1. - abs(q.x) - abs(q.y), out_ = firFace.z;
+  firFace = vec4(normalize(vec3(z < 0. ? (1. - abs(q.yx)) * vec2(q.x < 0. ? -1. : 1., q.y < 0. ? -1. : 1.) : q, z)), out_);
+  firCoat.rgb *= firCoat.rgb; firCoat.a = floor(firCoat.a * 255. + .5);
+  wall = .12 / (1. - d) * stretch;
+}
 float above(vec3 p) { return length(p) - uR - ground(p); }
 
 // Distance along the ray to the terrain, or -1.
@@ -1734,6 +1749,7 @@ float above(vec3 p) { return length(p) - uR - ground(p); }
 float march(vec3 ro, vec3 rd) {
   vec2 s = sphere(ro, rd, uR + uTop);
   if (s.y < 0.) return -1.;
+  s.y = min(s.y, wall);
 #if QUIET
   s.y = min(s.y, farthest);
 #endif
@@ -1795,18 +1811,6 @@ float march(vec3 ro, vec3 rd) {
 }
 
 // How far a point is from a few plain shapes
-float sdCapsule(vec3 p, vec3 a, vec3 b, float r) {
-  vec3 pa = p - a, ba = b - a;
-  return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0., 1.)) - r;
-}
-// a capped cone from y = -h (radius r1) to y = +h (radius r2)
-float sdCappedCone(vec3 p, float h, float r1, float r2) {
-  vec2 q = vec2(length(p.xz), p.y), k1 = vec2(r2, h), k2 = vec2(r2 - r1, 2. * h);
-  vec2 ca = vec2(q.x - min(q.x, q.y < 0. ? r1 : r2), abs(q.y) - h);
-  vec2 cb = q - k1 + k2 * clamp(dot(k1 - q, k2) / dot(k2, k2), 0., 1.);
-  float s = cb.x < 0. && ca.y < 0. ? -1. : 1.;
-  return s * sqrt(min(dot(ca, ca), dot(cb, cb)));
-}
 float sdBox(vec3 p, vec3 b) { vec3 e = abs(p) - b; return length(max(e, 0.)) + min(max(e.x, max(e.y, e.z)), 0.); }
 // The angle of a level direction round from the z axis toward the x axis, as atan(v.x, v.y) has it, good to a
 // thousandth of a radian or so and at a small part of its cost. It is only asked which stone of a ring, or of
@@ -1907,47 +1911,6 @@ float thing(vec3 q, float what, float more, out float part) {
   return stones(q, floor(more / 16.), floor(mod(more, 16.)), fract(more) * 2. - 1., part);
 }
 
-// A fir in its own frame (y up, origin at the base): a trunk, a dense middle, and tiers of boughs from a
-// little above the ground to near the top. Each tier is a skirt whose edge goes in and out round the tree
-// where the branches reach, and droops at their tips. The edges stand evenly spaced under a straight
-// outline, and only the tiers either side of a point's height are worked out, so more tiers cost nothing.
-// The middle is a little wider than the cone the terrain holds for the tree, so that cone never shows
-// between the tiers. At fade 0 the fir is a small cone hidden inside it, so what shows there is the
-// terrain's own tree, and a tree grows out of it as the fade rises. part is which piece is nearest: 0 the trunk,
-// 1 + i tier i, the middle counted with the tier at its height.
-const float FIR_OUT = 1.5, FIR_PAD = .45;   // the widest the boughs reach: FIR_OUT r + FIR_PAD metres
-float firTiers(float h) { return clamp(floor(h / 1.25), 4., 11.); }
-float fir(vec3 q, float r, float h, float fade, float seed, out float part) {
-  float outline = r * FIR_OUT + FIR_PAD, rho = length(q.xz);
-  part = 0.;
-  // outside the widest tier the distance to it is a safe step, so the exact shape is only worked out close by
-  if (rho - outline > .6) return rho - outline;
-  float n = firTiers(h), low = .06 + h * .02, gap = (h * .86 - low) / n, a = rho > 1e-4 ? atan(q.x, q.z) : 0., d = 1e3;
-  float i0 = clamp(floor((q.y - low) / gap), 0., n - 1.), arms = 7. + floor(mod(seed, 3.));
-  for (int j = -1; j <= 1; j++) {
-    float i = i0 + float(j);
-    if (i < 0. || i > n - 1.) continue;
-    float yb = low + gap * i, E = outline * (1. - yb / h) * (i < .5 ? 1. : .86 + .14 * fract(i * .618 + seed * .37)), tall = max(E * .9, gap * 1.7);
-    float turn = a * arms + i * 2.4 + seed, tip = .5 + .5 * cos(turn), arm = mod(floor(turn / 6.2831853 + .5), arms);
-    tip *= tip * tip;   // the branches reach out to points, with room between them, some further than others
-    float R = E * (.72 + .28 * tip * (.4 + .6 * fract(arm * .618 + i * .377 + seed * .73))), y = q.y - yb + (.14 + .05 * (n - i)) * tip * smoothstep(.5, 1., rho / E);
-    float dt = sdCappedCone(vec3(q.x, y - tall * .5, q.z), tall * .5, R, R * .05);
-    if (dt < d) { d = dt; part = 1. + i; }
-  }
-  // the middle and the trunk, where they can be nearer than the tiers
-  float core = r * .95 + .25;
-  if (rho - core < d) {
-    float dc = sdCappedCone(q - vec3(0., h * .5, 0.), h * .5, core, .05);
-    if (dc < d) { d = dc; part = 1. + i0; }
-  }
-  if (rho - r * .08 < d) {
-    float dk = sdCapsule(q, vec3(0.), vec3(0., h * .8, 0.), r * .08);
-    if (dk < d) { d = dk; part = 0.; }
-  }
-  if (fade > .5) d += (n3(q * 2.6 + seed) - .5) * .08 * r;
-  return mix(sdCappedCone(q - vec3(0., h * .3, 0.), h * .3, r * .7, 0.), d, fade);
-}
-
 // How much of the sun reaches p: the same rules as the march, along the ray to the sun. The soft edge of
 // a shadow comes from how close the ray passes over the ground: 9 times that height over the distance
 // gone, and past 15 m over 15 m, so a far shadow's edge is 1.7 m wide. With the width fixed, the ray
@@ -1964,7 +1927,8 @@ float shadow(vec3 p, vec3 dir) {
     float rise = dot(dir, q) / r, across = max(sqrt(max(1. - rise * rise, 0.)), .05);
     if (!air) {
       if (a < -1e8) {
-        a = alt - ground(q);
+        float h = textureLod(uCast, q, 0.).r;
+        a = alt - (uSea.a > .5 ? max(h, 0.) : h);
         res = min(res, 9. * a / min(t, 15.));
         if (res < .02) break;
       }
@@ -1977,7 +1941,7 @@ float shadow(vec3 p, vec3 dir) {
         continue;
       }
     }
-    vec2 hi = textureLod(uTops, q, lv).rg;
+    vec2 hi = textureLod(uTops, q, lv).ba;
     float c = alt - hi.x, block = uBlock * exp2(lv);
     if (9. * c >= res * 15.) {
       // above everything near by more than the soft edge: nothing on the way can deepen the shadow until
@@ -2979,12 +2943,12 @@ float crag(vec3 p, vec3 d, float F) {
 vec3 surface(vec3 ro, vec3 rd, float t) {
   vec3 p = ro + rd * t, d = normalize(p);
   float lod = clamp(log2(t * uPix / uTexel), 0., 6.);
-  float h = textureLod(uHeight, d, 0.).r;
-  vec3 n = normalize(textureLod(uNormal, d, lod).xyz * 2. - 1.);
+  float h = isFir ? 9. : textureLod(uHeight, d, 0.).r;
+  vec3 n = isFir ? firFace.xyz : normalize(textureLod(uNormal, d, lod).xyz * 2. - 1.);
   // seen edge-on a pixel covers a long strip of ground, so the colour comes from a coarser level, one at most:
   // more than that and anything thin, a lava vein above all, is averaged away
-  vec4 al = textureLod(uAlbedo, d, min(lod - log2(max(dot(n, -rd), .5)), 6.));
-  vec3 alb = pow(al.rgb, vec3(2.2));
+  vec4 al = isFir ? vec4(0.) : textureLod(uAlbedo, d, min(lod - log2(max(dot(n, -rd), .5)), 6.));
+  vec3 alb = isFir ? firCoat.rgb : pow(al.rgb, vec3(2.2));
   bool sea = uSea.a > .5 && h < 0.;
   // How steep the ground is here, the sea floor too: the surf and its wash are as wide as it is gentle
   float steep = length(cross(n, d)) / max(dot(n, d), .1), hw = h, wet = 0.;
@@ -3013,7 +2977,7 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
   // the border would be drawn as a staircase. Close up the lookup wobbles by about a texel, which makes
   // the border ragged. Trees, crystals, rocks and lava keep their own outline: a wobble there puts their
   // material on the ground beside them, or the ground's on them.
-  mat = floor(textureLod(uMat, d, 0.).r * 255. + .5);
+  mat = isFir ? ${TREE}. : floor(textureLod(uMat, d, 0.).r * 255. + .5);
   if (!sea && F < 2.5 && !solid(mat)) {
     vec3 md = normalize(d + (vec3(n3(p * 1.7), n3(p * 1.7 + 13.), n3(p * 1.7 + 29.)) - .5) * (1.6 * uTexel / uR));
     float m1 = floor(textureLod(uMat, md, 0.).r * 255. + .5);
@@ -3034,13 +2998,13 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
 
   // Props get the structure the height map is too coarse to hold (it has about a metre per point).
   // Only their sides get it: the top of a spire and the ground round a foot are flat and stay plain.
-  float side = 1. - smoothstep(.8, .97, dot(n, d)), alt = length(p) - uR, tips = .6;
+  float side = 1. - smoothstep(.8, .97, dot(n, d)), alt = length(p) - uR, tips = isFir ? firFace.a : .6;
   // Which stratum of a spire and which facet of a crystal this is, for the lines the cell pass draws between them:
   // the strata as they are drawn on its sides below, a whole light and dark band each (worked out where they are
   // drawn, or where the cell pass wants them, within 70 m), and the facets as the normal snaps to them.
   float strata = 0.;
   if (mat == ${SPIRE}. && (t < 70. || F < 7. && side > 0.)) strata = alt * 2.4 + n3(p * .3) * 3.;
-  pid = mat == ${SPIRE}. ? 103. + mod(floor(strata / 6.2832), 50.) : 0.;
+  pid = isFir ? firCoat.a : mat == ${SPIRE}. ? 103. + mod(floor(strata / 6.2832), 50.) : 0.;
   // A crystal has six sides: which one a point is on goes by which way round the crystal its normal leans, the nearest
   // of six directions 60 degrees apart, so the faces meet in edges that run up to the point, and the normal snaps to
   // the middle of its face. Its flat top, where the normal leans no way much, is a face of its own. (Worked out where
@@ -3056,18 +3020,9 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
     facet = normalize(d * dot(n, d) + u * length(across));
     pid = dot(n, d) > .9 ? 159. : 153. + k;
   }
-  if (!sea && F < 7. && side > 0.) {
+  if (!sea && !isFir && F < 7. && side > 0.) {
     vec3 g = (vec3(n3(p * 2.4), n3(p * 2.4 + 17.), n3(p * 2.4 + 31.)) - .5) * fine(F, .42) * side;
-    if (mat == ${TREE}.) {
-      // boughs in tiers about 1.6 m apart, dark underneath and light at the tips; clumps of needles;
-      // a little variety from tree to tree. The tiers go by the height of the point itself: on a
-      // near-vertical side the height map's own value hardly changes from top to bottom.
-      float tier = fract(alt * .62 + n3(p * .35) * .5);
-      n = normalize(n + g * 1.3);
-      float boughs = .25 + 1.05 * smoothstep(.05, .5, tier) + .3 * smoothstep(.8, 1., tier);
-      tips = mix(tips, smoothstep(.05, .9, tier), fine(F, 1.6) * side);
-      alb *= mix(1., boughs, fine(F, 1.6) * side) * mix(1., .6 + .8 * n3(p * 3.1), fine(F, .32) * side) * (.8 + .4 * n3(p * .2));
-    } else if (mat == ${SPIRE}.) {
+    if (mat == ${SPIRE}.) {
       // thick rock strata, light and dark, with cracks
       float layer = sin(strata);
       n = normalize(n + g * .8);
@@ -3162,7 +3117,7 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
     float Fd = mix(F, t * uPix * 8., side);
     float l = max(log2(Fd / .27), 0.), i = floor(l), sc = 3.7 * exp2(-i);
     // (Little of it, or it is mould on the grass and a cow's hide on the snow; and from where none is to be seen it is not worked out)
-    float rough = solid(mat) ? .9 : mat == ${SNOW}. ? .25 : .4, much = (1. - smoothstep(3., 6., l)) * fine(F, 1.5 * Fd) * (mat == ${CRYSTAL}. ? smoothstep(3., 11., t) : 1.);
+    float rough = solid(mat) ? .9 : mat == ${SNOW}. ? .25 : .4, much = (1. - smoothstep(3., 6., l)) * fine(F, 1.5 * Fd) * (isFir ? 0. : mat == ${CRYSTAL}. ? smoothstep(3., 11., t) : 1.);
     // (not on a crystal within ten metres, where its glow is drawn darker and no longer drowns it: a crystal is
     // clear, and the mottling's grain would crawl over its faces as you walk)
     if (much > 0.) alb *= 1. + rough * (mix(n3(p * sc + i * 7.3), n3(p * sc * .5 + i * 7.3 + 7.3), l - i) - .5) * much;
@@ -3191,6 +3146,9 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
     float em = step(.01, al.a) * (al.a - .004);
     // on a world whose trees glow only in the dark, so does everything lit by them
     if (uTreeNight > .5) em *= smoothstep(-.05, -.3, mu);
+    // (the ground under a fir that glows has the light of it, from so far off that the tree itself is too small to be drawn)
+    bool under = uTreeNight > .5 && al.a > .2;
+    if (under) em *= smoothstep(120., 500., t);
     // Each crystal facet glows at its own brightness. Within ten metres or so a crystal is drawn darker, its
     // glow and the light it takes alike: close up the two drown its facets in light, sun and headlamp most of
     // all, and it would be drawn as a wall of #. The ground at its foot has some of its colour and glow, by the
@@ -3202,14 +3160,22 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
       em *= dim;
     }
     glow = em;
-    // trees are lit as the near ones are, so a tree does not change as it comes close and is drawn in full
-    vec3 lit = mat == ${TREE}. ? needles(alb, n, d, mu, sun, vec3(0.), tips, rd, dusky) + alb * (light - sun * ndl - amb) : alb * light;
+    // (a fir is lit as needles are)
+    vec3 lit = mat == ${TREE}. ? needles(alb, n, d, mu, sun, ndl > 0. ? sun : vec3(0.), tips, rd, dusky) + alb * (light - sun * ndl - amb) : alb * light;   // (the sun behind a bough comes through its thin ends)
+    // A glowing fir glows most at the ends of its boughs; some glow only at night, in a colour of their own. Within a few
+    // metres the glow draws back to the very ends and the tree leaves the bloom: the glow of a whole tree at arm's length is a
+    // wall of light, and its tiers and its dark middle do not read.
+    if (isFir && uTreeGlow > 0.) {
+      float near = 1. - smoothstep(3., 12., t), late = uTreeNight > .5 ? smoothstep(-.05, -.3, mu) : 1.;
+      lit += (uTreeNight > .5 ? uTreeGlowCol * late * (.03 + .97 * tips * tips * mix(.5, n3(p * 3.1), fine(F, .5))) : alb) * uTreeGlow * 3.2 * mix(.25 + 1.5 * tips, 1.2 * tips * tips, near);
+      glow = uTreeGlow * (uTreeNight > .5 ? .7 * tips : .25 + .75 * tips) * late * (1. - near);
+    }
     if (dim < 1.) lit *= dim;
     byMoon(moonSeen(alb) * (mat == ${TREE}. ? .4 + .6 * tips : 1.) * dim, p, d, n, true);
     // What glows only in the dark glows in the trees' glow colour: the trees, and the ground the giants of a
     // grove light. Not the rest of the ground: a tree's glow is blurred onto the ground at its foot by the
     // filtering of the maps, and there it would draw a glowing skirt round every tree.
-    bool fox = uTreeNight > .5 && (mat == ${TREE}. || dot(d, uMark.xyz) > uMark.w);
+    bool fox = uTreeNight > .5 && (under || dot(d, uMark.xyz) > uMark.w);
     return lit + (fox ? uTreeGlowCol * .5 : alb) * em * uEmit;
   }
   if (uSea.a > 1.5) {
@@ -3450,7 +3416,7 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
   }
   // veil() is big (the air twice over, the mist and a shadow's march), so it is called from this one place, in a loop
   // no driver can write out three times over
-  for (int i = min(uTreeN, 0); i < 3; i++) dark[i] = ask[i].y > 0. ? veil(ro, p, d, ways[i], ask[i].x, ask[i].y, through[i]) : 0.;
+  for (int i = int(min(uPix, 0.)); i < 3; i++) dark[i] = ask[i].y > 0. ? veil(ro, p, d, ways[i], ask[i].x, ask[i].y, through[i]) : 0.;
   if (dark[0] > 0.) mirrored = lit * dark[0] * through[0] * fres * smoothstep(-.05, -.1, mu) * (1. - cover);
   if (ask[1].y > 0.) shows = shows * dark[1] * ask[1].z * through[1];
   if (ask[2].y > 0.) moon *= ask[2].w * dark[2] * ask[2].z * through[2];
@@ -3655,101 +3621,6 @@ vec3 atmosphere(vec3 ro, vec3 rd, float tMax, out vec3 trans) {
   return sc;
 }
 
-// The nearest trees, drawn as real shapes. Each blends back into the plain cone the terrain already has
-// before it reaches the edge of that set (uTreeFade), so a tree never changes shape from one frame to the
-// next. Checked before any shading, so the terrain behind a tree is never shaded for nothing.
-bool trees(vec3 ro, vec3 rd, inout float tEnd, out vec3 col) {
-  bool found = false;
-  col = vec3(0.);
-  for (int i = 0; i < FIRS; i++) {
-    if (i >= uTreeN) break;
-    vec4 tr = uTree[i];
-    float r = uTreeB[i].x, h = tr.w, seed = uTreeB[i].y;
-    vec3 up = normalize(tr.xyz), o = ro - tr.xyz;
-    float fade = 1. - smoothstep(uTreeFade.x, uTreeFade.y, length(o));
-    if (fade <= 0.) continue;
-    vec2 b = sphere(o - up * (h * .5), rd, length(vec2(h * .56, r * 1.6 + .6)));
-    if (b.y <= 0. || b.x >= tEnd) continue;
-    vec3 ax = normalize(cross(up, abs(up.y) < .9 ? vec3(0., 1., 0.) : vec3(1., 0., 0.))), az = cross(ax, up);
-    vec3 lo = vec3(dot(o, ax), dot(o, up), dot(o, az)), ld = vec3(dot(rd, ax), dot(rd, up), dot(rd, az));
-    // with the eye in among the boughs the tree melts back into its cone: every ray would hit it at
-    // once and fill the screen with one colour
-    float part, pp;
-    fade *= smoothstep(.1, .8, fir(lo, r, h, 1., seed, pp));
-    if (fade <= 0.) continue;
-    float ts = max(b.x, 0.);
-    bool hit = false;
-    for (int k = 0; k < 36; k++) {
-      float dd = fir(lo + ld * ts, r, h, fade, seed, pp);
-      if (dd < .004 * (1. + ts)) { hit = true; break; }
-      ts += dd * .85;
-      if (ts > b.y || ts > tEnd) break;
-    }
-    if (!hit || ts >= tEnd) continue;
-    vec3 q = lo + ld * ts, p = ro + rd * ts;
-    // (the first of the looks for the normal also says which tier it is, 6 mm from where the ray stopped)
-    const vec2 e = vec2(.006, -.006);
-    vec3 nl = normalize(e.xyy * fir(q + e.xyy, r, h, fade, seed, part) + e.yyx * fir(q + e.yyx, r, h, fade, seed, pp)
-                      + e.yxy * fir(q + e.yxy, r, h, fade, seed, pp) + e.xxx * fir(q + e.xxx, r, h, fade, seed, pp));
-    vec3 n = nl.x * ax + nl.y * up + nl.z * az;
-    float mu = dot(up, uSun), day = smoothstep(-.25, .25, mu);
-    // how far out on its tier the point is: 1 at the ends of the branches, 0 in the dark middle of the tree
-    float own = part > 1.5 ? .86 + .14 * fract((part - 1.) * .618 + seed * .37) : 1.;   // (as wide as its own tier is)
-    float tips = smoothstep(.62, .9, length(q.xz) / ((r * FIR_OUT + FIR_PAD) * own * max(1. - q.y / h, .05)));
-    vec3 sunC = uSunCol * sunTint(mu, 1.5) * skyShade(p) * (1. - uTreeB[i].z);   // (z: what of it the sleeper keeps off)
-#if QUIET
-    sunC *= sunIn(p);
-#endif
-    // The sun on a bough, and the sun that comes through one: the light that shines through is seen at the
-    // edges of the tree against the sun, where the boughs are turned sideways to it and their shadow test
-    // is the same one.
-    vec3 sun = dot(n, uSun) > 0.
-#if QUIET
-      && sunC.r > .01
-#endif
-      ? sunC * shadow(p + n * .3, uSun) : vec3(0.);
-    // A little variety from tree to tree; the ends of the branches lighter and yellower; clumps of needles,
-    // which fade out as the tree gets further off before they are as small as a character.
-    float F = ts * uPix * 8.;
-    // (the needles lie along the boughs, in sprays that run out from the trunk and down, each tier's its own)
-    vec3 lie = vec3(q.xz / max(length(q.xz), .01) * 13., q.y * 1.3 + seed + part * 4.7).xzy;
-    float spray = mix(n3(lie), n3(lie * vec3(3.1, 3.7, 3.1) + 5.), .2 + .45 * fine(F, .12));
-    // Within a few metres that is a hanging curtain: there the bough is in loose clumps, a hand or two across and a little
-    // longer than wide, and its needles are left to the characters (CELLS).
-    float close = smoothstep(8., 3.5, ts);
-    if (close > 0.) {
-      vec3 tuft = q * vec3(2.9, 1.9, 2.9) + seed + part * 4.7;
-      spray = mix(spray, .5 + (n3(tuft) - .5) * .35 + (n3(tuft * 2.3) - .5) * .5 + (n3(tuft * 5.9) - .5) * .4 * fine(F, .12), close);
-      lie = mix(lie, tuft * 1.7, close);
-      tips = mix(tips, max(tips, .55), close);
-    }
-    n = normalize(n + (up * .4 + ax * (n3(lie + 9.) - .5) * 2. + az * (n3(lie + 17.) - .5) * 2.) * fine(F, .35));
-    vec3 alb = mix(uTreeCol, uTreeAlt, uTreeB[i].w) * mix(vec3(.85, .95, 1.1), vec3(1.15, 1.08, .8), fract(seed * .618)) * (.85 + .3 * fract(seed * .37))
-             * mix(.24, 1.75, tips) * mix(vec3(1.), vec3(1.15, 1.1, .75), tips) * mix(1., .5 + smoothstep(.3, .7, spray), fine(F, .35)) * mix(vec3(1.), vec3(1.1, 1.3, 1.05), uSoaked);
-    // A glowing tree glows most at the ends of its branches; some glow only at night, in a colour of their
-    // own. Within a few metres the glow draws back to the very ends and the tree leaves the bloom: the glow
-    // of a whole tree at arm's length is a wall of light, and its tiers and dark middle do not read.
-    float near = 1. - smoothstep(3., 12., ts);
-    // the headlamp, held back while the eye is set for the dusk
-    vec3 lamped = uTwilight.z > 0. || uMoonUp > 0. ? alb * vec3(1.5, 1.4, 1.15) * max(dot(n, -rd), 0.) * lamp(1. - day, ts)
-                                   : OWN * alb * vec3(1.5, 1.4, 1.15) * (1. - day) * max(dot(n, -rd), 0.) / (1. + ts * ts / 250.);
-    col = needles(alb, n, up, mu, sun, sun, tips, rd, uTwilight.x > 0. ? duskLight(twEye, up, n) : vec3(0.))
-        + lamped
-        + (uTreeNight > .5 ? uTreeGlowCol * smoothstep(-.05, -.3, mu) * (.03 + .97 * tips * tips * n3(q * 3.1 + seed)) : alb) * uTreeGlow * 3.2 * mix(.25 + 1.5 * tips, 1.2 * tips * tips, near);
-#if QUIET
-    if (uMurk.x > 0.) { col = mix(col, vec3(dot(col, LUMA)) * vec3(.9, 1., .88), .6 * uMurk.x) * mix(1., .55, uMurk.x) + alb * dim(up) * .5 * uMurk.x * (.4 + .6 * tips); }
-#endif
-    glow = uTreeGlow * (uTreeNight > .5 ? .7 * tips : .25 + .75 * tips) * (uTreeNight > .5 ? smoothstep(-.05, -.3, mu) : 1.) * (1. - near);
-    byMoon(moonSeen(alb) * (.4 + .6 * tips), p, up, n, true);
-    tEnd = ts;
-    mat = ${TREE}.;
-    pid = 7. + float(i) * 8. + (part > .5 ? 1. + mod(part - 1., 7.) : 0.);   // which tree, and which of its tiers
-    found = true;
-  }
-
-  return found;
-}
-
 // The things that are marched as real shapes: the standing stones (what 1) and the cairn (3); the broken ship, the second of the
 // things to find, is drawn over the scene. Each is marched in its own frame (y away from the planet, z the way it faces) inside
 // a sphere that holds it (aThing), and only the nearest the ray met is then drawn (drawThing). what is written out as a number
@@ -3793,7 +3664,7 @@ void drawThing(Met met, vec3 ro, vec3 rd, float ts, inout vec3 col, inout vec3 s
   float pp;
   // (its slope from four looks round the point, in a loop that no driver can write out four times over)
   vec3 nl = vec3(0.);
-  for (int i = min(uTreeN, 0); i < 4; i++) {
+  for (int i = int(min(uPix, 0.)); i < 4; i++) {
     vec3 v = vec3(i == 0 || i == 3 ? 1. : -1., i == 2 || i == 3 ? 1. : -1., i == 1 || i == 3 ? 1. : -1.);
     nl += v * thing(q + v * .004, what, more, pp);
   }
@@ -4661,9 +4532,11 @@ vec3 murk(vec3 ro, vec3 rd, float tEnd, float thickness, out float T, out float 
 }
 #endif
 void main() {
-  vec3 ro = uPos, rd = normalize(uFwd + uRight * vUv.x * uFov.x + uUp * vUv.y * uFov.y);
+  vec3 ro = uPos, ahead = uFwd + uRight * vUv.x * uFov.x + uUp * vUv.y * uFov.y, rd = normalize(ahead);
   float before = uGate == vec4(0.) ? 0. : max((uGate.w - dot(uGate.xyz, ro)) / dot(uGate.xyz, rd), 0.);
   ro += rd * before;
+  woodAt(length(ahead));
+  wall -= before;
   duskSetUp();
 #if QUIET
   float lies = 1.;
@@ -4675,13 +4548,18 @@ void main() {
     if (sphere(ro, rd, uR + uMurk.z).y > last) farthest = last;
   }
 #endif
-  float t = march(ro, rd), tEnd = t > 0. ? t : 1e5;
+  float t = march(ro, rd);
+  if (wall < 1e8 && t < 0.
+#if QUIET
+    && wall < farthest
+#endif
+  ) { isFir = true; t = wall; }
+  float tEnd = t > 0. ? t : 1e5;
   vec3 col, st = vec3(0.), mt = vec3(0.);   // st: starlight; mt: a meteor's
   glow = pid = 0.;
   icy = mirrored = skyM = moonBack = vec3(0.);
   mat = ${VOID}.;
-  if (trees(ro, rd, tEnd, col)) {}
-  else if (t > 0.) col = surface(ro, rd, t);
+  if (t > 0.) col = surface(ro, rd, t);
 #if QUIET
   else if (farthest < 1e8) col = vec3(0.);
 #endif
@@ -4960,7 +4838,7 @@ void main() {
 // quarter to be sure of.)
 const SIFT = `#version 300 es
 precision highp float;
-uniform sampler2D uQuarter, uQuarterInfo;
+uniform sampler2D uQuarter, uQuarterInfo, uWoodDeep;
 uniform float uPlain, uDusk;
 out vec4 o;
 bool plain() {
@@ -4968,6 +4846,9 @@ bool plain() {
   vec4 mid = texelFetch(uQuarterInfo, at, 0);
   float what = floor(mid.r * 255. + .5);
   if (uPlain >= 1.) return true;
+  float firs = 0., far = -120. * log(max(1. - mid.b, .002));
+  for (int i = 0; i < 4; i++) { float d = texelFetch(uWoodDeep, at * 2 + ivec2(i & 1, i >> 1), 0).r; if (d < 1. && .12 / (1. - d) < far + .5) firs++; }
+  if (firs > .5 && (firs < 3.5 || what != ${TREE}.)) return false;
   if (what == ${VOID}. || what == ${SKY}. && uDusk > 0.) return false;
   vec3 low = vec3(1.), high = vec3(0.);
   // (the four it is filled in from, and those round them)
@@ -5021,7 +4902,6 @@ uniform float uBack[${RAMPS.length}], uGain[${RAMPS.length}], uLift[${RAMPS.leng
 uniform sampler2D uFlakes;   // what is over the picture in the cell, the rain, a letter in a beam or a firefly's light: how bright, how far (as the info buffer has it), which character, and which of the three
 uniform int uLeafy[19];      // the rain's characters
 uniform vec3 uSignal;        // the signals' colour
-uniform vec2 uTreeFade;      // where the firs drawn in full go over into the plain cones the land holds for them, metres
 uniform float uPix;          // the angle between two samples, as SCENE has it
 uniform int uLine[6];        // the characters outlines are drawn with, in this order: [ | ] _ / \\ (see outlined)
 uniform vec3 uRingN;         // which way the ring's plane faces
@@ -5052,6 +4932,7 @@ uniform vec2 uWait[${RAMPS.length}];   // for rock, snow and ice, where the char
 uniform vec2 uGrain[${RAMPS.length}];   // for each material, the most the eye set for the dusk brings dim ground up to, and where its characters first go past a blank and a dot (buildAtlas())
 uniform sampler2D uLevel;    // the level the eye is open to (LEVEL)
 uniform sampler2D uDepth;    // how far off it all is, finer than the info buffer has it
+uniform sampler2D uWoodFace; // of the firs, which stroke lies there (WOOD_LOOK)
 uniform samplerCube uNormal; // the way the ground faces
 uniform highp sampler3D uNoise;
 uniform mat3 uOnto;          // from a place, from the eye, to where on the picture it is: right, up and how far ahead
@@ -5074,9 +4955,6 @@ layout(location = 2) out vec4 o2;
 // distance as stored, to tell a real step from one of rounding. Nearer than 80 m a thing's alpha holds the part,
 // anything else's the ring's share, which this gives back in ring. (SCENE writes parts to 70 m only, and beyond
 // that the ring's share, none for anything so near, so how the distance rounds there makes no difference.)
-// A fir further off than those drawn in full is the plain cone the land holds for it, a tree with no part: it is
-// outlined as a fir all the same (CONE), so a tree keeps its outline as it goes over into its cone.
-const float CONE = 6.5;
 float metres(float z) { return -120. * log(max(1. - z, .002)); }
 // whether lines size metres apart, d metres off, are far enough apart on the screen to draw: three rows or so
 float wide(float size, float d) { return smoothstep(1.8, 3., size / (d * uPix * 3.)); }
@@ -5088,14 +4966,11 @@ vec3 seen(vec4 info, out float ring) {
   // (a beam close by is drawn in the characters of a spire, and is the one spire with no part)
   if (m == ${SKY} || m == ${VOID} || m == ${CLOUD} || m == ${RING} || m == ${AURORA} || m == ${METEOR}
       || m == ${SPIRE} && thing && part == 0.) part = -1.;
-  if (m == ${TREE} && thing && part == 0.) part = CONE;
   return vec3(metres(info.b), part, info.b);
 }
 // How much the line between two samples is an outline, 0 to 1: a step in distance of more than a quarter of the
 // nearer one, the edge of a thing against what is behind it, or a change from one part of a thing to another. Full
-// within 40 m and gone by 60 m; between the tiers of a fir it goes as the fir itself goes over into its plain cone, so
-// a tree's look never changes at a set distance. The land's own edge is drawn only where it is a crest against the
-// open sky, and only close by, full to 15 m and gone by 30: the folds of the land are drawn well enough by its own
+// within 40 m and gone by 60 m. The land's own edge is drawn only where it is a crest against the open sky, and only close by, full to 15 m and gone by 30: the folds of the land are drawn well enough by its own
 // characters, and the horizon of so small a planet, 44 m off for an eye on level ground, would be lined all round.
 // crowd: how much room the lines between parts of things have round the cell (main). down: whether b is the one below a
 // rather than beside it. front: whether b is the one in front, the nearer across a step and the higher part across a
@@ -5105,29 +4980,29 @@ float outline(vec3 a, vec3 b, float crowd, bool down, out bool front, out bool r
   rim = true;
   vec3 f = front ? b : a, k = front ? a : b;
   if (f.y < 0. || f.y == 0. && k.y == 0.) return 0.;
+  if (f.y >= 7. && max(f.y, k.y) < 103. && k.y >= 7. && floor((f.y - 7.) / 8.) == floor((k.y - 7.) / 8.)) return 0.;   // (inside a fir there is none: its boughs hang over one another in rags, and its needles say how they go)
   float w = smoothstep(.2, .3, (k.x - f.x) / f.x) * step(1.5 / 255., k.z - f.z);
   if (a.y != b.y && k.y >= 0.) {
     if (w < .5) front = b.y > a.y;
-    bool fir = f.y >= CONE && f.y < 103. || k.y >= CONE && k.y < 103.;
-    float p = fir ? 1. - smoothstep(uTreeFade.x, uTreeFade.y, f.x) : 1.;
+    float p = 1.;
     // Between two parts of one thing only while they are big enough to draw, three rows apart or so, or they
-    // would fill it with lines: the tiers of a fir are about a metre apart, a spire's strata 2.6 m, the ship's
+    // would fill it with lines: a spire's strata are 2.6 m apart, the ship's
     // big pieces a little less, and the faces of a crystal, narrowing as they turn away round it, half a metre or
     // so, as are the ship's small pieces (its hatch, its window) and the courses of a cairn. Two standing
     // stones are two things, and the line between them is the edge of the nearer.
-    float lo = min(a.y, b.y), hi = max(a.y, b.y), size = hi < 103. ? 1.05 : hi < 153. ? 2.6 : hi < 160. || hi >= 192. && hi < 200. ? .5 : hi < 200. ? .8 : 5.;
+    float lo = min(a.y, b.y), hi = max(a.y, b.y), size = hi < 153. ? 2.6 : hi < 160. || hi >= 192. && hi < 200. ? .5 : hi < 200. ? .8 : 5.;
     bool one = lo > 0. && (floor((lo - 7.) / 8.) == floor((hi - 7.) / 8.) && lo >= 7. || lo >= 103. && hi < 153. || lo >= 153. && (hi < 160. || lo >= 160.));
     if (one) p *= wide(size, f.x) * crowd;
-    // The strata of a spire are level bands and the tiers of a fir level skirts, so the line between two of them is
-    // drawn only where it crosses a column of samples: where it crosses a row, at a kink of a wavy stratum or where a
-    // tier droops at its end, it would turn to | / or \\ for a frame or two as it moves. And only some strata have a
+    // The strata of a spire are level bands, so the line between two of them is drawn only where it crosses a column of samples: where it crosses a row, at
+    // a kink of a wavy stratum, it would turn to | / or \\ for a frame or two as it moves. And only some strata have a
     // line, as the cracks between layers of rock: a line under every one, evenly spaced, makes floors of a building.
-    if (one && lo >= 7. && hi < 153.) p *= down ? (hi < 103. ? 1. : step(fract(lo * .618034), .5)) : 0.;
+    if (one && lo >= 7. && hi < 153.) p *= down && hi >= 103. ? step(fract(lo * .618034), .5) : 0.;
     if (lo == 0. && hi >= 153. && hi < 160.) p = 0.;   // (a crystal grows out of the ground: there is no line where it goes in)
     rim = !one || w >= p;
     w = max(w, p);
   }
-  return w * (max(a.y, b.y) >= 224. ? 1. - smoothstep(9., 20., f.x) : max(a.y, b.y) >= 200. ? 1. - smoothstep(170., 230., f.x) : max(a.y, b.y) > 0. ? 1. - smoothstep(40., 60., f.x) : 1. - smoothstep(15., 30., f.x));
+  // (the ragged edge of a fir only close by: further off there is one in every cell of it, and another at each step you take)
+  return w * (f.y >= 7. && f.y < 103. ? 1. - smoothstep(5., 14., f.x) : max(a.y, b.y) >= 224. ? 1. - smoothstep(9., 20., f.x) : max(a.y, b.y) >= 200. ? 1. - smoothstep(170., 230., f.x) : max(a.y, b.y) > 0. ? 1. - smoothstep(40., 60., f.x) : 1. - smoothstep(15., 30., f.x));
 }
 
 // What lies on the ground, the marks of its grass and sand, has a place there and keeps it: it comes toward you and goes by.
@@ -5304,6 +5179,8 @@ void main() {
   if (air && !mixed) edge = 0.;
   bool ground = (m >= ${SAND} && m <= ${SNOW} || m == ${ICE}) && uStands.w > 0.;
   if (ground && !mixed) edge = 0.;
+  bool its = m == ${TREE} && centre.a < 199.5 / 255. && uStands.w > 0.;   // whether it is a fir that stands on the ground
+  if (its && !mixed) edge = 0.;   // (inside one all is edges, and they would be other characters at every step)
   // Distance thins the picture out: far ground is drawn with lighter characters and far outlines are
   // left to the colour behind them, so what is near you is what has texture and hard edges.
   edge *= streak ? 1. : 1. - EDGE_FAR * nearest;
@@ -5425,13 +5302,21 @@ void main() {
     if (e < best) { best = e; glyph = i; }
   }
 
-  // A fir is drawn in its needles: little strokes, leaning one way in one tuft and the other in the next
-  if (m == ${TREE} && glyph == tone && level > 0 && metres(centre.b) < 70.) {
-    ivec2 tuft = ivec2(own.x + (own.y >> 1 & 1) * 2 >> 2, own.y >> 1);
-    uint hn = (uint(tuft.x) * 1973U + uint(tuft.y) * 9277U + 77U) * 0x7feb352dU;
-    hn ^= hn >> 15; hn *= 0x846ca68bU; hn ^= hn >> 16;
+  // A fir is drawn in its needles: strokes that lie as its boughs hang there (WOOD_LOOK says which way), so they go with the tree and bend with it in the
+  // wind; close together where the light is, and hardly any in the dark of the tree. Which cells have one goes by a number of the cell's own, so that they
+  // stay as you go by. (The firs on a sleeper's back have no such thing: theirs lean one way in one tuft and the other in the next)
+  int needle = 0;
+  if (m == ${TREE}) {
+    int mark = int(texelFetch(uWoodFace, ivec2(cell) * per + per / 2, 0).a * 255. + .5);
     float pick = dither + .5;
-    if (pick < .3 + 2. * tone01) glyph = pick < .06 ? uStroke[1] : uLine[(hn & 1U) == 0U ? 4 : 5]; else glyph = 0;
+    if (!its) {
+      ivec2 tuft = ivec2(own.x + (own.y >> 1 & 1) * 2 >> 2, own.y >> 1);
+      uint hn = (uint(tuft.x) * 1973U + uint(tuft.y) * 9277U + 77U) * 0x7feb352dU;
+      hn ^= hn >> 15; hn *= 0x846ca68bU; hn ^= hn >> 16;
+      mark = (hn & 1U) == 0U ? 2 : 3;
+    }
+    needle = mark == 0 ? 0 : mark == 1 ? uStroke[0] : mark == 4 && (own.y + own.x * 5) % 3 == 0 ? uStroke[1] : uLine[mark == 2 ? 4 : mark == 3 ? 5 : 1];   // (not all of them |, or they stand one on the other like bars)
+    if (glyph == tone) glyph = level == 0 || pick > .06 + 2.1 * tone01 ? 0 : pick < .05 ? uStroke[1] : needle;
   }
 
   vec3 fg = vec3(0.);
@@ -5740,6 +5625,7 @@ void main() {
     glyph = tilt < .3 && on ? (vx < vw * .25 ? uLine[0] : vx > vw * .75 ? uLine[2] : uLine[1])
           : tilt > 1.6 ? uLine[3]
           : uLine[gx * gy > 0. ? 4 : 5];
+    if (its && needle > 0) glyph = needle;   // (the edge of a fir is the ends of its boughs, and is drawn in the strokes they are drawn in)
     // The line in the colour of what it outlines: on a pale lit surface darker than that, on a darker one as bright
     // as the fill's characters at least and brighter as it gets darker, and brighter where it glows, so a spire black
     // against the night still has its edge. (A crest of the land, with no drop in the colour behind it, as bright as
@@ -6308,8 +6194,8 @@ function programs() {
 function bigOnes() {
   dream.on = dream.want = dream.want || dream.on; dream.made = null;
   if (dream.on) dream.kind = planet.walks || kindFor(firstSeed);   // (of the world as it is now: what it was built for may be one left behind)
-  scene = program(QUAD, sceneWith(dream.on ? dream.kind : null)); level = program(QUAD, LEVEL); [sift, fill, deepen] = [SIFT, FILL, DEEPEN].map(p => program(QUAD, p)); life = program(LIFE_SHAPE, LIFE_LOOK); stream = program(STREAM_SHAPE, STREAM_LOOK); [craft.p, craft.q] = [CRAFT_LOOK, CRAFT_MARK].map(f => program(CRAFT_SHAPE, f)); craft.made = false;
-  owed = [scene, sift, fill, deepen, level, life, stream];
+  scene = program(QUAD, sceneWith(dream.on ? dream.kind : null)); level = program(QUAD, LEVEL); [sift, fill, deepen] = [SIFT, FILL, DEEPEN].map(p => program(QUAD, p)); life = program(LIFE_SHAPE, LIFE_LOOK); stream = program(STREAM_SHAPE, STREAM_LOOK); [craft.p, craft.q] = [CRAFT_LOOK, CRAFT_MARK].map(f => program(CRAFT_SHAPE, f)); craft.made = false; wood.p = program(WOOD_SHAPE, WOOD_LOOK);
+  owed = [scene, sift, fill, deepen, level, life, stream, wood.p];
 }
 // (asking whether one is done makes the page wait for it, but for browsers that can say so without)
 const isMade = q => !sideways || gl.getProgramParameter(q.p, sideways.COMPLETION_STATUS_KHR);
@@ -6403,6 +6289,7 @@ streamShapes = { vao: gl.createVertexArray(), points: gl.createBuffer(), order: 
 gl.bindVertexArray(streamShapes.vao);
 gl.bindBuffer(gl.ARRAY_BUFFER, streamShapes.points);
 [[3, 0], [4, 12], [2, 28]].forEach(([n, at], i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, STRIPE * 4, at); });
+woodGL();
 gl.bindVertexArray(lifeShapes.quad);
 }
 
@@ -6413,11 +6300,11 @@ function patchPlanet(cut) {
     const f = Math.floor(id / (S * S)), i = id % S, j = Math.floor(id % (S * S) / S), b = boxes.get(f) || [S, S, 0, 0];
     boxes.set(f, [Math.min(b[0], Math.max(i - 1, 0)), Math.min(b[1], Math.max(j - 1, 0)), Math.max(b[2], Math.min(i + 1, S - 1)), Math.max(b[3], Math.min(j + 1, S - 1))]);
   }
-  for (const [unit, faces, n, format, type] of [[0, planet.height, 1, gl.RED, gl.FLOAT], [1, planet.normal, 4, gl.RGBA, gl.UNSIGNED_BYTE], [2, planet.albedo, 4, gl.RGBA, gl.UNSIGNED_BYTE], [11, planet.mat, 1, gl.RED, gl.UNSIGNED_BYTE]]) {
+  for (const [unit, faces, n, format, type] of [[0, planet.height, 1, gl.RED, gl.FLOAT], [1, planet.normal, 4, gl.RGBA, gl.UNSIGNED_BYTE], [2, planet.albedo, 4, gl.RGBA, gl.UNSIGNED_BYTE], [11, planet.mat, 1, gl.RED, gl.UNSIGNED_BYTE], ...(planet.trees.length ? [[FIR_CAST, planet.height, 1, gl.RED, gl.FLOAT]] : [])]) {
     gl.activeTexture(gl.TEXTURE0 + unit);
     for (const [f, [i0, j0, i1, j1]] of boxes) {
       const w = i1 - i0 + 1, h = j1 - j0 + 1, part = new faces[f].constructor(w * h * n);
-      for (let j = 0; j < h; j++) part.set(faces[f].subarray(((j0 + j) * S + i0) * n, ((j0 + j) * S + i0 + w) * n), j * w * n);
+      withoutFirs(unit, faces, f, () => { for (let j = 0; j < h; j++) part.set(faces[f].subarray(((j0 + j) * S + i0) * n, ((j0 + j) * S + i0 + w) * n), j * w * n); });
       gl.texSubImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X + f, 0, i0, j0, w, h, format, type, part);
     }
     if (n === 4) gl.generateMipmap(gl.TEXTURE_CUBE_MAP);
@@ -6429,14 +6316,16 @@ function* uploading() {
   const cube = function* (unit, faces, internal, format, type, mips, size = S) {
     for (let f = 0; f < 6; f++) {
       gl.activeTexture(gl.TEXTURE0 + unit);
-      gl.texImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X + f, 0, internal, size, size, 0, format, type, faces[f]);
+      withoutFirs(unit, faces, f, () => gl.texImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X + f, 0, internal, size, size, 0, format, type, faces[f]));
       yield;
     }
     gl.activeTexture(gl.TEXTURE0 + unit);
     if (mips) gl.generateMipmap(gl.TEXTURE_CUBE_MAP);
     yield;
   };
+  yield* bareGround();
   yield* cube(0, planet.height, gl.R16F, gl.RED, gl.FLOAT, false);
+  if (planet.trees.length) yield* cube(FIR_CAST, planet.height, gl.R16F, gl.RED, gl.FLOAT, false);
   yield* cube(1, planet.normal, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, true);
   yield* cube(2, planet.albedo, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, true);
   yield* cube(11, planet.mat, gl.R8, gl.RED, gl.UNSIGNED_BYTE, false);
@@ -6444,7 +6333,8 @@ function* uploading() {
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, planet.ring ? 512 : 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, planet.ring ? planet.ring.tex : new Uint8Array(4));
   gl.activeTexture(gl.TEXTURE12);
   planet.tops.forEach((faces, level) => {
-    for (let f = 0; f < 6; f++) gl.texImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X + f, level, gl.RG16F, SB >> level, SB >> level, 0, gl.RG, gl.FLOAT, faces[f]);
+    const T = cleared.of === planet.height[0] && cleared.tops ? cleared.tops[level] : null, four = q => { const o = new Float32Array(q.length * 2); for (let i = 0; i < q.length; i += 2) { o[i * 2] = o[i * 2 + 2] = q[i]; o[i * 2 + 1] = o[i * 2 + 3] = q[i + 1]; } return o; };   // (for the eye, and for what throws a shade)
+    for (let f = 0; f < 6; f++) gl.texImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X + f, level, gl.RGBA16F, SB >> level, SB >> level, 0, gl.RGBA, gl.FLOAT, T ? T[f] : four(faces[f]));
   });
   gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MAX_LEVEL, LEVELS - 1);
   uploadStreams();
@@ -6469,7 +6359,7 @@ const MONO = 'planet-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaV
 const SHARP = 14 / 255;
 // (across, down: the grid as it is worked out, a column and a row more than the screen shows; ox, oy: how many pixels of it
 // lie off the screen to the left and over the top (slip()))
-const view = { size: 0, picked: false, cw: 6, ch: 10, cols: 0, rows: 0, across: 0, down: 0, x: 0, y: 0, ox: 0, oy: 0, was: null, plain: SHARP, more: 0, firs: 38, raw: false, ink: 1, grain: [] };
+const view = { size: 0, picked: false, cw: 6, ch: 10, cols: 0, rows: 0, across: 0, down: 0, x: 0, y: 0, ox: 0, oy: 0, was: null, plain: SHARP, more: 0, raw: false, ink: 1, grain: [] };
 // the weight of a lit meadow's characters: the eye set for the dusk sees dim ground no heavier (buildAtlas(), CELLS)
 const SEEN = .4;
 // interface text sits on its own, coarser grid so it stays readable however small the picture's characters are
@@ -6606,6 +6496,7 @@ function resize() {
   text = new Uint8Array(tgrid.cols * tgrid.rows * 2);
   for (const unit of [4, 10, 26]) alloc(unit, view.across * 4, view.down * 6);
   for (const unit of [22, 23, 24, 25]) alloc(unit, view.across * 2, view.down * 3);
+  woodSize();
   gl.bindRenderbuffer(gl.RENDERBUFFER, lifeShapes.depth);
   gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH24_STENCIL8, view.across * 4, view.down * 6);
   for (const unit of [6, 7, 8]) alloc(unit, view.across, view.down);
@@ -10617,6 +10508,458 @@ function layBeast(b, B, part, far) {
     P(c, .075 * fine, B.mane > 1 ? out(c, crest, .15) : out(out(out(c, r, .15 + wave), up, -.24 + .14 * run), f, -.3 * run), .032 * fine, B.dark);
   }
 }
+// ---- the firs
+//
+// Every fir is whole, from your feet to where one is smaller than a character. A tree is made in the vertex shader from where it stands,
+// how tall and wide it is and its seed, and nothing else: a dark middle, tiers of boughs round it, and down either side of each bough
+// sprays, one triangle to each. The further off it is the fewer: two sprays draw together until they are one, then two boughs, then two
+// tiers (FIR_LOTS), and only when two lie one on the other is one of them left out, so nobody sees it done. They are drawn before the
+// scene, by themselves: which way the needles face, their colour, how deep they lie (woodAt() in SCENE reads it). So they are lit as the
+// land is, by the same sun and dusk and moon, through the same mist and rain, and no ray is marched for them.
+const FIR_BUTT = 29;   // triangles of its trunk and middle
+const FIR_ROWS = [5, 8, 11, 18], FIR_LIMBS = [18, 18, 18, 30];   // the most tiers of those that are drawn together, and the most boughs to a tier
+// what is left at each step, as powers of two: sprays to a side of a bough (of 32), boughs to a tier, tiers
+const FIR_LOTS = [[0, 0, 0], [1, 0, 0], [2, 0, 0], [3, 0, 0], [3, 1, 0], [4, 1, 0], [4, 1, 1], [5, 1, 1], [5, 2, 1]];
+const FIR_FINE = .00225;   // as many metres to a sample of the picture as this, for each metre its boughs reach out, and it begins to draw together
+const FIR_HASTE = .2;   // it goes through the steps after the third by so much faster than it grows small: there are more boughs to it then than samples to show them
+const FIR_LEAST = 2.2;   // how many samples high one has to be to be drawn at all
+const WOOD_SHAPE = `#version 300 es
+precision highp float;
+precision highp int;
+layout(location = 0) in vec4 aFoot;    // where it stands, from a point near the eye (uRoot), and how tall it is
+layout(location = 1) in vec4 aKind;    // its radius, its seed, how much of the wood's other colour it has, and how white it is
+uniform vec3 uRoot, uFrom;             // that point, from the middle of the planet and from the eye
+uniform vec3 uFwd, uRight, uUp;
+uniform vec2 uFov;
+uniform float uPix;                    // how wide a sample of the picture is, a metre off
+uniform ivec4 uLot;                    // what is left of it (FIR_LOTS), and how many boughs a tier has at the most
+uniform vec3 uCol, uAlt;               // the wood's two colours
+uniform vec4 uBlow;                    // which way the wind goes, and how hard; under 0 it stands still
+uniform float uClock;
+out vec3 vAt, vOn, vFace;              // from the eye; in its own frame, as if there were no wind; which way it faces
+out vec3 vTip;                         // how far out on its bough, 0 to 1; and on its spray: from the spine to the point, and across
+// (these are the same at all three corners of a triangle: said so and not called flat, for which some drivers do a good deal more work)
+out vec4 vCoat;                        // its colour, and how white it is
+out vec4 vOf;                          // what the outlines go by; its seed; 0 the trunk, 1 the dark middle, 2 a bough; how long a spray it is
+out float vMark;                       // which stroke lies along it: 1 - 2 / 3 \\ 4 |, and none 0
+float seed, h, n, gap, low, arms, outline, dead;
+float lot(int a, int b, int c) {
+  uint x = uint(a) * 1973U ^ uint(b) * 9277U ^ uint(c) * 26699U ^ uint(seed * 100. + .5) * 7919U;
+  x ^= x >> 15; x *= 0x2c1b3c6dU; x ^= x >> 12; x *= 0x297a2d39U; x ^= x >> 15;
+  return float(x >> 8) / 16777216.;
+}
+// where the middle of its trunk is at height y: no fir is quite straight
+vec2 stem(float y) { float k = y / h, a = seed * 2.7; return h * (.012 * sin(k * 5. + seed) * vec2(cos(a), sin(a)) + .028 * k * k * vec2(sin(a * 1.7), cos(a * 1.7))); }
+// bough k of tier i, two to an arm (the odd ones between are shorter): which way it goes and how long it is, how high it leaves the trunk
+// and its end hangs; and how wide it is spread. (The arms are where the script has them: firAt())
+struct Bough { float way, reach, from, to, wide; };
+// a place on its spine, u of the way out: the level way it goes, and up
+vec2 spine(Bough b, float bend, float u) {
+  float drop = b.to - b.from;
+  return vec2(b.reach * u, b.from + drop * pow(min(u, 1.), bend) + drop * bend * max(u - 1., 0.) + b.reach * .1 * smoothstep(.72, 1., u));
+}
+Bough bough(int i, int k, float tiers, float spread) {
+  float fi = float(i), odd = float(k & 1), yb = low + gap * (fi + .5 * odd), up = yb / h, E = outline * (1. - up) * (i < 1 ? 1. : .86 + .14 * fract(fi * .618 + seed * .37)), arm = mod(float(k >> 1), arms);
+  float own = lot(i, k, 1), main = 1. - odd, much = main > .5 ? .72 + .28 * (.4 + .6 * fract(arm * .618 + fi * .377 + seed * .73)) : .58 + .34 * own;
+  // (here and there one is broken off, and the wind has worn the side it comes from)
+  if (lot(i, k, 2) < .07) much *= .45;
+  much *= 1. - dead * (.35 + .45 * lot(i, k, 3));
+  Bough b;
+  b.way = (float(k) * 3.14159265 - fi * 2.4 - seed) / arms;
+  b.reach = E * much * (1. + .1 * cos(b.way - seed * 1.3)) + .1;
+  float rise = max(E * .9, gap * tiers * 1.7) * (.62 + .3 * own);
+  b.from = min(yb + rise * mix(1., .72, up), h * .97);
+  b.to = yb - (.14 + .05 * (n - fi)) * main * (1. - up) + .1 * (1. - main);
+  b.wide = spread * 8. / arms;
+  return b;
+}
+void main() {
+  h = aFoot.w; seed = aKind.y;
+  vec3 up = normalize(uRoot + aFoot.xyz), at = uFrom + aFoot.xyz, mid = at + up * h * .5;
+  gl_Position = vec4(2., 2., 2., 1.);
+  outline = min(aKind.x * 1.5 + .45, h * .26 + .5);   // (how far out its boughs reach at the foot: no more than its height will carry)
+  // (not one that is out of the picture)
+  float round_ = length(vec2(h * .52, outline)), z = dot(mid, uFwd);
+  if (z < -round_ || abs(dot(mid, uRight)) > max(z, 0.) * uFov.x + round_ * sqrt(1. + uFov.x * uFov.x) || abs(dot(mid, uUp)) > max(z, 0.) * uFov.y + round_ * sqrt(1. + uFov.y * uFov.y)) return;
+  // (one in twenty-five or so of those that are grown has died where it stands, and is bare)
+  dead = h > 4.5 && lot(77, 5, 9) < .04 ? 1. : 0.;
+  n = clamp(floor(h / 1.25), 4., ${FIR_ROWS[3]}.); low = .06 + h * .02; gap = (h * .86 - low) / n; arms = (n > ${FIR_ROWS[2]}. ? 13. : 7.) + floor(mod(seed, 3.));   // (the giants of a grove have more of them)
+  // how far it has drawn together, in the steps of FIR_LOTS, each tree a little sooner or later than the next
+  float far = length(at + up * h * .4), small = log2(far * uPix / (${FIR_FINE} * outline)) + .5 * fract(seed * .618) - .25, step_ = clamp(small + ${FIR_HASTE} * max(small - 3., 0.), 0., 8.);
+  // (one as small as two samples is not drawn, and a little larger it has sunk away)
+  float grown = smoothstep(${FIR_LEAST}, 4., h / (far * uPix));
+  if (grown <= 0.) return;
+  float teeth = min(step_, 3.) + clamp(step_ - 4., 0., 1.) + clamp(step_ - 6., 0., 1.), limbs = clamp(step_ - 3., 0., 1.) + clamp(step_ - 7., 0., 1.), rows = clamp(step_ - 5., 0., 1.);
+  vec3 p, face;
+  int v = gl_VertexID, tri = v / 3, corner = v % 3;
+  vec3 tone = mix(uCol, uAlt, aKind.z) * mix(vec3(.85, .95, 1.1), vec3(1.15, 1.08, .8), fract(seed * .618)) * (.85 + .3 * fract(seed * .37));
+  float tree = 7. + 8. * mod(floor(seed * 7.7) + floor(aKind.x * 31.), 12.), tip = 0., what = 2., size = 1.;
+  vec2 on = vec2(0.);
+  vec3 lies = vec3(0.), hangs = vec3(0.), roots = vec3(0.);   // (where the middle of its bough is, which way it hangs there, and where on the tree it is itself)
+  float near = 0.;
+  vMark = 0.;
+  if (tri < 21) {
+    // the middle: a dark cone with seven sides, that takes up more of it the fewer the boughs are
+    int side = tri / 3, part = tri % 3;
+    bool upper = part == 2 ? corner == 2 : part == 1 ? corner > 0 : corner == 2, next = part == 2 ? corner == 1 : part == 1 ? corner == 1 : corner == 1;
+    float y = part == 2 ? (corner == 2 ? h : h * .5) : upper ? h * .5 : .02 * h, a = float((side + (next ? 1 : 0)) % 7) * .8975979 + seed;
+    float wide = outline * (1. - y / h) * mix(.27, .74, smoothstep(3., 6.5, small)) * (.85 + .3 * lot(side + (next ? 1 : 0), int(y), 5)) * (1. - .72 * dead);
+    face = vec3(sin(a), .45, cos(a));
+    p = vec3(sin(a) * wide, y, cos(a) * wide); tip = .0; what = 1.;
+  } else if (tri < ${FIR_BUTT}) {
+    int q = tri - 21, side = q >> 1;
+    bool other = (q & 1) == 1, upper = other ? corner > 0 : corner == 2, next = other ? corner == 1 : corner == 1;
+    float a = float((side + (next ? 1 : 0)) & 3) * 1.5707963 + seed, wide = (aKind.x * .07 + .05) * (upper ? .7 : 1.25);
+    face = vec3(sin(a), 0., cos(a));
+    p = vec3(sin(a) * wide, upper ? h * .4 : -.5, cos(a) * wide); what = 0.;
+  } else {
+    tri -= ${FIR_BUTT};
+    int T = 32 >> uLot.x, B = (uLot.w + (1 << uLot.y) - 1) >> uLot.y, j = (tri % T) << uLot.x, side = tri / T % 2, k = (tri / (2 * T) % B) << uLot.y, i = (tri / (2 * T * B)) << uLot.z;
+    if (float(k) >= 2. * arms || float(i) >= n) return;
+    // this bough as it is, and as it is once two have become one
+    float limb = clamp(limbs - float(uLot.y), 0., 1.), row = clamp(rows - float(uLot.z), 0., 1.), m = max(limb, row);
+    int k1 = uLot.y + (limb > 0. ? 1 : 0), i1 = uLot.z + (row > 0. ? 1 : 0);
+    float w0 = uLot.y == 0 ? 1. : uLot.y == 1 ? 1.45 : 2.1, w1 = k1 == 0 ? 1. : k1 == 1 ? 1.45 : 2.1;
+    Bough b = bough(i, k, float(1 << uLot.z), w0);
+    float t0 = exp2(float(uLot.x)) / 32., half_ = clamp(teeth - float(uLot.x), 0., 1.);
+    int j1 = (j >> (uLot.x + 1)) << (uLot.x + 1), id = i * 32 + k, id1 = ((i >> i1) << i1) * 32 + ((k >> k1) << k1);
+    float own = mix(lot(id, j, side + 7), lot(id, j1, side + 7), half_);
+    if (m > 0.) {
+      Bough c = bough((i >> i1) << i1, (k >> k1) << k1, float(1 << i1), w1);
+      m = m * m * (3. - 2. * m);
+      own = mix(own, mix(lot(id1, j, side + 7), lot(id1, j1, side + 7), half_), m);
+      b = Bough(mix(b.way, c.way, m), mix(b.reach, c.reach, m), mix(b.from, c.from, m), mix(b.to, c.to, m), mix(b.wide, c.wide, m));
+    }
+    // and this spray of it
+    float wide = mix(t0, t0 * 2., half_), c = mix(float(j) / 32. + t0 * .5, float(j1) / 32. + t0, half_);
+    float bend = mix(.85, 1.5, fract(seed * .271)), sgn = float(side * 2 - 1);   // (some have boughs that sag, and some that sweep down and out)
+    // (far off no bough is thinner than a sample, and its end is drawn in by as much as would be lost of it)
+    float px = far * uPix, blunt = smoothstep(3.5, 6.5, small), in_ = mix(1., .86, blunt), u = in_ * max(corner == 0 ? c - wide * .62 : corner == 1 ? c + wide * .8 : c + wide * .55 + .1 + .1 * c, 0.);
+    float W = max(b.reach * .36 * b.wide * pow(max(1.04 - c, 0.), .75) * (.72 + .56 * own) * (1. - .8 * dead), px * .9), falls = max(W * (.5 + .5 * own) + .05 * b.reach * c, px * 1.3 * blunt), drop = b.to - b.from;
+    vec3 out_ = vec3(sin(b.way), 0., cos(b.way)), aside = vec3(out_.z, 0., -out_.x) * sgn;
+    vec2 here = spine(b, bend, u), end = spine(b, bend, in_ * (c + wide * .55 + .1 + .1 * c)), lean = normalize(vec2(-drop * bend * pow(max(min(u, 1.), .05), bend - 1.), b.reach));
+    p = corner == 2 ? out_ * end.x + vec3(0., end.y - falls, 0.) + aside * W : out_ * here.x + vec3(0., here.y, 0.);
+    vec2 mid2 = spine(b, bend, .55), end2 = spine(b, bend, .8), root = spine(b, bend, in_ * c);
+    float half2 = b.reach * .2 * b.wide;
+    lies = out_ * mid2.x + vec3(0., mid2.y, 0.);
+    hangs = out_ * (end2.x - mid2.x) + vec3(0., end2.y - mid2.y - .75 * half2 - .03 * b.reach, 0.) + aside * half2;
+    roots = out_ * root.x / max(outline * (1. - root.y / h), .3);
+    near = smoothstep(5., 10., b.reach * .07 / px);
+    face = out_ * lean.x + vec3(0., lean.y, 0.);
+    if (corner == 2) face = face * W + aside * falls;
+    tip = mix(corner == 2 ? min(u + .28, 1.1) : u, .72, dead);
+    on = corner == 2 ? vec2(1., 0.) : vec2(0., corner == 0 ? -1. : 1.);
+    face = normalize(mix(normalize(normalize(face) + out_ * .35), out_ * .92 + vec3(0., .4, 0.), .8 * blunt));
+    tree += 1. + float(((i >> i1) << i1) % 7);
+    size = W;
+  }
+  p.xz += stem(p.y);
+  p *= grown;
+  vOn = p;
+  vec3 ax = normalize(cross(up, abs(up.y) < .9 ? vec3(0., 1., 0.) : vec3(1., 0., 0.))), az = cross(ax, up);
+  if (uBlow.w >= 0.) {
+    // the gusts that cross the grass (plantLetters()) lean it over from the root up, and its ends go after
+    vec3 here = uRoot + aFoot.xyz;
+    float gust = max(sin(uClock * .55 - dot(here, uBlow.xyz) * .11), 0.); gust *= gust; gust *= gust;
+    float k = max(p.y, 0.) / h, much = .25 + uBlow.w * (.35 + gust), sway = h * k * k * .022 * much * (.6 + .4 * sin(uClock * (1.1 + .3 * fract(seed * .37)) + seed));
+    vec3 w = vec3(dot(uBlow.xyz, ax), 0., dot(uBlow.xyz, az));
+    p += w * sway;
+    if (what > 1.5) p += (vec3(0., 1., 0.) * sin(uClock * 1.9 + seed * 3. + p.y * 1.7 + atan(p.x, p.z) * 2.) + w * (.6 + sin(uClock * 2.7 + p.y * 2.3 + seed))) * tip * tip * .045 * much;
+  }
+  vAt = at + ax * p.x + up * p.y + az * p.z;
+  if (what > 1.5) {
+    // Its strokes: / down the left of the tree, \\ down the right, | between, and from above out from the trunk every way, so that they are the same all over a
+    // side of it and stand still while it goes by; and only when the half of a bough is some cells wide the way the sprays hang there
+    vec3 q = at + ax * lies.x + up * lies.y + az * lies.z, way = ax * hangs.x + up * hangs.y + az * hangs.z, side = ax * roots.x + az * roots.z;
+    vec2 to = vec2(dot(way, uRight), dot(way, uUp)) - vec2(dot(q, uRight), dot(q, uUp)) * dot(way, uFwd) / max(dot(q, uFwd), .1);
+    to = mix(normalize(vec2(dot(side, uRight), dot(side, uUp) - .6 * dot(up, uUp)) + 1e-4), normalize(to + 1e-5), near);
+    float steep = abs(to.y) / max(abs(to.x), 1e-5);
+    vMark = steep < .4 ? 1. : steep > 2.8 ? 4. : to.x * to.y > 0. ? 2. : 3.;
+  } else if (what < .5) vMark = 4.;
+  vFace = ax * face.x + up * face.y + az * face.z;
+  vTip = vec3(tip, on);
+  vCoat = vec4(mix(tone, vec3(.085, .078, .072), dead), aKind.w * (1. - .6 * dead));
+  vOf = vec4(tree, seed, what, size);
+  z = dot(vAt, uFwd);
+  gl_Position = vec4(dot(vAt, uRight) / uFov.x, dot(vAt, uUp) / uFov.y, z - .24, z);
+}`;
+const WOOD_LOOK = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp sampler3D;
+uniform sampler3D uNoise;
+uniform float uPix;
+uniform vec3 uRoot, uFrom;
+uniform vec4 uGate;                    // seen through a door: none is drawn on this side of that plane
+in vec3 vAt, vOn, vFace, vTip;
+in vec4 vCoat, vOf;
+in float vMark;
+layout(location = 0) out vec4 oFace;   // which way it faces, folded into two numbers, how far out on its bough it is, and its stroke
+layout(location = 1) out vec4 oCoat;   // its colour (the root of it), and which tree and tier it is
+float n3(vec3 p) { vec3 i = floor(p), f = p - i; f *= f * (3. - 2. * f); return textureLod(uNoise, (i + f + .5) / 32., 0.).r; }
+float fine(float F, float lambda) { return 1. - smoothstep(lambda, 2.5 * lambda, F); }
+void main() {
+  if (uGate != vec4(0.) && dot(uGate.xyz, uRoot - uFrom + vAt) < uGate.w) discard;
+  float t = length(vAt), px = t * uPix, F = px * 8., what = vOf.z, tips = 0., seed = vOf.y;
+  vec3 up = normalize(uRoot - uFrom + vAt), n = normalize(vFace), rd = vAt / t;
+  if (what > 1.5) {
+    // (the edge of a spray is ragged, needle by needle, as far as the picture can show it)
+    float along = vTip.y, across = abs(vTip.z) / max(1. - along, .02), comb = abs(fract(along * vOf.w / .075 + 3. * vTip.z) - .5) * 2.;
+    float cut = clamp(.055 / max(vOf.w * (1. - along), .02), 0., .5) * fine(px, .009);
+    if (across > 1. - cut * comb) discard;
+  }
+  // (with the eye in among its boughs those before it are not there)
+  if (t < .9 && n3(vOn * 7.) * .9 + .1 > smoothstep(.35, .9, t)) discard;
+  bool under = dot(n, rd) > 0.;
+  if (under) n = -n;
+  // light at the ends of the boughs, and dark in the middle of the tree and under each of them
+  tips = what > 1.5 ? smoothstep(.5, 1.05, vTip.x + .22 * vTip.y) * (under ? .45 : 1.) : 0.;
+  // (too far off to tell them apart it is the mean of both; that of what glows, which is the ends alone, is higher)
+  float ends = what > .5 ? mix(.55, tips, fine(px, .1)) : 0.;
+  if (what > .5) tips = mix(.36, tips, fine(px, .1));
+  vec3 lie = vec3(normalize(vOn.xz + 1e-3) * 13., vOn.y * 1.3 + seed + vOf.x * 4.7).xzy, tuft = vOn * vec3(2.9, 1.9, 2.9) + seed + vOf.x * 4.7;
+  float spray = mix(n3(lie), n3(lie * vec3(3.1, 3.7, 3.1) + 5.), .2 + .45 * fine(F, .12)), close = smoothstep(8., 3.5, t);
+  if (close > 0.) spray = mix(spray, .5 + (n3(tuft) - .5) * .35 + (n3(tuft * 2.3) - .5) * .5 + (n3(tuft * 5.9) - .5) * .4 * fine(F, .12), close);
+  n = normalize(n + (vec3(n3(tuft + 9.), n3(tuft + 17.), n3(tuft + 29.)) - .5) * 1.1 * fine(F, .5));
+  vec3 alb = vCoat.rgb * mix(.24, 1.75, tips) * mix(vec3(1.), vec3(1.15, 1.1, .75), tips) * mix(1., .5 + smoothstep(.3, .7, spray), fine(F, .35));
+  if (what < .5) alb = vec3(.052, .043, .036) * (.6 + .8 * n3(vOn * vec3(9., 1.6, 9.)));
+  float white = vCoat.a * smoothstep(.25, .7, dot(n, up) + .5 * (n3(vOn * 1.7 + seed) - .5)) * step(.5, what) * (under ? 0. : 1.);
+  alb = mix(alb, vec3(.8, .86, .92), white);
+  n /= abs(n.x) + abs(n.y) + abs(n.z);
+  oFace = vec4((n.z < 0. ? (1. - abs(n.yx)) * vec2(n.x < 0. ? -1. : 1., n.y < 0. ? -1. : 1.) : n.xy) * .5 + .5, mix(ends, 1., white * .8), floor(vMark + .5) / 255.);
+  oCoat = vec4(sqrt(min(alb, 1.)), floor(vOf.x + .5) / 255.);
+}`;
+
+// The script's maps have a cone for each fir: it is what you walk against, what animals keep clear of, and what throws the shade. The picture is
+// drawn from maps without them. Of every point under a cone, and of those beside it, whose slope it changes, this is the ground there: its height, from what
+// lies round about and what the tree stands on, its slope, its colour, its kind (k: which point of the face; the first `own` of them under a cone). While a
+// map is sent to the graphics card they change places with what the script has there (withoutFirs()); it never sees them. The pyramid the rays go by is
+// built for both, without them for the eye and with them for the shade (woodTops()).
+const FIR_CAST = 30;   // (the unit of the heights with the cones on them, which throw the shade)
+const cleared = { of: null, faces: [], tops: null }, blockTops = [];   // blockTops: of highGround(), what is highest and steepest in each block by itself, level by level
+function* bareGround() {
+  const p = planet;
+  if (cleared.of === p.height[0]) return;
+  cleared.of = p.height[0]; cleared.faces = []; cleared.tops = null;
+  if (!p.trees.length) return;
+  const N2 = S * S, rises = new Float32Array(N2), state = new Uint8Array(N2), place = new Int32Array(N2), low = p.sea ? 0 : -1e9, R = p.R, ds = 2 / S, feet = [[], [], [], [], [], []];
+  const highest = blockTops.map(([a]) => a.map(q => q.slice())), slopes = blockTops.map(([, a]) => a.map(q => q.slice())), hit = [];
+  for (const t of p.trees) { const [f, u, v] = cubeUV(t.pos); feet[f].push(clamp(Math.round(v), 1, S - 2) * S + clamp(Math.round(u), 1, S - 2), len(t.pos) - R); }
+  for (let f = 0; f < 6; f++) {
+    // state: 0 the ground as it is, 1 under a cone, 2 worked out, 3 where a tree stands, whose height is known; 4 beside one
+    const B = p.height[f], N = p.normal[f], C = p.albedo[f], M = p.mat[f], A = AXES[f], k = [];
+    for (let i = M.indexOf(TREE); i >= 0; i = M.indexOf(TREE, i + 1)) { const x = i % S; if (x && x < S - 1 && i >= S && i < N2 - S) { place[i] = k.length; k.push(i); state[i] = 1; } }
+    const own = k.length, col = new Uint8Array(own * 3), kind = new Uint8Array(own), had = new Float32Array(own);   // (worked out in place, and put back as it was before anybody looks)
+    for (let i = 0; i < own; i++) had[i] = B[k[i]];
+    for (let i = 0; i < feet[f].length; i += 2) if (state[feet[f][i]] === 1) B[feet[f][i]] = feet[f][i + 1];
+    // its kind, its colour and its height go inward from its edges, and then the height is evened out between those and the foot of the tree
+    // (the floor of a wood: needles, and what little grows there)
+    let wave = k.slice(), round = 0;
+    while (wave.length && round++ < 12) {
+      const later = [], done = [];
+      for (const q of wave) {
+        let c = 0, h = 0, first = -1;
+        for (let b = 0; b < 4; b++) { const o = q + (b === 0 ? 1 : b === 1 ? -1 : b === 2 ? S : -S), st = state[o]; if (st === 1) continue; h += B[o]; c++; if (first < 0) first = o; }
+        if (!c) { later.push(q); continue; }
+        const i = place[q], j = state[first] === 0 ? -1 : place[first];
+        if (j < 0) { kind[i] = M[first]; for (let e = 0; e < 3; e++) col[i * 3 + e] = .8 * C[first * 4 + e] + 9 - 3 * e; } else { kind[i] = kind[j]; for (let e = 0; e < 3; e++) col[i * 3 + e] = col[j * 3 + e]; }
+        done.push(q, h / c);
+      }
+      for (let i = 0; i < done.length; i += 2) { state[done[i]] = 2; B[done[i]] = done[i + 1]; }
+      wave = later;
+    }
+    for (let i = 0; i < feet[f].length; i += 2) { const q = feet[f][i]; if (state[q]) { state[q] = 3; B[q] = feet[f][i + 1]; } }
+    for (let n = 0; n < 4; n++) for (let i = 0; i < own; i++) { const q = k[i]; if (state[q] !== 3) B[q] = (B[q - 1] + B[q + 1] + B[q - S] + B[q + S]) / 4; }
+    for (let i = 0; i < own; i++) for (let b = 0; b < 4; b++) { const q = k[i] + (b === 0 ? 1 : b === 1 ? -1 : b === 2 ? S : -S), x = q % S; if (!state[q] && x && x < S - 1 && q >= S && q < N2 - S) { state[q] = 4; k.push(q); } }
+    // the slopes, as paintFace() has them, in the face's own three ways
+    const all = k.length, n = new Uint8Array(all * 3), seen = new Uint8Array(SB * SB), list = hit[f] = [];
+    for (let i = 0; i < all; i++) {
+      const q = k[i], x = q % S, y = q / S | 0, s = (2 * x + 1) / S - 1, t = (2 * y + 1) / S - 1, s2 = 1 + s * s, t2 = t * t;
+      const r1 = (R + Math.max(B[q + 1], low)) / Math.sqrt(1 + (s + ds) * (s + ds) + t2), r2 = (R + Math.max(B[q - 1], low)) / Math.sqrt(1 + (s - ds) * (s - ds) + t2);
+      const r3 = (R + Math.max(B[q + S], low)) / Math.sqrt(s2 + (t + ds) * (t + ds)), r4 = (R + Math.max(B[q - S], low)) / Math.sqrt(s2 + (t - ds) * (t - ds));
+      const ax = (s + ds) * r1 - (s - ds) * r2, ay = t * (r1 - r2), az = r1 - r2, bx = s * (r3 - r4), by = (t + ds) * r3 - (t - ds) * r4, bz = r3 - r4;
+      const nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx, nl = Math.sqrt(nx * nx + ny * ny + nz * nz), up = (nx * s + ny * t + nz) / Math.sqrt(s2 + t2) / nl, sc = (up < 0 ? -127.5 : 127.5) / nl;
+      for (let e = 0; e < 3; e++) n[i * 3 + e] = (A[e] * nz + A[3 + e] * nx + A[6 + e] * ny) * sc + 127.5;
+      rises[q] = Math.sqrt(Math.max(0, 1 - up * up)) / Math.max(Math.abs(up), .001);
+      const b = (y / TB | 0) * SB + (x / TB | 0);
+      if (!seen[b]) { seen[b] = 1; list.push(b); }
+    }
+    // and with them how high and how steep each of the blocks is that they lie in (one that was not steep with them on it is not without)
+    for (const b of list) {
+      const x0 = b % SB * TB, y0 = (b / SB | 0) * TB, was = slopes[0][f][b];
+      let top = -1e9, slope = 0;
+      for (let j = 0; j < TB; j++) for (let i = 0; i < TB; i++) {
+        const x = x0 + i, y = y0 + j, q = y * S + x;
+        if (B[q] > top) top = B[q];
+        if (was < 1.7) continue;
+        if (state[q]) { if (rises[q] > slope) slope = rises[q]; continue; }
+        const s = (2 * x + 1) / S - 1, t = (2 * y + 1) / S - 1, a = N[q * 4] / 127.5 - 1, c = N[q * 4 + 1] / 127.5 - 1, e = N[q * 4 + 2] / 127.5 - 1;
+        const up = Math.min(Math.abs(a * (A[0] + s * A[3] + t * A[6]) + c * (A[1] + s * A[4] + t * A[7]) + e * (A[2] + s * A[5] + t * A[8])) / Math.sqrt(1 + s * s + t * t), 1), rise = 1.03 * Math.sqrt(1 - up * up) / Math.max(up, .001);
+        if (rise > slope) slope = rise;
+      }
+      highest[0][f][b] = top; if (was >= 1.7) slopes[0][f][b] = slope;
+    }
+    const h = new Float32Array(all);
+    for (let i = 0; i < all; i++) { h[i] = B[k[i]]; state[k[i]] = 0; }
+    for (let i = 0; i < own; i++) B[k[i]] = had[i];
+    cleared.faces.push({ k: Int32Array.from(k), own, h, n, c: col, m: kind });
+    yield;
+  }
+  yield* woodTops(highest, slopes, hit);
+}
+// Those blocks at every level of the pyramid, for the eye, in the first two of the four numbers of each; in the other two, for the shadows, what highGround() has
+function* woodTops(highest, slopes, hit) {
+  const out = [];
+  let n = SB;
+  for (let level = 0; level < LEVELS; level++, n /= 2) {
+    const all = [], half = n / 2, next = [];
+    for (let f = 0; f < 6; f++) {
+      const own = highest[level][f], sl = slopes[level][f], from = planet.tops[level][f], T = new Float32Array(n * n * 4), again = new Uint8Array(n * n), up = level < LEVELS - 1 ? new Uint8Array(half * half) : null, list = [];
+      for (let i = 0, k = 0, q = 0; i < n * n; i++, k += 2, q += 4) { T[q] = T[q + 2] = from[k]; T[q + 1] = T[q + 3] = from[k + 1]; }
+      // (at the edge of a face, where the blocks of the next do not line up with these, what stands there now will do: it is no lower)
+      for (const b of hit[f]) for (let dj = -n; dj <= n; dj += n) for (let di = -1; di <= 1; di++) {
+        const c = b + dj + di, i = c % n;
+        if (c < n || c >= n * n - n || !i || i === n - 1 || again[c] || Math.abs(i - b % n) > 1) continue;
+        again[c] = 1;
+        let top = planet.sea ? 0 : -1e9, slope = 0;
+        for (let ej = -n; ej <= n; ej += n) for (let ei = -1; ei <= 1; ei++) { const q = c + ej + ei; if (own[q] > top) top = own[q]; if (sl[q] > slope) slope = sl[q]; }
+        T[c * 4] = top; T[c * 4 + 1] = slope;
+      }
+      all.push(T);
+      // (four blocks of this level are one of the next)
+      if (up) for (const b of hit[f]) {
+        const q = (b / n >> 1) * half + (b % n >> 1), c = (q / half | 0) * 2 * n + q % half * 2;
+        if (up[q]) continue;
+        up[q] = 1; list.push(q);
+        highest[level + 1][f][q] = Math.max(own[c], own[c + 1], own[c + n], own[c + n + 1]); slopes[level + 1][f][q] = Math.max(sl[c], sl[c + 1], sl[c + n], sl[c + n + 1]);
+      }
+      next.push(list);
+      if (!level) yield;
+    }
+    hit = next;
+    out.push(all);
+    yield;
+  }
+  cleared.tops = out;
+}
+// Sends one of the maps, face f of it, by what `send` does, as it is without the firs. (The heights that throw the shade go as they are)
+function withoutFirs(unit, faces, f, send) {
+  const P = planet, B = unit !== FIR_CAST && cleared.of === P.height[0] && cleared.faces[f], what = B ? [P.height, P.normal, P.albedo, P.mat].indexOf(faces) : -1;
+  if (what < 0) return send();
+  const A = faces[f], M = P.mat[f], own = B.own, k = B.k, step = what === 1 || what === 2 ? 4 : 1, from = [B.h, B.n, B.c, B.m][what], last = what === 1 ? k.length : own;
+  // (one that has been felled since is not under a cone any more)
+  const swap = () => { for (let i = 0; i < last; i++) { const q = k[i]; if (what < 3 ? i < own && M[q] !== TREE : (A[q] === TREE) === (from[i] === TREE)) continue; if (step === 1) { const v = A[q]; A[q] = from[i]; from[i] = v; } else for (let c = 0; c < 3; c++) { const v = A[q * 4 + c]; A[q * 4 + c] = from[i * 3 + c]; from[i * 3 + c] = v; } } };
+  swap();
+  try { return send(); } finally { swap(); }
+}
+
+// Which firs are drawn for an eye, in lots of as many triangles and tiers, on the graphics card where they stand from a point near it: gone through again
+// when it has gone a few metres or turned a little. That point is the middle of the block of space the eye is in, 4 m wide by the ground and wider the
+// higher it is, and nothing here goes by where the eye was before: a link opens on the very same picture. here: for yours; there: for what is seen through a door
+const wood = { p: null, fbo: null, clear: false, of: null, n: 0, at: null, own: null, here: null, there: null };   // (clear: there is nothing in what they are drawn into)
+function woodGL() {
+  const list = () => {
+    const L = { vao: gl.createVertexArray(), buf: gl.createBuffer(), at: null, of: null, way: null, lots: [], fine: 0 };
+    gl.bindVertexArray(L.vao);
+    for (let i = 0; i < 2; i++) { gl.enableVertexAttribArray(i); gl.vertexAttribDivisor(i, 1); }
+    return L;
+  };
+  Object.assign(wood, { here: list(), there: list(), fbo: gl.createFramebuffer() });
+  gl.bindFramebuffer(gl.FRAMEBUFFER, wood.fbo);
+  [27, 28, 29].forEach((unit, i) => gl.framebufferTexture2D(gl.FRAMEBUFFER, i < 2 ? gl.COLOR_ATTACHMENT0 + i : gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, texture(unit, gl.TEXTURE_2D, gl.NEAREST), 0));
+  gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+  texture(FIR_CAST, gl.TEXTURE_CUBE_MAP, gl.LINEAR);
+}
+// (as large as the scene is drawn)
+function woodSize() {
+  const w = view.across * 4, h = view.down * 6;
+  alloc(27, w, h); alloc(28, w, h);
+  gl.activeTexture(gl.TEXTURE29);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, w, h, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+  wood.clear = false;
+}
+// all of them in plain numbers, made anew when one is felled: where each stands, how high and wide it is, its seed, its colour, how white it is
+function woodNow() {
+  const T = planet.trees, W = wood;
+  if (W.of === T && W.n === T.length) return;
+  const N = T.length, at = new Float64Array(N * 3), own = new Float32Array(N * 7), low = planet.R + Math.max(planet.low || 0, planet.sea ? 0 : -1e9);
+  T.forEach((t, i) => {
+    if (t.white === undefined) { let n = 0; if (planet.snow) { const d = norm(t.pos), [e, g] = levelAt(d); for (let k = 0; k < 6; k++) n += snowy(matAt(outFrom(d, add(mul(e, Math.cos(k * 1.047)), mul(g, Math.sin(k * 1.047))), 1.5 * t.r + 1.5))); } t.white = n / 6; }
+    at.set(t.pos, i * 3); own.set([t.h, t.r, t.seed, t.alt || 0, t.white, Math.min(1.5 * t.r + .45, t.h * .26 + .5), Math.acos(Math.min(low / (len(t.pos) + t.h), 1))], i * 7);
+  });
+  Object.assign(W, { of: T, n: N, at, own });
+}
+function woodRound(L, eye, fwd) {
+  woodNow();
+  const W = wood, N = W.n, P = W.at, Q = W.own, half = Math.atan(Math.hypot(cam.fx, cam.fy)), spare = Math.min(.2, half), fine = Math.round(Math.log2(2 * cam.fy / (view.down * 6)) * 16);
+  const wide = 4 * 2 ** Math.max(0, Math.floor(Math.log2(Math.max(len(eye) - planet.R, 1) / 40))), at = eye.map(v => (Math.floor(v / wide) + .5) * wide), slack = wide * .87;
+  if (L.of === W.of && L.many === N && L.fine === fine && at.every((v, i) => v === L.at[i]) && dot(fwd, L.way) > Math.cos(spare)) return;
+  Object.assign(L, { of: W.of, many: N, fine, at, way: fwd.slice() });
+  const lots = FIR_LOTS.length, rows = FIR_ROWS.length, which = new Uint8Array(N), count = new Int32Array(lots * rows), pix = 2 ** (fine / 16), r = len(at) + slack, sight = Math.acos(Math.min((planet.R + Math.max(planet.low || 0, planet.sea ? 0 : -1e9)) / r, 1)) + slack / planet.R;
+  for (let i = 0; i < N; i++) {
+    const x = P[i * 3] - at[0], y = P[i * 3 + 1] - at[1], z = P[i * 3 + 2] - at[2], h = Q[i * 7], d = Math.sqrt(x * x + y * y + z * z), near = h + slack, far = Math.max(d - .6 * h - slack, .1);
+    which[i] = 255;
+    if (h < FIR_LEAST * pix * far) continue;
+    // (nor one that is not before the eye, nor would be before it has turned so far that this is gone through again; nor one under the edge of the world)
+    if (d > near && Math.acos(clamp((x * fwd[0] + y * fwd[1] + z * fwd[2]) / d, -1, 1)) > half + spare + Math.asin(near / d)) continue;
+    if (far > 60 && (at[0] * P[i * 3] + at[1] * P[i * 3 + 1] + at[2] * P[i * 3 + 2]) < Math.cos(Math.min(sight + Q[i * 7 + 6], Math.PI)) * r * Math.hypot(P[i * 3], P[i * 3 + 1], P[i * 3 + 2])) continue;
+    const small = Math.log2(far * pix / (FIR_FINE * Q[i * 7 + 5])) + .5 * (Q[i * 7 + 2] * .618 % 1) - .29, lot = clamp(Math.floor(small + FIR_HASTE * Math.max(small - 3, 0)), 0, lots - 1), n = clamp(Math.floor(h / 1.25), 4, FIR_ROWS[rows - 1]);
+    count[which[i] = lot * rows + FIR_ROWS.findIndex(q => n <= q)]++;
+  }
+  const from = new Int32Array(count.length);
+  let all = 0;
+  L.lots = [];
+  count.forEach((n, k) => { from[k] = all; if (n) { const [a, b, c] = FIR_LOTS[k / rows | 0], limbs = FIR_LIMBS[k % rows]; L.lots.push({ a, b, c, limbs, from: all, n, size: 3 * (FIR_BUTT + Math.ceil(FIR_ROWS[k % rows] / 2 ** c) * Math.ceil(limbs / 2 ** b) * 2 * (32 >> a)) }); } all += n; });
+  const data = new Float32Array(all * 8);
+  for (let i = 0; i < N; i++) if (which[i] < 255) { const k = from[which[i]]++ * 8; for (let c = 0; c < 3; c++) data[k + c] = P[i * 3 + c] - at[c]; for (let c = 0; c < 5; c++) data[k + 3 + c] = Q[i * 7 + c]; }
+  gl.bindBuffer(gl.ARRAY_BUFFER, L.buf);
+  gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+}
+// Draws them for an eye at `eye` that looks so (as lightUp() has it), into what the scene reads. Through a door: only in that part of the picture (box, as
+// shares of it), and none that is on this side of that plane (gate)
+function drawWood(L, eye, fwd, right, up, box = null, gate = [0, 0, 0, 0]) {
+  const W = wood, p = planet, w = view.across * 4, h = view.down * 6;
+  if (p.trees && p.trees.length) woodRound(L, eye, fwd); else L.lots = [];
+  // (nothing to do where there was none before and there is none now)
+  if (!box && W.clear && !L.lots.length) return;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, W.fbo);
+  gl.viewport(0, 0, w, h);
+  if (box) { gl.enable(gl.SCISSOR_TEST); gl.scissor(Math.floor(box[0] * w) - 4, Math.floor(box[1] * h) - 4, Math.ceil((box[2] - box[0]) * w) + 10, Math.ceil((box[3] - box[1]) * h) + 10); }
+  gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); gl.depthMask(true);
+  gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  W.clear = !L.lots.length;
+  if (!W.clear) {
+    const u = W.p.u;
+    gl.useProgram(W.p.p);
+    gl.uniform1i(u.uNoise, 3);
+    gl.uniform3fv(u.uRoot, L.at); gl.uniform3fv(u.uFrom, sub(L.at, eye));
+    gl.uniform3fv(u.uFwd, fwd); gl.uniform3fv(u.uRight, right); gl.uniform3fv(u.uUp, up); gl.uniform2f(u.uFov, cam.fx, cam.fy);
+    gl.uniform1f(u.uPix, 2 * cam.fy / (view.down * 6));
+    gl.uniform3fv(u.uCol, p.treeCol); gl.uniform3fv(u.uAlt, p.treeAlt || p.treeCol);
+    gl.uniform4fv(u.uBlow, woodWind(eye)); gl.uniform1f(u.uClock, time);
+    gl.uniform4fv(u.uGate, gate);
+    gl.bindVertexArray(L.vao); gl.bindBuffer(gl.ARRAY_BUFFER, L.buf);
+    for (const q of L.lots) {
+      for (let i = 0; i < 2; i++) gl.vertexAttribPointer(i, 4, gl.FLOAT, false, 32, q.from * 32 + i * 16);
+      gl.uniform4i(u.uLot, q.a, q.b, q.c, q.limbs);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, q.size, q.n);
+    }
+  }
+  gl.bindVertexArray(lifeShapes.quad);
+  gl.disable(gl.DEPTH_TEST); gl.disable(gl.SCISSOR_TEST);
+}
+// Which way the wind leans on them, the way it lays the grass, and how hard, 0 for a breath to 1 for a storm; under 0 they stand still. (At the poles, round
+// which it goes, there is none)
+function woodWind(eye) {
+  const way = cross(norm(eye), [0, 1, 0]), l = len(way);
+  return [...(l > 1e-6 ? mul(way, 1 / l) : [1, 0, 0]), STILL.matches || !planet.atmo ? -1 : clamp(breeze(1.5) / 9 + .35 * (rains() ? shower.now : 0), 0, 1) * Math.min(l * 4, 1)];
+}
+// where the scene finds all that
+function woodRead(u) {
+  gl.uniform1i(u.uWoodFace, 27); gl.uniform1i(u.uWoodCoat, 28); gl.uniform1i(u.uWoodDeep, 29);
+  gl.uniform1i(u.uCast, planet.trees && planet.trees.length ? FIR_CAST : 0);
+}
+
 // ---- crystals near by
 //
 // The maps have a point to a metre or so, and hold a crystal as a cone. Within GEMS metres of the eye (GEMS_FAR where there is time to spare) each is what it is: a few leaning
@@ -15313,11 +15656,9 @@ function seeThrough(up) {
   // the eye there, its hour, and what stands near it
   let E = yonder.eye;
   if (!E || E.q !== q || Math.abs(time - E.at) > .3) E = yonder.eye = hourThrough(q, pos, fwd, over.way(cam.right));
-  if (!o.trees) o.trees = p.trees.filter(t => dot(t.pos, o.d) > Math.cos(64 / p.R) * p.R);
-  const close = o.trees.map(t => [len(sub(t.pos, pos)), t]).filter(c => c[0] < 40).sort((a, b) => a[0] - b[0]), nt = Math.min(12, close.length), trees = new Float32Array(48), treeB = new Float32Array(48), finds = new Float32Array(12), findsB = new Float32Array(12);
-  close.slice(0, nt).forEach(([, t], i) => { trees.set([...t.pos, t.h], i * 4); treeB.set([t.r, t.seed, 0, t.alt || 0], i * 4); });
+  const finds = new Float32Array(12), findsB = new Float32Array(12);
   p.finds.forEach(f => { if (len(sub(f.pos, pos)) > 700) return; const k = f.what === 'stones' ? 0 : f.what === 'wreck' ? 1 : 2, how = clamp(((f.lie || 0) + 1) / 2, .02, .98); finds.set([...f.pos, k + 1], k * 4); findsB.set([...f.face, f.what === 'stones' ? f.n * 16 + f.skip + how : how], k * 4); });
-  const reach = Math.min(38, close.length > 12 ? close[12][0] - .5 : 38), au = p.aurora, sun = dot(norm(pos), sunDir());
+  const au = p.aurora, sun = dot(norm(pos), sunDir());
   gl.useProgram(scene.p);
   gl.uniform3fv(u.uPos, pos); gl.uniform3fv(u.uFwd, over.way(cam.mid)); gl.uniform3fv(u.uRight, over.way(cam.right)); gl.uniform3fv(u.uUp, over.way(up));
   gl.uniform4f(u.uGate, ...o.f, dot(o.f, mul(o.d, p.R + o.h)));
@@ -15325,9 +15666,9 @@ function seeThrough(up) {
   gl.uniform1f(u.uDusk, E.night.dusk); gl.uniform4fv(u.uTwilight, E.tw); gl.uniform1f(u.uMoonUp, E.moon); gl.uniform1f(u.uSkyLit, E.shows); gl.uniform1f(u.uAloft, 0);
   gl.uniform4f(u.uAurora, ...(au ? au.axis : [0, 1, 0]), au && sun < .35 ? auroraNow() : 0);
   gl.uniform2f(u.uMist, p.mist && sun < .7 ? p.mist.thick : 0, p.mist ? p.mist.deep : 1);
-  gl.uniform4f(u.uShower, 0, 0, 0, 0); gl.uniform1f(u.uSoaked, 0);
-  gl.uniform4fv(u.uTree, trees); gl.uniform4fv(u.uTreeB, treeB); gl.uniform1i(u.uTreeN, nt); gl.uniform2f(u.uTreeFade, reach * .66, reach);
+  gl.uniform4f(u.uShower, 0, 0, 0, 0);
   gl.uniform4fv(u.uFind, finds); gl.uniform4fv(u.uFindB, findsB);
+  drawWood(wood.there, pos, fwd, over.way(cam.u), over.way(cam.v), lies, [...o.f, dot(o.f, mul(o.d, p.R + o.h))]);
   const part = (w, h, more = 0) => gl.scissor(Math.floor(lies[0] * w) - more, Math.floor(lies[1] * h) - more, Math.ceil((lies[2] - lies[0]) * w) + 2 + 2 * more, Math.ceil((lies[3] - lies[1]) * h) + 2 + 2 * more);
   const only = () => { gl.bindFramebuffer(gl.FRAMEBUFFER, wholeFbo); gl.viewport(0, 0, cols * 4, rows * 6); part(cols * 4, rows * 6); gl.enable(gl.STENCIL_TEST); gl.stencilFunc(gl.EQUAL, 1, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP); };
   gl.enable(gl.SCISSOR_TEST);
@@ -16416,10 +16757,11 @@ function stampIn(spot) {
       for (let c = 0; c < 3; c++) N[(j * S + i) * 4 + c] = n[c] * 127.5 + 127.5;
     }
     // sent to the picture, with the coarser copies of the slopes and the colours it is drawn from further off
-    const face = gl.TEXTURE_CUBE_MAP_POSITIVE_X + f, cut = (from, n, Kind) => { const o = new Kind(w * h * n); for (let j = 0; j < h; j++) o.set(from.subarray(((j + y0) * S + x0) * n, ((j + y0) * S + x1) * n), j * w * n); return o; };
-    gl.activeTexture(gl.TEXTURE0); gl.texSubImage2D(face, 0, x0, y0, w, h, gl.RED, gl.FLOAT, cut(H, 1, Float32Array));
-    gl.activeTexture(gl.TEXTURE11); gl.texSubImage2D(face, 0, x0, y0, w, h, gl.RED, gl.UNSIGNED_BYTE, cut(M, 1, Uint8Array));
-    for (const [unit, from] of [[1, N], [2, C]]) {
+    const face = gl.TEXTURE_CUBE_MAP_POSITIVE_X + f, cut = (all, n, Kind, unit = 0) => { const o = new Kind(w * h * n); withoutFirs(unit, all, f, () => { for (let j = 0; j < h; j++) o.set(all[f].subarray(((j + y0) * S + x0) * n, ((j + y0) * S + x1) * n), j * w * n); }); return o; };
+    gl.activeTexture(gl.TEXTURE0); gl.texSubImage2D(face, 0, x0, y0, w, h, gl.RED, gl.FLOAT, cut(p.height, 1, Float32Array));
+    if (p.trees.length) { gl.activeTexture(gl.TEXTURE0 + FIR_CAST); gl.texSubImage2D(face, 0, x0, y0, w, h, gl.RED, gl.FLOAT, cut(p.height, 1, Float32Array, FIR_CAST)); }
+    gl.activeTexture(gl.TEXTURE11); gl.texSubImage2D(face, 0, x0, y0, w, h, gl.RED, gl.UNSIGNED_BYTE, cut(p.mat, 1, Uint8Array));
+    for (const [unit, from] of [[1, p.normal], [2, p.albedo]]) {
       gl.activeTexture(gl.TEXTURE0 + unit);
       let o = cut(from, 4, Uint8Array), W = w, T = h;
       for (let l = 0; l < 5; l++) {
@@ -16648,17 +16990,6 @@ function sleeperStep(dt) {
   if (mode === 'walk' && age >= 0 && age < .8 && !STILL.matches) cam.pos = add(cam.pos, mul(me.dir, q.by * Math.exp(-age * 7) * Math.sin(age * 40)));
 }
 const STILL = matchMedia('(prefers-reduced-motion: reduce)');
-// how much of the sun it keeps off a thing at p, for the firs drawn in full
-function inItsShade(p) {
-  const S = sleeper;
-  if (!S || !S.pose) return 0;
-  const s = sunDir();
-  return S.pose.pieces.reduce((most, [a, ra, b, rb]) => {
-    const m = mul(add(a, b), .5), v = sub(m, p), along = dot(v, s), r = Math.max(ra, rb) + len(sub(a, b)) * .3;
-    return along <= 0 ? most : Math.max(most, smooth(r + 1.5, r - 1.5, len(sub(v, mul(s, along)))));
-  }, 0);
-}
-
 // The birds that nest in its firs: a flock that bursts out of them as the hill first heaves, and from then on wheels over
 // it, wherever it goes. Each keeps a round of its own, as wide and as high as it likes, all the same way about. Returns
 // where each is, and whether its wings are down, level or up: it beats them a while and then glides.
@@ -18818,7 +19149,7 @@ function lookRound(t, alt, night) {
 // to. A snow spell brings more of it, by the gust the spell has. And it is the wind of the place: a ridge
 // catches more of it and a hollow is still, by how far the ground under the eye stands over the ground round
 // it (lookRound).
-function breeze() {
+function breeze(lift = place.lift) {
   if (!place.wind || place.wind.seed !== planet.seed) {
     const r = mulberry(hashStr(planet.seed + ' wind'));
     place.wind = { seed: planet.seed, base: 6 + 2 * r(), a: r() * 6.283, b: r() * 6.283, c: r() * 6.283 };
@@ -18826,7 +19157,7 @@ function breeze() {
   if (foggy()) return 0;
   const w = place.wind, spell = planet.snow ? snow.now * (2 + planet.snow.gust) : 0;
   const swell = (.6 + .4 * Math.sin(time * .3)) * clamp(.6 + .2 * Math.sin(time * .047 + w.a) + .15 * Math.sin(time * .113 + w.b) + .15 * Math.sin(time * .47 + w.c), .15, 1);
-  return Math.min((w.base + spell) * swell * clamp(.85 + place.lift / 10, .3, 1.4), 11);
+  return Math.min((w.base + spell) * swell * clamp(.85 + lift / 10, .3, 1.4), 11);
 }
 
 // The wind you hear is the air going past: in flight the ship's own speed through it, on foot the weather's
@@ -18989,7 +19320,7 @@ function soundTick() {
   // Once every signal is read the beams pulse together, and the chord the drone holds swells and sinks a little with them
   ease(drones.gain, done ? 1 + CHORD_SWING * Math.sin(time * 3) : 1, t, .05);
 
-  // The firs in the wind: a softer, higher band of the wind's own noise, by how many of the firs drawn in full
+  // The firs in the wind: a softer, higher band of the wind's own noise, by how many firs
   // stand within 15 m and how hard it blows, coming up a little after the gust has
   let among = 0;
   for (const f of firs) among += smooth(15, 4, len(sub(f.pos, cam.pos)));
@@ -19429,9 +19760,10 @@ function spikeSeen(s, th, eye) {
   const H = s.foot + s.h * (s.kind === 0 ? Math.max(0, 1 - w / .9) : s.kind === 1 ? smooth(1, .55, w) : Math.pow(1 - w, .8));
   return Math.atan2(H * Math.cos(u / R) - eye, H * Math.sin(u / R));
 }
-// A fir as the scene draws it (fir() and trees() there): the distance from q, in the tree's own frame (y up from its
+// A fir, for the soundings of the sun behind it. (The scene marched this very shape once. Those that are drawn now are as tall and as wide and have their
+// boughs at the same arms: WOOD_SHAPE.) The distance from q, in the tree's own frame (y up from its
 // foot), to a fir of radius r and height h grown out of its plain cone as far as fade; with the grain of the noise
-// that roughens its boughs (n3() there) and the capped cone it is built of (sdCappedCone() there, from y = -h,
+// that roughens its boughs (n3() there) and the capped cone it is built of (from y = -h,
 // radius r1, to y = h, radius r2)
 function grain(p) {
   const x0 = Math.floor(p[0]), y0 = Math.floor(p[1]), z0 = Math.floor(p[2]);
@@ -19470,7 +19802,7 @@ function firAt(q, r, h, fade, seed) {
   if (fade > .5) d += (grain(q.map(v => v * 2.6 + seed)) - .5) * .08 * r;
   return lerp(coneDist(q[0], q[1] - h * .3, q[2], h * .3, r * .7, 0), d, fade);
 }
-// Whether the way from the eye at P toward s meets a fir near the eye, marched as the scene marches it (trees()). The
+// Whether the way from the eye at P toward s meets a fir near the eye. The
 // scene draws all the sky in a pixel round the sun's middle with one ray, so where the sun slides along the tips of
 // the boughs, a few millimetres in or out, what it draws there comes and goes: the sun is taken as behind them within
 // half a pixel of them (3 mm a metre) and a centimetre more.
@@ -19491,8 +19823,8 @@ function shipDrawn() {
   const air = ship.coming || ship.aloft || ship.parked && ship.down && time < ship.down.at, off = settled();
   return air || ship.parked ? (off ? mul(ship.pos, 1 + off / len(ship.pos)) : ship.pos) : null;
 }
-// The shapes the scene draws near the eye that the height map does not hold: the firs it grows out of their cones
-// (the twelve nearest within 40 m, as drawScene() picks them, and as trees() fades them), the ship where it is drawn,
+// The shapes the scene draws near the eye that the height map does not hold: the boughs of the firs, that reach out
+// past their cones (those of the twelve nearest within 40 m), the ship where it is drawn,
 // and the things to find. Each stands upright over a foot, and is sounded in slabs SLAB high, [bottom, top, out,
 // solid] over its foot: how far out from its upright any of it reaches in the slab, and how far out it is solid all
 // through (0 where it is not: between the tiers of a fir's boughs, round the ship's legs, round a standing stone,
@@ -19587,9 +19919,9 @@ function shapeSeen(s, th, eye, solid, widen = 0) {
   }
   return best;
 }
-// How far out from its trunk a fir near the eye reaches as the scene draws it (fir() and trees() there), at height y
-// over its foot the way phi goes round it (from its own z toward its x, as fir() counts the way round). From its
-// pieces as fir() builds them: the tiers about that height, whose arms reach out to points and droop at their tips,
+// How far out from its trunk a fir near the eye reaches (firAt()), at height y
+// over its foot the way phi goes round it (from its own z toward its x, as firAt() counts the way round). From its
+// pieces as firAt() builds them: the tiers about that height, whose arms reach out to points and droop at their tips,
 // and the dense middle, the furthest out any reaches; pushed out or in by the grain that roughens the boughs, by as
 // much as the grain there moves the surface; as far out again as the scene's march takes a ray for a hit; and where
 // the eye is close enough that the fir has melted part way back into its cone, from the mean of the two outlines by
@@ -20143,7 +20475,6 @@ function drawScene() {
   gl.uniform1f(u.uHalo, p.K.label === 'frozen' && alt < p.atmo ? 1 : 0);
   // the showers
   gl.uniform4f(u.uShower, shower.seen && rains() ? shower.let : 0, ...shower.lean);
-  gl.uniform1f(u.uSoaked, rains() ? shower.soak : 0);
   const gt = p.giant;
   gl.uniform4f(u.uGiant, ...(gt ? gt.dir : [0, 1, 0]), gt ? gt.size : 0);
   gl.uniform4f(u.uGiantB, ...(gt ? gt.axis : [0, 1, 0]), gt ? gt.seed : 0);
@@ -20165,26 +20496,11 @@ function drawScene() {
   gl.uniform4fv(u.uFind, finds);
   gl.uniform4fv(u.uFindB, findsB);
   gl.uniform3fv(u.uRock, linear(hex(p.K.rock)));
-  // The twelve nearest trees within 40 m are drawn as real shapes. Their detail has faded out by 38 m,
-  // or by the distance of the thirteenth tree where the forest is thick, so dropping out of the twelve
-  // changes nothing you can see.
+  // The nearest trees
   const close = nearTrees();
-  const most = dream.on ? 12 : Math.round(lerp(12, FIRS, view.more)), trees = new Float32Array(FIRS * 4), treeB = new Float32Array(FIRS * 4), nt = Math.min(most, close.length);
-  firs = close.slice(0, nt).map(c => c[1]);
-  for (let i = 0; i < nt; i++) {
-    const t = close[i][1];
-    trees.set([...t.pos, t.h], i * 4);
-    treeB.set([t.r, t.seed, sleeper ? inItsShade(add(t.pos, mul(norm(t.pos), t.h * .5))) : 0, t.alt || 0], i * 4);
-  }
-  gl.uniform4fv(u.uTree, trees);
-  gl.uniform4fv(u.uTreeB, treeB);
-  // (as far as the first that has no place among them, and it goes there by degrees: that one may stand in a wood one moment and
-  // out of it the next)
-  const room = lerp(38, 56, view.more), upTo = Math.min(room, close.length > most ? Math.sqrt(close[most][0]) - .5 : room), reach = view.firs = view.more ? Math.min(upTo, view.firs + .2) : upTo;
-  gl.uniform2f(u.uTreeFade, reach * .5, reach);
-  gl.uniform1i(u.uTreeN, nt);
+  const most = dream.on ? 12 : Math.round(lerp(12, FIRS, view.more));
+  firs = close.slice(0, most).map(c => c[1]);
   gl.uniform3fv(u.uTreeCol, p.treeCol);
-  gl.uniform3fv(u.uTreeAlt, p.treeAlt || p.treeCol);
   gl.uniform1f(u.uTreeGlow, p.treeGlow);
   gl.uniform3fv(u.uTreeGlowCol, p.treeGlowCol);
   gl.uniform1f(u.uTreeNight, p.treeNight);
@@ -20214,6 +20530,8 @@ function drawScene() {
     const at = x => (x < Math.PI / 2 ? Math.min(up + out * Math.tan(x), 1e6) : 1e6), lo = at(a - READ_EDGE);
     gl.uniform3f(u.uRead, reading, lo, Math.max(at(a + READ_EDGE), lo) + .001);
   }
+  drawWood(wood.here, cam.pos, cam.fwd, cam.u, cam.v);
+  gl.useProgram(scene.p); woodRead(scene.u);
   inTwoGoes(night.dusk);
   seeThrough(up);
   // (the animals in sight, if there are any, and the streams go over the scene, by how deep that lies)
@@ -20248,7 +20566,7 @@ function drawScene() {
 
   if (yard.over) drawYard(0, yard.quick);
   if (card.sign && mode !== 'title') laySign();
-  toCells(reach);
+  toCells();
 }
 // one program over all of what is drawn into, reading these textures
 function pass(p, units = {}) {
@@ -20266,7 +20584,7 @@ function inTwoGoes(dusk) {
   pass(scene);
   into(siftFbo, cols * 2, rows * 3, all.slice(0, 1));
   gl.useProgram(sift.p);
-  gl.uniform1f(sift.u.uPlain, view.plain); gl.uniform1f(sift.u.uDusk, dusk);
+  gl.uniform1f(sift.u.uPlain, view.plain); gl.uniform1f(sift.u.uDusk, dusk); gl.uniform1i(sift.u.uWoodDeep, 29);
   pass(sift, { uQuarter: 22, uQuarterInfo: 23 });
   into(wholeFbo, cols * 4, rows * 6, all);
   gl.clearStencil(0); gl.clear(gl.STENCIL_BUFFER_BIT);
@@ -20286,7 +20604,7 @@ function noFlakes() {
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, cols, rows, 0, gl.RGBA, gl.UNSIGNED_BYTE, snow.tex);
 }
 // The buffers the scene (or the yard) has been drawn into, turned into characters and their colours
-function toCells(reach) {
+function toCells() {
   const { across: cols, down: rows } = view;
   gl.bindFramebuffer(gl.FRAMEBUFFER, cellFbo);
   gl.viewport(0, 0, cols, rows);
@@ -20306,7 +20624,6 @@ function toCells(reach) {
   gl.uniform1i(u.uFlakes, 14);
   gl.uniform1iv(u.uLeafy, [...LEAFY].map(c => GLYPHS.indexOf(c)));
   gl.uniform3fv(u.uSignal, hex(planet ? planet.K.signal : '#ffffff'));
-  gl.uniform2f(u.uTreeFade, reach * .66, reach);
   gl.uniform1f(u.uPix, 2 * cam.fy / (rows * 3));
   gl.uniform1iv(u.uLine, [...LINES].map(c => GLYPHS.indexOf(c)));
   gl.uniform1iv(u.uStroke, [..."-'"].map(c => GLYPHS.indexOf(c)));
@@ -20320,7 +20637,7 @@ function toCells(reach) {
   gl.uniform1f(u.uVeil, off < 8 && planet.cover < 1 && mode !== 'loading' && !ui.journal ? .9 * cloudOver(norm(cam.pos)) * (1 - murk.now) * (1 - smooth(0, 8, off)) : 0);
   gl.uniform1i(u.uLevel, 18);
   gl.uniform1iv(u.uLain, [...GROUND_MARKS.join(''), ...' '.repeat(8)].map(c => GLYPHS.indexOf(c)));
-  gl.uniform1i(u.uDepth, 26); gl.uniform1i(u.uGround, 0); gl.uniform1i(u.uNormal, 1); gl.uniform1i(u.uNoise, 3);
+  gl.uniform1i(u.uDepth, 26); gl.uniform1i(u.uWoodFace, 27); gl.uniform1i(u.uGround, 0); gl.uniform1i(u.uNormal, 1); gl.uniform1i(u.uNoise, 3);
   gl.uniform4f(u.uStands, ...cam.pos, mode === 'loading' || ui.journal ? 0 : planet.R);
   gl.uniformMatrix3fv(u.uLooks, false, [...mul(cam.right, cam.fx), ...mul(cross(cam.right, cam.fwd), cam.fy), ...cam.mid]);
   gl.uniformMatrix3fv(u.uOnto, true, [...mul(cam.u, 1 / cam.fx), ...mul(cam.v, 1 / cam.fy), ...cam.fwd]);
@@ -21237,7 +21554,7 @@ function drawCardScene() {
   living.n = 0;
   for (const [q, x, y, W, H, light] of card.places) { const S = smallOf(q); layFigure(S, q.kind, S.turn, x, y, W, H, light * come, 24); }
   drawFigures();
-  toCells(38);
+  toCells();
 }
 // The pieces laid, over what the yard has drawn, lit from over your left shoulder; or thin, as an image in the floor is (much
 // under 1): under a half it leaves what is behind it its own characters
@@ -21782,7 +22099,7 @@ async function firstUse() {
   scene.used = true;
   const u = scene.u;
   gl.bindFramebuffer(gl.FRAMEBUFFER, wholeFbo); gl.viewport(0, 0, 1, 1); gl.useProgram(scene.p);
-  gl.uniform1i(u.uHeight, 0); gl.uniform1i(u.uNormal, 1); gl.uniform1i(u.uAlbedo, 2); gl.uniform1i(u.uNoise, 3); gl.uniform1i(u.uMat, 11); gl.uniform1i(u.uTops, 12); gl.uniform1i(u.uRingTex, 17);
+  gl.uniform1i(u.uHeight, 0); gl.uniform1i(u.uNormal, 1); gl.uniform1i(u.uAlbedo, 2); gl.uniform1i(u.uNoise, 3); gl.uniform1i(u.uMat, 11); gl.uniform1i(u.uTops, 12); gl.uniform1i(u.uRingTex, 17); woodRead(u);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   const done = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
   gl.flush();
@@ -21839,7 +22156,7 @@ function frame(now) {
     if (yard.cost > .07 && now - yard.drew < Math.min(yard.cost * 1e4, 700)) return;
     yard.drew = now; yard.fresh = true;
     drawYard(real);
-    toCells(38);
+    toCells();
     lowNotes();
   } else {
     time += dt;
@@ -21970,7 +22287,7 @@ function boot() {
   // (some drivers finish a shader only when it is first used: these before the scene is asked for. The first picture of the
   // yard is a whole one, as on some machines there is no other for a while; the page itself brings it up out of the dark)
   yard.since = -1e9;
-  drawYard(0); toCells(38); drawText(); drawScreen();
+  drawYard(0); toCells(); drawText(); drawScreen();
   if (!STILL.matches && canvas.animate) canvas.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 900, easing: 'ease-out' });
   bigOnes();
   requestAnimationFrame(frame);
