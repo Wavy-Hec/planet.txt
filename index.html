@@ -154,6 +154,7 @@ const SIDE = S;   // (by a name of its own, where S is the sleeper)
 const VOID = 0, SKY = 1, CLOUD = 2, WATER = 3, SAND = 4, GRASS = 5, DRY = 6, ROCK = 7, SNOW = 8, TREE = 9, LAVA = 10, ICE = 11, CRYSTAL = 12, SPIRE = 13, SHIP = 14, RING = 15, AURORA = 16, METEOR = 17, FOAM = 18, BEAST = 19, CLOTH = 20;
 // the most firs near by that are asked after each frame: which stand in the way, keep the rain off and are heard
 const FIRS = 20;
+const THIN = 100;   // added to how steep the land is, for its shade (woodTops()), where what stands there is as thin as a crystal
 const RAMPS = [
   " .'`+*",       // void
   ' .',           // sky
@@ -1337,7 +1338,7 @@ function* scatter() {
         planet.mat[f][q] = P.mat;
       }
       if (P.mat === TREE) planet.trees.push({ pos: mul(d0, planet.R + h0), h: hh, r, seed, alt });
-      else planet.spikes.push({ pos: mul(d0, planet.R + h0), h: hh, r, flat: !!P.flat });
+      else planet.spikes.push({ pos: mul(d0, planet.R + h0), h: hh, r, flat: !!P.flat, no: n });   // (no: what the weather has cut it by)
       if (n < 0) tip = Math.max(tip, h0 + hh);
     }
     if (P.mat === TREE) { planet.treeCol = linear(c); planet.treeAlt = linear(hex(P.alt || P.col)); planet.treeGlow = P.glow || 0; planet.treeGlowCol = linear(hex(P.glowCol || P.col)); planet.treeNight = P.night ? 1 : 0; }
@@ -1672,8 +1673,8 @@ vec3 skyR;    // and the way the mirrored ray goes, for the sky's own light afte
 float mat;    // which set of characters it gets, an index into RAMPS
 float spray = 0.;   // how much of the water here the surf's white covers (surface()), so the cell pass can leave it out behind the marks
 // Which part of a thing it is, so that the cell pass can draw the lines between parts close by: 1 to 6 a standing
-// stone, each its own, 7 to 102 a fir's trunk and tiers, 103 to 152 a spire's strata, 153 to 158 a crystal's six
-// faces and 159 its top, 160 to 199 the ship's plates (which are drawn over the scene: CRAFT_LOOK) and 200 to 255 a cairn's
+// stone, each its own, 7 to 102 a fir's trunk and tiers, 103 to 152 a tower of rock's blocks and their beds,
+// 153 to 158 a crystal's sides and 159 its point, 160 to 199 the ship's plates (which are drawn over the scene: CRAFT_LOOK) and 200 to 255 a cairn's
 // stones and what lives there. 0 for the ground, the air and a beam, and for the ship's legs.
 float pid;
 
@@ -1708,11 +1709,11 @@ float ground(vec3 p) {
   float h = textureLod(uHeight, p, 0.).r;
   return uSea.a > .5 ? max(h, 0.) : h;
 }
-// The firs are drawn before all this, by themselves (drawWood() in the script): which way the nearest of them faces here and how far out on its
-// bough this is, its colour and which tree and tier it is, and how deep it lies.
+// The firs, the crystals and the towers of rock are drawn before all this, by themselves (drawWood() in the script): which way the nearest of them faces here and
+// how far out on its bough this is (up its piece, with a crystal), its colour and which tree and tier it is, or which side of it, and how deep it lies.
 uniform sampler2D uWoodFace, uWoodCoat, uWoodDeep;
-bool isFir = false;        // whether it is one that is seen here (surface())
-vec4 firFace, firCoat;     // which way it faces, and in w how far out on its bough this is; its colour, and in w which tree and tier it is
+bool isDrawn = false;      // whether it is one that is seen here (surface())
+vec4 itsFace, itsCoat;     // which way it faces, and in w how far out on its bough this is; its colour, and in w which tree and tier it is
 float wall = 1e9;          // how far off it is: nothing past it is looked for
 // (stretch: how long the ray is for a metre ahead. Where one ray stands for four samples it takes the nearest)
 void woodAt(float stretch) {
@@ -1724,13 +1725,15 @@ void woodAt(float stretch) {
     if (e < d) { d = e; best = at + ivec2(i & 1, i >> 1); }
   }
   if (d >= 1.) return;
-  firFace = texelFetch(uWoodFace, best, 0); firCoat = texelFetch(uWoodCoat, best, 0);
-  vec2 q = firFace.xy * 2. - 1.;
-  float z = 1. - abs(q.x) - abs(q.y), out_ = firFace.z;
-  firFace = vec4(normalize(vec3(z < 0. ? (1. - abs(q.yx)) * vec2(q.x < 0. ? -1. : 1., q.y < 0. ? -1. : 1.) : q, z)), out_);
-  firCoat.rgb *= firCoat.rgb; firCoat.a = floor(firCoat.a * 255. + .5);
+  itsFace = texelFetch(uWoodFace, best, 0); itsCoat = texelFetch(uWoodCoat, best, 0);
+  vec2 q = itsFace.xy * 2. - 1.;
+  float z = 1. - abs(q.x) - abs(q.y), out_ = itsFace.z;
+  itsFace = vec4(normalize(vec3(z < 0. ? (1. - abs(q.yx)) * vec2(q.x < 0. ? -1. : 1., q.y < 0. ? -1. : 1.) : q, z)), out_);
+  itsCoat.rgb *= itsCoat.rgb; itsCoat.a = floor(itsCoat.a * 255. + .5);
   wall = .12 / (1. - d) * stretch;
 }
+// which of them it is, by the number the outlines have for it (pid)
+float whatDrawn() { return itsCoat.a < 103. ? ${TREE}. : itsCoat.a < 153. ? ${SPIRE}. : ${CRYSTAL}.; }
 float above(vec3 p) { return length(p) - uR - ground(p); }
 
 // Distance along the ray to the terrain, or -1.
@@ -1919,7 +1922,7 @@ float thing(vec3 q, float what, float more, out float part) {
 // The ray goes from p toward dir: toward the sun for a shadow, and along a mirrored ray for what the land
 // hides from the sea.
 float shadow(vec3 p, vec3 dir) {
-  float res = 1., t = .6, a = -1e9, room = 0., lv = 0., roof = 6.;
+  float res = 1., t = .6, a = -1e9, room = 0., lv = 0., roof = 6., most = 2.5;   // (most: how long a step may be among steep things)
   bool air = false;
   for (int i = 0; i < 64; i++) {
     vec3 q = p + dir * t;
@@ -1934,7 +1937,7 @@ float shadow(vec3 p, vec3 dir) {
         if (res < .02) break;
       }
       if (a <= 1.2 || room != 0.) {
-        float go = clamp(a, .6, room > 0. ? max(room / across, 1.2) : 2.5);
+        float go = clamp(a, .6, room > 0. ? max(room / across, 1.2) : most);
         if (room > 0. && a > room / across) lv = min(lv + 1., floor(roof));
         room = room > 0. ? max(room - go * across, 0.) : min(room + go * across, 0.);
         roof = min(roof + .25, 6.);
@@ -1956,7 +1959,7 @@ float shadow(vec3 p, vec3 dir) {
     }
     air = false;
     if (hi.y >= 1.7 && lv > 0.) { roof = lv - 1.; lv = max(lv - 2., 0.); }
-    else room = hi.y < 1.7 ? block : -3. * block;
+    else { room = hi.y < 1.7 ? block : -3. * block; most = hi.y > ${THIN}. ? 1.1 : 2.5; }
   }
   return clamp(res, 0., 1.);
 }
@@ -2269,26 +2272,6 @@ float stoneShade(vec3 p, vec3 to) {
   }
   return v;
 }
-
-// How much of the sun the crystals round the eye let by (layGems() in the script): each a rod, from its foot (xyz) so long (w), that way
-// (xyz) and so wide (w). They are clear, so there is some in their shade.
-// (Not with a giant in the scene: that has some 200 uniform vectors as it is, and a phone need not give more than 224)
-#if SLEEPER
-float gemShade(vec3 p, vec3 to) { return 1.; }
-#else
-uniform vec4 uGem[24];
-uniform int uGems;
-float gemShade(vec3 p, vec3 to) {
-  float v = 1.;
-  for (int i = 0; i < 12; i++) {
-    if (i >= uGems) break;
-    vec3 w = p - uGem[i * 2].xyz, y = uGem[i * 2 + 1].xyz;
-    float b = dot(to, y), d = dot(to, w), e = dot(y, w), D = max(1. - b * b, 1e-3), t = (b * e - d) / D, s = (e - b * d) / D, L = uGem[i * 2].w, r = uGem[i * 2 + 1].w, soft = .04 + .02 * t;
-    if (t > 0. && s < L && s > -1.) v *= 1. - .7 * (1. - smoothstep(r - soft, r + soft, length(w + to * t - y * s) + r * smoothstep(L - 2.4 * r, L, s)));
-  }
-  return v;
-}
-#endif
 
 // (the clouds drift on the sky's clock, so their shadows cross the land as fast as the sun goes over it)
 // The weather comes in systems. The clouds' shapes are bent by a slower, wider pattern, and the slowest layer of
@@ -2800,36 +2783,6 @@ vec3 meteors(vec3 rd) {
 
 // a material with an outline of its own, as opposed to a kind of ground
 bool solid(float m) { return m == ${TREE}. || m == ${CRYSTAL}. || m == ${SPIRE}. || m == ${LAVA}.; }
-// whether one of the four texels the colour at d is blended from belongs to a crystal: half a texel each way
-// along the two axes of the cube's face
-bool byCrystal(vec3 d) {
-  vec3 a = abs(d);
-  float m = max(a.x, max(a.y, a.z)), k = m / ${S}.;
-  vec3 u = a.x == m ? vec3(0., k, 0.) : vec3(k, 0., 0.), v = a.z == m ? vec3(0., k, 0.) : vec3(0., 0., k);
-  for (int i = 0; i < 4; i++) {
-    vec3 q = d + u * (float(i & 1) * 2. - 1.) + v * (float(i >> 1) * 2. - 1.);
-    if (floor(textureLod(uMat, q, 0.).r * 255. + .5) == ${CRYSTAL}.) return true;
-  }
-  return false;
-}
-
-// The maps hold a point a metre, so a crystal's side, or a spire's, comes down to the ground over a whole metre, and the
-// lower half of that has the ground's number and much of its colour: a pale wedge cut into its foot. Where the ground at d,
-// h metres high, stands up out of the lowest of the four texels round it and one of them is a crystal's or a spire's, this
-// is its side: which it is, or 0, and in q the way to that texel, for its colour.
-float footOf(vec3 d, float h, out vec3 q) {
-  vec3 a = abs(d);
-  float m = max(a.x, max(a.y, a.z)), k = m / ${S}., low = 1e9, top = -1e9, is = 0.;
-  vec3 u = a.x == m ? vec3(0., k, 0.) : vec3(k, 0., 0.), v = a.z == m ? vec3(0., k, 0.) : vec3(0., 0., k);
-  for (int i = 0; i < 4; i++) {
-    vec3 c = d + u * (float(i & 1) * 2. - 1.) + v * (float(i >> 1) * 2. - 1.);
-    float what = floor(textureLod(uMat, c, 0.).r * 255. + .5), high = textureLod(uHeight, c, 0.).r;
-    low = min(low, high);
-    if ((what == ${CRYSTAL}. || what == ${SPIRE}.) && high > top) { top = high; is = what; q = c; }
-  }
-  return h - low > .12 && top - low > .8 ? is : 0.;
-}
-
 // The surf. A wave comes in from SURF_Z metres deep at the speed shallow water carries it, the square root of g
 // times the depth, so it takes SURF_C times (root SURF_Z - root depth) seconds to reach a depth. It stands up as
 // it comes, breaks a metre or so deep, the bigger ones further out, and its white water runs in to the shore and
@@ -2941,15 +2894,27 @@ float crag(vec3 p, vec3 d, float F) {
   return mix(1., mix(bed(b, i), bed(b, i + 1.), l - i) * (1. - .6 * crack), 1. - smoothstep(3., 5., l));
 }
 
+// A crystal is clear: against the sun the light comes through it, its sides throw back the sky, each its own share, and low down in it is a light of its own, all there
+// is to see of it by night. (GEM_LOOK says how milky it is where this looks into it, and how much of its own light there is. sunny: how much of the sun gets to it)
+vec3 gem(vec3 rd, vec3 n, vec3 d, float sunny, float day, vec3 more, vec3 dusky) {
+  vec3 coat = uTreeCol, m = reflect(rd, n), sunL = uSunCol * sunTint(dot(d, uSun), 1.5) * smoothstep(-.1, .06, dot(d, uSun)), sky = skyCol() * (.16 * day) + vec3(.03, .035, .05) + dusky;
+  float through = pow(max(dot(rd, uSun), 0.), 4.) * sunny, edge = pow(1. - max(dot(n, -rd), 0.), 3.);
+  vec3 light = sky * 3. + sunL * sunny * (.2 + .5 * max(dot(n, uSun), 0.) + .9 * through) + more * .35;
+  vec3 land = pow(textureLod(uAlbedo, d, 4.).rgb, vec3(2.2)) * sunL * max(dot(d, uSun), 0.) * .75;
+  return mix(coat * coat * .3, coat * 1.15 + .13, min(itsCoat.r + .8 * through, 1.)) * light
+       + (mix(land, sky * 5., smoothstep(-.15, .3, dot(m, d))) * .8 + sunL * sunny * pow(max(dot(m, uSun), 0.), 50.) * 2.) * (.05 + .95 * edge)
+       + coat * itsCoat.g * 2. * mix(uAtmo > 0. ? .13 : .6, 1., 1. - day);   // (where there is no air its own light shows by day too)
+}
+
 vec3 surface(vec3 ro, vec3 rd, float t) {
   vec3 p = ro + rd * t, d = normalize(p);
   float lod = clamp(log2(t * uPix / uTexel), 0., 6.);
-  float h = isFir ? 9. : textureLod(uHeight, d, 0.).r;
-  vec3 n = isFir ? firFace.xyz : normalize(textureLod(uNormal, d, lod).xyz * 2. - 1.);
+  float h = isDrawn ? 9. : textureLod(uHeight, d, 0.).r;
+  vec3 n = isDrawn ? itsFace.xyz : normalize(textureLod(uNormal, d, lod).xyz * 2. - 1.);
   // seen edge-on a pixel covers a long strip of ground, so the colour comes from a coarser level, one at most:
   // more than that and anything thin, a lava vein above all, is averaged away
-  vec4 al = isFir ? vec4(0.) : textureLod(uAlbedo, d, min(lod - log2(max(dot(n, -rd), .5)), 6.));
-  vec3 alb = isFir ? firCoat.rgb : pow(al.rgb, vec3(2.2));
+  vec4 al = isDrawn ? vec4(0.) : textureLod(uAlbedo, d, min(lod - log2(max(dot(n, -rd), .5)), 6.));
+  vec3 alb = isDrawn ? itsCoat.rgb : pow(al.rgb, vec3(2.2));
   bool sea = uSea.a > .5 && h < 0.;
   // How steep the ground is here, the sea floor too: the surf and its wash are as wide as it is gentle
   float steep = length(cross(n, d)) / max(dot(n, d), .1), hw = h, wet = 0.;
@@ -2978,7 +2943,7 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
   // the border would be drawn as a staircase. Close up the lookup wobbles by about a texel, which makes
   // the border ragged. Trees, crystals, rocks and lava keep their own outline: a wobble there puts their
   // material on the ground beside them, or the ground's on them.
-  mat = isFir ? ${TREE}. : floor(textureLod(uMat, d, 0.).r * 255. + .5);
+  mat = isDrawn ? whatDrawn() : floor(textureLod(uMat, d, 0.).r * 255. + .5);
   if (!sea && F < 2.5 && !solid(mat)) {
     vec3 md = normalize(d + (vec3(n3(p * 1.7), n3(p * 1.7 + 13.), n3(p * 1.7 + 29.)) - .5) * (1.6 * uTexel / uR));
     float m1 = floor(textureLod(uMat, md, 0.).r * 255. + .5);
@@ -2986,53 +2951,8 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
   }
   if (sea) mat = uSea.a > 1.5 ? ${LAVA}. : ${WATER}.;
   else if (!solid(mat) && lod < 2.5) n = normalize(mix(n, textureLod(uNormal, d, lod + 1.8).xyz * 2. - 1., mix(.5, .85, smoothstep(.4, .7, min(al.r, min(al.g, al.b)))) * (1. - smoothstep(1.5, 2.5, lod))));   // (snow lies smooth over what is under it, and the rest nearly. By its colour and not by its kind, or there is an edge where one gives way to the other)
-  // Close by, the foot of a crystal is crystal as far out as it has much of the crystal's colour, rather than to
-  // the edge of the texel the map gives it: it is drawn darker there with the crystal (below), and in the
-  // characters of ground it would stand out of the crystal as a wedge. The edge moves out as the crystal comes
-  // near, from where it is all crystal 11 m off to where it is a quarter 3 m off, so it does not jump.
-  if (!sea && t < 11. && mat != ${CRYSTAL}. && al.a > mix(.2, 1., smoothstep(3., 11., t)) && byCrystal(d)) mat = ${CRYSTAL}.;
-  if (!sea && t < 90. && (!solid(mat) || mat == ${CRYSTAL}. && t < 20.) && dot(n, d) < .93) {   // (near by all of a crystal's side, or the join would show)
-    vec3 q;
-    float is = footOf(d, h, q);
-    if (is > 0.) { mat = is; al = textureLod(uAlbedo, q, 0.); alb = pow(al.rgb, vec3(2.2)); n = normalize(d * min(dot(n, d), .3) + normalize(n - d * dot(n, d))); if (is == ${CRYSTAL}.) { al.a *= .6; alb *= .6; } }   // (as steep as the side it is the foot of, and a crystal's no brighter for being all its own colour)
-  }
-
-  // Props get the structure the height map is too coarse to hold (it has about a metre per point).
-  // Only their sides get it: the top of a spire and the ground round a foot are flat and stay plain.
-  float side = 1. - smoothstep(.8, .97, dot(n, d)), alt = length(p) - uR, tips = isFir ? firFace.a : .6;
-  // Which stratum of a spire and which facet of a crystal this is, for the lines the cell pass draws between them:
-  // the strata as they are drawn on its sides below, a whole light and dark band each (worked out where they are
-  // drawn, or where the cell pass wants them, within 70 m), and the facets as the normal snaps to them.
-  float strata = 0.;
-  if (mat == ${SPIRE}. && (t < 70. || F < 7. && side > 0.)) strata = alt * 2.4 + n3(p * .3) * 3.;
-  pid = isFir ? firCoat.a : mat == ${SPIRE}. ? 103. + mod(floor(strata / 6.2832), 50.) : 0.;
-  // A crystal has six sides: which one a point is on goes by which way round the crystal its normal leans, the nearest
-  // of six directions 60 degrees apart, so the faces meet in edges that run up to the point, and the normal snaps to
-  // the middle of its face. Its flat top, where the normal leans no way much, is a face of its own. (Worked out where
-  // the cell pass wants the faces, within 70 m, or where they are drawn.)
-  vec3 facet = n;
-  if (mat == ${CRYSTAL}. && (t < 70. || F < 7. && side > 0.)) {
-    vec3 e = normalize(cross(d, abs(d.y) < .9 ? vec3(0., 1., 0.) : vec3(1., 0., 0.))), g = cross(d, e);
-    vec3 across = n - d * dot(n, d), u = e, u1 = .5 * e + .866 * g, u2 = .866 * g - .5 * e;
-    float k = 0., most = dot(across, e), a1 = dot(across, u1), a2 = dot(across, u2);
-    if (abs(a1) > abs(most)) { most = a1; u = u1; k = 1.; }
-    if (abs(a2) > abs(most)) { most = a2; u = u2; k = 2.; }
-    if (most < 0.) { u = -u; k += 3.; }
-    facet = normalize(d * dot(n, d) + u * length(across));
-    pid = dot(n, d) > .9 ? 159. : 153. + k;
-  }
-  if (!sea && !isFir && F < 7. && side > 0.) {
-    vec3 g = (vec3(n3(p * 2.4), n3(p * 2.4 + 17.), n3(p * 2.4 + 31.)) - .5) * fine(F, .42) * side;
-    if (mat == ${SPIRE}.) {
-      // thick rock strata, light and dark, with cracks
-      float layer = sin(strata);
-      n = normalize(n + g * .8);
-      alb *= mix(1., .72 + .32 * layer, fine(F, 2.6) * side) * mix(1., .75 + .5 * n3(p * 1.9), fine(F, .53) * side);
-    } else if (mat == ${CRYSTAL}.) {
-      // facets: the normal snaps toward its face's, so each face is flat and catches the light on its own
-      n = normalize(mix(n, facet, .85 * fine(F, 1.5)));
-    }
-  }
+  float side = 1. - smoothstep(.8, .97, dot(n, d)), tips = isDrawn ? itsFace.a : .6;
+  pid = isDrawn ? itsCoat.a : 0.;
 
   // Ground it has rained on for half a minute is wet, and dries over a minute or two; leaves and grass are the fresher for it
   float soak = 0.;
@@ -3064,18 +2984,20 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
     n = normalize(n - along * cos(w) * .26 * smoothstep(.34, .6, n3(p * .11 + 21.)) * smoothstep(.9, .97, dot(n, d)) * fine(F, 1.1));
   }
   float ndl = max(dot(n, uSun), 0.), vis = 1.;
+  // (a crystal and a tower stand inside the cone that throws their shade: it is the shade of the others that is looked for. And a crystal has the sun in it from behind, too)
+  bool inside = isDrawn && mat != ${TREE}., clear = isDrawn && mat == ${CRYSTAL}.;
 #if QUIET
   float thin = sunIn(p);   // (no sun, no shadow)
   if (thin < .01) vis = 0.;
   else {
 #endif
-  if (ndl > 0.) vis = shadow(p + n * .3, uSun);
-  if (ndl > 0. || sea) vis *= skyShade(p) * stoneShade(p, uSun) * gemShade(p, uSun);   // a face turned from the sun has no use for it
+  if (ndl > 0. || clear) vis = shadow(p + (clear ? uSun * 3.4 : inside ? n * 1.1 + uSun * 1.6 : n * .3), uSun);
+  if (ndl > 0. || clear || sea) vis *= skyShade(p) * stoneShade(p, uSun);   // a face turned from the sun has no use for it
 #if QUIET
   vis *= thin; }
 #endif
 #if SLEEPER
-  if (ndl > 0. || sea) vis *= sleeperShade(p, uSun);
+  if (ndl > 0. || clear || sea) vis *= sleeperShade(p, uSun);
 #endif
   vec3 sun = uSunCol * sunTint(mu, 1.5) * vis;
   // (what is in shade has the light of the whole sky over it, and what the sunlit land about it throws up: by day no hillside is black)
@@ -3118,9 +3040,7 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
     float Fd = mix(F, t * uPix * 8., side);
     float l = max(log2(Fd / .27), 0.), i = floor(l), sc = 3.7 * exp2(-i);
     // (Little of it, or it is mould on the grass and a cow's hide on the snow; and from where none is to be seen it is not worked out)
-    float rough = solid(mat) ? .9 : mat == ${SNOW}. ? .25 : .4, much = (1. - smoothstep(3., 6., l)) * fine(F, 1.5 * Fd) * (isFir ? 0. : mat == ${CRYSTAL}. ? smoothstep(3., 11., t) : 1.);
-    // (not on a crystal within ten metres, where its glow is drawn darker and no longer drowns it: a crystal is
-    // clear, and the mottling's grain would crawl over its faces as you walk)
+    float rough = solid(mat) ? .9 : mat == ${SNOW}. ? .25 : .4, much = (1. - smoothstep(3., 6., l)) * fine(F, 1.5 * Fd) * (isDrawn ? 0. : 1.);
     if (much > 0.) alb *= 1. + rough * (mix(n3(p * sc + i * 7.3), n3(p * sc * .5 + i * 7.3 + 7.3), l - i) - .5) * much;
     // grass and dry ground are worn thin in patches some metres across, and grown thick in others
     if ((mat == ${GRASS}. || mat == ${DRY}.) && F < 8.75) {
@@ -3152,38 +3072,34 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
     if (under) em *= smoothstep(120., 500., t);
     // In a rift the light comes up from far under the ice. From over its lips that is one glow; down in it, by the cracks it comes
     // through: all of it as bright as from up there would be a white wall
-    if (em > .004 && t < 170. && uTreeNight < .5 && dot(d, uMark.xyz) > uMark.w && mat != ${CRYSTAL}. && mat != ${TREE}. && !byCrystal(d)) {
+    if (em > .004 && t < 170. && uTreeNight < .5 && dot(d, uMark.xyz) > uMark.w && mat != ${CRYSTAL}. && mat != ${TREE}. && textureLod(uNormal, d, 0.).w < .3) {
       float crack = 1. - abs(2. * n3(p * .13 + .5 * n3(p * .31)) - 1.), thin = 1. - abs(2. * n3(p * .47 + 7.) - 1.);
       em *= mix(.07 + .5 * smoothstep(.93, 1., crack) + .22 * smoothstep(.94, 1., thin), 1., smoothstep(25., 170., t));
     }
-    // Each crystal facet glows at its own brightness. Within ten metres or so a crystal is drawn darker, its
-    // glow and the light it takes alike: close up the two drown its facets in light, sun and headlamp most of
-    // all, and it would be drawn as a wall of #. The ground at its foot has some of its colour and glow, by the
-    // filtering of the maps, and is drawn darker by as much as it has, or it stands out as a bright wedge.
-    float dim = 1.;
-    if (mat == ${CRYSTAL}.) em *= mix(.4, .3, day) * mix(1., .35 + .9 * abs(dot(n, normalize(vec3(.4, .8, .45)))), fine(F, 1.5));
-    if (t < 11. && (mat == ${CRYSTAL}. || (em > 0. && byCrystal(d)))) {
-      dim = mix(1., mix(.3, 1., smoothstep(3., 11., t)), mat == ${CRYSTAL}. ? 1. : min(al.a / .25, 1.));
-      em *= dim;
-    }
+    // (and the ground a crystal stands on has a little of its light, and all of it from so far off that the crystal is too small to be drawn. Which ground that is
+    // stands in the fourth number of the slopes)
+    float gone = uTreeNight < -.5 && !isDrawn ? smoothstep(1., 3., t * uPix) * min(3. * textureLod(uNormal, d, lod).w, 1.) : 0.;
+    em *= 1. + 1.6 * gone;
     glow = em;
     // (a fir is lit as needles are)
-    vec3 lit = mat == ${TREE}. ? needles(alb, n, d, mu, sun, ndl > 0. ? sun : vec3(0.), tips, rd, dusky) + alb * (light - sun * ndl - amb) : alb * light;   // (the sun behind a bough comes through its thin ends)
+    vec3 lit = mat == ${TREE}. ? needles(alb, n, d, mu, sun, ndl > 0. ? sun : vec3(0.), tips, rd, dusky) + alb * (light - sun * ndl - amb) : clear ? gem(rd, n, d, vis, day, light - sun * ndl - amb, dusky) : alb * light;   // (the sun behind a bough comes through its thin ends)
     // A glowing fir glows most at the ends of its boughs; some glow only at night, in a colour of their own. Within a few
     // metres the glow draws back to the very ends and the tree leaves the bloom: the glow of a whole tree at arm's length is a
     // wall of light, and its tiers and its dark middle do not read.
-    if (isFir && uTreeGlow > 0.) {
+    if (isDrawn && uTreeGlow > 0.) {
       float near = 1. - smoothstep(3., 12., t), late = uTreeNight > .5 ? smoothstep(-.05, -.3, mu) : 1.;
       lit += (uTreeNight > .5 ? uTreeGlowCol * late * (.03 + .97 * tips * tips * mix(.5, n3(p * 3.1), fine(F, .5))) : alb) * uTreeGlow * 3.2 * mix(.25 + 1.5 * tips, 1.2 * tips * tips, near);
       glow = uTreeGlow * (uTreeNight > .5 ? .7 * tips : .25 + .75 * tips) * late * (1. - near);
     }
-    if (dim < 1.) lit *= dim;
-    byMoon(moonSeen(alb) * (mat == ${TREE}. ? .4 + .6 * tips : 1.) * dim, p, d, n, true);
+    vec3 pm = p, nm = n;   // (for the moon the same holds as for the sun)
+    if (inside) { vec3 to = normalize(uMoon.xyz - p); pm += clear ? to * 3.4 : n * 1.1 + to * 1.6; if (clear) nm = normalize(n + .6 * to); }
+    if (clear) { glow = .02 + .3 * (1. - day); alb = mix(uTreeCol * uTreeCol * .3, uTreeCol * 1.15 + .13, itsCoat.r); }
+    byMoon(moonSeen(alb) * (mat == ${TREE}. ? .4 + .6 * tips : 1.), pm, d, nm, true);
     // What glows only in the dark glows in the trees' glow colour: the trees, and the ground the giants of a
     // grove light. Not the rest of the ground: a tree's glow is blurred onto the ground at its foot by the
     // filtering of the maps, and there it would draw a glowing skirt round every tree.
     bool fox = uTreeNight > .5 && (under || dot(d, uMark.xyz) > uMark.w);
-    return lit + (fox ? uTreeGlowCol * .5 : alb) * em * uEmit;
+    return lit + (fox ? uTreeGlowCol * .5 : mix(alb, uTreeCol, gone)) * em * uEmit;
   }
   if (uSea.a > 1.5) {
     // One long heave goes through a lava sea (design()). It rocks the crust to and fro, and where the lava rises
@@ -4560,7 +4476,7 @@ void main() {
 #if QUIET
     && wall < farthest
 #endif
-  ) { isFir = true; t = wall; }
+  ) { isDrawn = true; t = wall; }
   float tEnd = t > 0. ? t : 1e5;
   vec3 col, st = vec3(0.), mt = vec3(0.);   // st: starlight; mt: a meteor's
   glow = pid = 0.;
@@ -4846,7 +4762,7 @@ void main() {
 const SIFT = `#version 300 es
 precision highp float;
 uniform sampler2D uQuarter, uQuarterInfo, uWoodDeep;
-uniform float uPlain, uDusk;
+uniform float uPlain, uDusk, uUpright;   // (uUpright: what stands on this world, its firs, its crystals or its towers)
 out vec4 o;
 bool plain() {
   ivec2 at = ivec2(gl_FragCoord.xy), most = textureSize(uQuarter, 0) - 1;
@@ -4855,7 +4771,7 @@ bool plain() {
   if (uPlain >= 1.) return true;
   float firs = 0., far = -120. * log(max(1. - mid.b, .002));
   for (int i = 0; i < 4; i++) { float d = texelFetch(uWoodDeep, at * 2 + ivec2(i & 1, i >> 1), 0).r; if (d < 1. && .12 / (1. - d) < far + .5) firs++; }
-  if (firs > .5 && (firs < 3.5 || what != ${TREE}.)) return false;
+  if (firs > .5 && (firs < 3.5 || what != uUpright)) return false;
   if (what == ${VOID}. || what == ${SKY}. && uDusk > 0.) return false;
   vec3 low = vec3(1.), high = vec3(0.);
   // (the four it is filled in from, and those round them)
@@ -4952,6 +4868,7 @@ const ivec2 ABOUT = ivec2(3, 2);   // how many cells to either side, and up and 
 const vec2 PALE = vec2(.3, .8), DOTS = vec2(1.02, 1.24), AIR = vec2(.95, .9);
 // how the eye set for the dusk brings up dim ground (below)
 const float CAP = .04, DEEP = .625, PAST = .03;
+const float GEM_INK = .7;     // in how many of the cells that show a crystal far off there is a stroke
 const float UNDER = -.55;   // how low a line of words lies before it is under (uTape)
 layout(location = 0) out vec4 o0;
 layout(location = 1) out vec4 o1;
@@ -4993,17 +4910,17 @@ float outline(vec3 a, vec3 b, float crowd, bool down, out bool front, out bool r
     if (w < .5) front = b.y > a.y;
     float p = 1.;
     // Between two parts of one thing only while they are big enough to draw, three rows apart or so, or they
-    // would fill it with lines: a spire's strata are 2.6 m apart, the ship's
+    // would fill it with lines: the blocks of a tower of rock are a metre and a half across or so, and its beds want more room, the ship's
     // big pieces a little less, and the faces of a crystal, narrowing as they turn away round it, half a metre or
     // so, as are the ship's small pieces (its hatch, its window) and the courses of a cairn. Two standing
     // stones are two things, and the line between them is the edge of the nearer.
-    float lo = min(a.y, b.y), hi = max(a.y, b.y), size = hi < 153. ? 2.6 : hi < 160. || hi >= 192. && hi < 200. ? .5 : hi < 200. ? .8 : 5.;
+    float lo = min(a.y, b.y), hi = max(a.y, b.y), size = hi < 153. ? floor((lo - 103.) / 6.) == floor((hi - 103.) / 6.) ? .6 : 1.1 : hi < 160. || hi >= 192. && hi < 200. ? .5 : hi < 200. ? .8 : 5.;
     bool one = lo > 0. && (floor((lo - 7.) / 8.) == floor((hi - 7.) / 8.) && lo >= 7. || lo >= 103. && hi < 153. || lo >= 153. && (hi < 160. || lo >= 160.));
     if (one) p *= wide(size, f.x) * crowd;
-    // The strata of a spire are level bands, so the line between two of them is drawn only where it crosses a column of samples: where it crosses a row, at
-    // a kink of a wavy stratum, it would turn to | / or \\ for a frame or two as it moves. And only some strata have a
+    // The beds of a tower are level bands, so the line between two of them is drawn only where it crosses a column of samples: where it crosses a row, at
+    // a corner, it would turn to | / or \\ for a frame or two as it moves. And only some beds have a
     // line, as the cracks between layers of rock: a line under every one, evenly spaced, makes floors of a building.
-    if (one && lo >= 7. && hi < 153.) p *= down && hi >= 103. ? step(fract(lo * .618034), .5) : 0.;
+    if (one && lo >= 7. && hi < 153.) p *= hi < 103. ? 0. : floor((lo - 103.) / 6.) != floor((hi - 103.) / 6.) ? 1. : down ? step(fract(lo * .618034), .5) : 0.;
     if (lo == 0. && hi >= 153. && hi < 160.) p = 0.;   // (a crystal grows out of the ground: there is no line where it goes in)
     rim = !one || w >= p;
     w = max(w, p);
@@ -5424,8 +5341,7 @@ void main() {
     }
   }
 
-  // The ring is engraved along its ringlets, and crystals and spires round about, at even heights: only their edges keep the
-  // character that has their shape
+  // The ring is engraved along its ringlets: only its edges keep the character that has their shape
   bool cut = false, still = false;
   if (m == ${RING} && glyph == tone) {
     vec2 at = (cell + .5) / uGrid * 2. - 1., one = 2. / uGrid;
@@ -5440,26 +5356,27 @@ void main() {
     glyph = engraved(h, atan(dot(q, cross(uRingN, e)), dot(q, e)) * h.x, max(dot(q - uStands.xyz, uLooks[2]), 1.) / max(runs.x, runs.y), 1.25, smoothstep(.02, .5, tone01));
     if (glyph > 0) fg = min(avg * 1.35 + .03, 1.);
   }
-  // (a tower of rock is fluted from top to foot)
-  bool tower = m == ${SPIRE} && em < .05 && centre.a < 199.5 / 255. && (centre.a > .002 || metres(centre.b) > 68.);
-  if ((m == ${CRYSTAL} || tower) && glyph == tone && level > 0 && uStands.w > 0.) {
-    ivec2 ic = ivec2(cell);
-    vec3 p = shown(ic, per), up = normalize(p), north = normalize(vec3(0., 1., 0.) - up * up.y), wide = cross(up, uLooks[2]), h;
-    // (across a tower whichever of the two the eye sees the more of, and the same from wherever it is)
-    int how = !tower ? 0 : abs(dot(north, wide)) > .7071 * length(wide) ? 1 : 2;
-    h.x = measure(p, how);
-    for (int i = 0; i < 2; i++) {   // (a cell on, or from the cell before, where the next is another side of it)
-      ivec2 to = i == 0 ? ivec2(1, 0) : ivec2(0, 1);
-      vec4 next = texelFetch(uInfo, clamp(ic + to, ivec2(0), ivec2(uGrid) - 1) * per + per / 2, 0);
-      h[i + 1] = abs(next.r - centre.r) + (tower ? 0. : abs(next.a - centre.a)) > .002 ? 2. * h.x - measure(shown(ic - to, per), how) : measure(shown(ic + to, per), how);
-    }
-    float light = dot(avg, vec3(.299, .587, .114)), s = tower ? length(p) : measure(p, 2);
-    glyph = engraved(h, s, distance(p, uStands.xyz) * 2. * length(uLooks[0]) / uGrid.x, tower ? 1.3 : 1.1, tower ? smoothstep(.0, .3, light) : smoothstep(-.3, .5, tone01));
-    if (!tower && glyph == uStroke[0]) glyph = tone;   // (in its own characters where the line runs level)
-    if (tower) fg = max(fg, min(avg * 1.25 + avg / max(light, .03) * .1 * smoothstep(0., .13, light), 1.));   // (a black one shows them too)
+  // A tower of rock is hatched as an engraver would: strokes that go down it, in runs, where the water has left grooves in it (TOWER_LOOK); more of them where it is in
+  // the shade, and in the sun they are dark on it, as on the land's own rock. (Which part of a thing is seen is only told within 70 m)
+  int hatch = m == ${SPIRE} && em < .05 && (centre.a < .002 || abs(centre.a * 255. - 127.5) < 25.) && uStands.w > 0. ? int(texelFetch(uWoodFace, ivec2(cell) * per + per / 2, 0).a * 255. + .5) : 0;
+  if (hatch > 0) {
+    float light = dot(avg, vec3(.299, .587, .114)), sunny = smoothstep(.16, .42, light), dark = smoothstep(.24, .34, light);
+    // (they are three to six cells long and have their places in columns of the grid's own, or they stand side by side like windows)
+    uint col = uint(own.x) * 0x9E3779B9U; col ^= col >> 15;
+    int up = own.y + int(col & 7U) + 4096;
+    uint hr = (uint(own.x) * 7919U + uint(up / 7) * 104729U) * 0x7feb352dU; hr ^= hr >> 15; hr *= 0x846ca68bU; hr ^= hr >> 16;
+    bool some = hatch == 1 || up % 7 < 3 + int(hr >> 28 & 3U) && (hr >> 8 & 255U) < 150U;
+    if (glyph == tone) glyph = some && level > 0 && texelFetch(uWoodFace, ivec2(cell) * per + per / 2, 0).b > mix(.46, .6, sunny) ? hatch == 1 ? uStroke[0] : uLine[hatch == 2 ? 4 : hatch == 3 ? 5 : 1] : 0;
+    fg = min(mix(avg * 1.2 + avg / max(light, .03) * .035 * smoothstep(0., .13, light), avg * vec3(.56, .5, .5), dark), 1.);
     cut = true;
   }
-  if (m == ${CRYSTAL} && centre.a > .002) glyph = 0; else if (m == ${CRYSTAL} && cut) glyph = dither > .1 ? 0 : uLine[1];
+  // A crystal is clear, and close by its edges are all there is drawn of it; further off, where those are lost, strokes that lie along its pieces (GEM_LOOK)
+  if (m == ${CRYSTAL}) {
+    bool grown = (centre.a < .002 || abs(centre.a * 255. - 156.) < 3.5) && uStands.w > 0.;   // (and not on a sleeper's back)
+    int mark = grown ? int(texelFetch(uWoodFace, ivec2(cell) * per + per / 2, 0).a * 255. + .5) : 0;
+    cut = grown || glyph == tone && level > 0 && uStands.w > 0.;
+    glyph = mark == 0 || dither + .5 > GEM_INK * smoothstep(30., 60., metres(centre.b)) ? 0 : mark == 1 ? uStroke[0] : uLine[mark == 2 ? 4 : mark == 3 ? 5 : 1];
+  }
   // The ship says itself which way the marks on its plates run, and where there is one (CRAFT_LOOK)
   if (m == ${SHIP} && (centre.g > .001 && centre.g < 5.5 / 255. || abs(centre.a * 255. - 193.) < 1.5)) {
     int way = min(int(centre.g * 255. + .5), 5);
@@ -5968,16 +5885,7 @@ void main() {
     vFace += y * (aFrom.w - aTo.w) / max(l, .1) * (1. - abs(aBall.y));
     vFace = normalize(vFace + f * dot(vFace, f) * (1. / max(1. - thin, .02) - 1.));
   }
-  if (aLit.w > 19.) {
-    // (a crystal: six flat sides, aFrom.w half as wide at its root and aTo.w where its point begins, which is cut a little askew; turned round its length by aLit.w - 20.
-    // vFace.x: how far up its point this is, 0 on its sides)
-    float c = cos(aLit.w - 20.), s = sin(aLit.w - 20.), up = abs(aBall.y), a = floor(mod(floor(atan(aBall.z, aBall.x) / .785398 + 8.5), 8.) * .75 + .01) * 1.047198, tall = min(aTo.w * 2.4, l * .45);
-    vec3 z = cross(x, y), u = x * c + z * s, v = cross(u, y);
-    vec2 q = vec2(cos(a), sin(a));
-    vec3 rim = u * q.x + v * q.y * .8;
-    vAt = aBall.w > .5 ? mix(aTo.xyz - y * (tall - aTo.w * .7 * q.x) + rim * aTo.w, aTo.xyz + u * aTo.w * .3, up) : aFrom.xyz + rim * aFrom.w * (1. - up);
-    vOn = vec3(q.x, dot(vAt - aFrom.xyz, y) / l, q.y); vOn.xz *= 1. - .98 * up; vFace = vec3(up * aBall.w, 0., 0.);
-  } else if (aLit.w > 9.) {
+  if (aLit.w > 9.) {
     // (a squared one, for what was made and not grown: aFrom.w and aTo.w half as wide as it is either way, turned round its length by aLit.w - 10)
     float c = cos(aLit.w - 10.), s = sin(aLit.w - 10.);
     vec3 z = cross(x, y), u = x * c + z * s, v = cross(u, y);
@@ -6001,7 +5909,6 @@ void main() {
   }
   float z = dot(vAt, uFwd);
   gl_Position = vec4(dot(vAt, uRight) / uFov.x, dot(vAt, uUp) / uFov.y, z - .2, z);
-  if (uPass == 0 && aLit.w > 19.) gl_Position = vec4(2., 2., 2., 1.);   // (the scene has the shadow of a crystal: gemShade())
 }`;
 const LIFE_LOOK = `#version 300 es
 precision highp float;
@@ -6029,20 +5936,6 @@ float mottle(vec3 p) {
 float lamp(float dark, float t) {
   float open = 1. - uTwilight.z, night = mix(1. / (1. + t * t / 250.), ${MOON_LAMP.toFixed(2)} / (1. + t * t * ${MOON_REACH.toFixed(1)} / 250.), uMoonUp);
   return dark * mix(${LAMP_HOLD.toFixed(2)} / (1. + t * t * ${LAMP_SHORT.toFixed(1)} / 250.), night, open * open);
-}
-// A crystal: which of its sides this is, and what one sees in it. It is clear: against the sun the light comes through it, its sides throw
-// back the sky, each its own share, and there are veils in it; and low down in it is a light of its own, all there is to see of it by night.
-float side() { return vFace.x > 1e-3 ? 6. : mod(floor(atan(vOn.z, vOn.x) / 1.047198 + 6.), 6.); }
-vec3 gem(vec3 rd, vec3 n, vec3 d) {
-  float own = fract((side() + 1.) * .618 + vCoat.a * .37), edge = pow(1. - max(dot(n, -rd), 0.), 3.), along = vOn.y, day = 1. - uDark;
-  vec3 p = uPos + vAt, r = refract(rd, n, .72), m = reflect(rd, n), coat = vCoat.rgb;
-  float veil = smoothstep(.42, .74, mottle((p + r * 1.5) * 1.3) * .65 + mottle((p + r * .7) * 3.7) * .35), through = pow(max(dot(rd, uSun), 0.), 4.) * vLit.x;
-  // (each side looks into another part of it, milky low down and clear at the point)
-  float x = clamp(.04 + .8 * own * own + .5 * veil * (1. - .7 * along) + .8 * through, 0., 1.);
-  vec3 light = uSkyL * 3. + uSunL * vLit.x * (.2 + .5 * max(dot(n, uSun), 0.) + .9 * through) + uMoonL * (.4 + max(dot(n, uMoonD), 0.)) + vec3(1.5, 1.4, 1.15) * max(dot(n, -rd), 0.) * lamp(uDark, length(vAt)) * .35;
-  vec3 col = mix(coat * coat * .3, coat * 1.15 + .13, x) * light;
-  col += (mix(uBounce, uSkyL * 5., smoothstep(-.15, .3, dot(m, d))) * .8 + uSunL * vLit.x * pow(max(dot(m, uSun), 0.), 50.) * 2.) * (.05 + .95 * edge);
-  return col + coat * (.95 * exp(-along * 2.3) + .15 + .3 * veil) * (.55 + .7 * own) * mix(uSkyL.g < .05 ? .6 : .13, 1., uDark);   // (where there is no air its own light shows by day too)
 }
 void main() {
   float t = length(vAt);
@@ -6083,7 +5976,7 @@ void main() {
   }
   if (uPass == 2) {
     if (uLost > 0. && exp(-t * uHaze) < .16 && vLit.y < .3) discard;
-    o = vec4(vLit.z / 255., clamp(vLit.y, 0., 1.), 1. - exp(-t / 120.), (vLit.w > 19. ? 153. + (vFace.x > 1e-3 ? 6. : mod(side() + vCoat.a, 6.)) : vCoat.a) / 255.); return;
+    o = vec4(vLit.z / 255., clamp(vLit.y, 0., 1.), 1. - exp(-t / 120.), vCoat.a / 255.); return;
   }
   if (uPass == 4) {
     vec3 n = normalize(vFace);
@@ -6093,7 +5986,6 @@ void main() {
   }
   vec3 rd = vAt / t, n = normalize(vFace), d = normalize(uPos + vAt);
   if (vLit.w > 9.) { n = normalize(cross(dFdx(vAt), dFdy(vAt))); if (dot(n, rd) > 0.) n = -n; }
-  if (vLit.w > 19.) { o = vec4(pow(1. - exp(-gem(rd, n, d) * 1.3), vec3(.4545)), exp(-t * uHaze)); return; }
   vec3 light = uSunL * vLit.x * max(dot(n, uSun) * .78 + .22, 0.) + uSkyL * (.95 + .4 * dot(n, d)) * (2. - vLit.x) + uBounce * vLit.x * (.5 - .5 * dot(n, d))
              + uMoonL * max(dot(n, uMoonD), 0.) + vec3(1.5, 1.4, 1.15) * max(dot(n, -rd), 0.) * lamp(uDark, t) * (vCoat.a > 253.5 ? .22 : vCoat.a > 202.5 && vCoat.a < 215.5 ? .3 : 1.);   // (your own lamp lights what is before you; a house less, by night it is the light in it that is to be seen)
   for (int i = 0; i < 6; i++) {
@@ -6225,8 +6117,8 @@ function programs() {
 function bigOnes() {
   dream.on = dream.want = dream.want || dream.on; dream.made = null;
   if (dream.on) dream.kind = planet.walks || kindFor(firstSeed);   // (of the world as it is now: what it was built for may be one left behind)
-  scene = program(QUAD, sceneWith(dream.on ? dream.kind : null)); level = program(QUAD, LEVEL); [sift, fill, deepen] = [SIFT, FILL, DEEPEN].map(p => program(QUAD, p)); life = program(LIFE_SHAPE, LIFE_LOOK); stream = program(STREAM_SHAPE, STREAM_LOOK); [craft.p, craft.q] = [CRAFT_LOOK, CRAFT_MARK].map(f => program(CRAFT_SHAPE, f)); craft.made = false; wood.p = program(WOOD_SHAPE, WOOD_LOOK);
-  owed = [scene, sift, fill, deepen, level, life, stream, wood.p];
+  scene = program(QUAD, sceneWith(dream.on ? dream.kind : null)); level = program(QUAD, LEVEL); [sift, fill, deepen] = [SIFT, FILL, DEEPEN].map(p => program(QUAD, p)); life = program(LIFE_SHAPE, LIFE_LOOK); stream = program(STREAM_SHAPE, STREAM_LOOK); [craft.p, craft.q] = [CRAFT_LOOK, CRAFT_MARK].map(f => program(CRAFT_SHAPE, f)); craft.made = false; SORTS[TREE].p = program(WOOD_SHAPE, WOOD_LOOK); SORTS[CRYSTAL].p = program(GEM_SHAPE, GEM_LOOK); SORTS[SPIRE].p = program(TOWER_SHAPE, TOWER_LOOK);
+  owed = [scene, sift, fill, deepen, level, life, stream, ...Object.values(SORTS).map(q => q.p)];
   bigAsked = true;
   setsFence();
 }
@@ -6332,7 +6224,7 @@ function patchPlanet(cut) {
     const f = Math.floor(id / (S * S)), i = id % S, j = Math.floor(id % (S * S) / S), b = boxes.get(f) || [S, S, 0, 0];
     boxes.set(f, [Math.min(b[0], Math.max(i - 1, 0)), Math.min(b[1], Math.max(j - 1, 0)), Math.max(b[2], Math.min(i + 1, S - 1)), Math.max(b[3], Math.min(j + 1, S - 1))]);
   }
-  for (const [unit, faces, n, format, type] of [[0, planet.height, 1, gl.RED, gl.FLOAT], [1, planet.normal, 4, gl.RGBA, gl.UNSIGNED_BYTE], [2, planet.albedo, 4, gl.RGBA, gl.UNSIGNED_BYTE], [11, planet.mat, 1, gl.RED, gl.UNSIGNED_BYTE], ...(planet.trees.length ? [[FIR_CAST, planet.height, 1, gl.RED, gl.FLOAT]] : [])]) {
+  for (const [unit, faces, n, format, type] of [[0, planet.height, 1, gl.RED, gl.FLOAT], [1, planet.normal, 4, gl.RGBA, gl.UNSIGNED_BYTE], [2, planet.albedo, 4, gl.RGBA, gl.UNSIGNED_BYTE], [11, planet.mat, 1, gl.RED, gl.UNSIGNED_BYTE], ...(uprights().length ? [[FIR_CAST, planet.height, 1, gl.RED, gl.FLOAT]] : [])]) {
     gl.activeTexture(gl.TEXTURE0 + unit);
     for (const [f, [i0, j0, i1, j1]] of boxes) {
       const w = i1 - i0 + 1, h = j1 - j0 + 1, part = new faces[f].constructor(w * h * n);
@@ -6341,7 +6233,7 @@ function patchPlanet(cut) {
     }
     if (n === 4) gl.generateMipmap(gl.TEXTURE_CUBE_MAP);
   }
-  gems.of = null;
+  standAnew();
 }
 function uploadPlanet() { atOnce(uploading()); }
 function* uploading() {
@@ -6357,7 +6249,7 @@ function* uploading() {
   };
   yield* bareGround();
   yield* cube(0, planet.height, gl.R16F, gl.RED, gl.FLOAT, false);
-  if (planet.trees.length) yield* cube(FIR_CAST, planet.height, gl.R16F, gl.RED, gl.FLOAT, false);
+  if (uprights().length) yield* cube(FIR_CAST, planet.height, gl.R16F, gl.RED, gl.FLOAT, false);
   yield* cube(1, planet.normal, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, true);
   yield* cube(2, planet.albedo, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, true);
   yield* cube(11, planet.mat, gl.R8, gl.RED, gl.UNSIGNED_BYTE, false);
@@ -7027,6 +6919,7 @@ function smallLetters(sparks) {
   smokeLetters(day);
   slideLetters(f);
   craftLetters(f);
+  skeinLetters(f);
   figures(f);
 }
 const FIREFLY = [1, .92, .42];
@@ -10792,7 +10685,7 @@ void main() {
   oCoat = vec4(sqrt(min(alb, 1.)), floor(vOf.x + .5) / 255.);
 }`;
 
-// The script's maps have a cone for each fir: it is what you walk against, what animals keep clear of, and what throws the shade. The picture is
+// The script's maps have a cone for each fir, and for each crystal and tower of rock: it is what you walk against, what animals keep clear of, and what throws the shade. The picture is
 // drawn from maps without them. Of every point under a cone, and of those beside it, whose slope it changes, this is the ground there: its height, from what
 // lies round about and what the tree stands on, its slope, its colour, its kind (k: which point of the face; the first `own` of them under a cone). While a
 // map is sent to the graphics card they change places with what the script has there (withoutFirs()); it never sees them. The pyramid the rays go by is
@@ -10800,39 +10693,42 @@ void main() {
 const FIR_CAST = 30;   // (the unit of the heights with the cones on them, which throw the shade)
 const cleared = { of: null, faces: [], tops: null }, blockTops = [];   // blockTops: of highGround(), what is highest and steepest in each block by itself, level by level
 function* bareGround() {
-  const p = planet;
+  const p = planet, T = uprights(), sort = sortHere(), clear = sort === CRYSTAL, marks = n => (clear ? [255, GEM_GROUND].map(v => new Uint8Array(n).fill(v)) : null);
   if (cleared.of === p.height[0]) return;
   cleared.of = p.height[0]; cleared.faces = []; cleared.tops = null;
-  if (!p.trees.length) return;
+  if (!T.length) return;
   const N2 = S * S, rises = new Float32Array(N2), state = new Uint8Array(N2), place = new Int32Array(N2), low = p.sea ? 0 : -1e9, R = p.R, ds = 2 / S, feet = [[], [], [], [], [], []];
   const highest = blockTops.map(([a]) => a.map(q => q.slice())), slopes = blockTops.map(([, a]) => a.map(q => q.slice())), hit = [];
-  for (const t of p.trees) { const [f, u, v] = cubeUV(t.pos); feet[f].push(clamp(Math.round(v), 1, S - 2) * S + clamp(Math.round(u), 1, S - 2), len(t.pos) - R); }
+  for (const t of T) { const [f, u, v] = cubeUV(t.pos); feet[f].push(clamp(Math.round(v), 1, S - 2) * S + clamp(Math.round(u), 1, S - 2), len(t.pos) - R); }
   for (let f = 0; f < 6; f++) {
-    // state: 0 the ground as it is, 1 under a cone, 2 worked out, 3 where a tree stands, whose height is known; 4 beside one
-    const B = p.height[f], N = p.normal[f], C = p.albedo[f], M = p.mat[f], A = AXES[f], k = [];
-    for (let i = M.indexOf(TREE); i >= 0; i = M.indexOf(TREE, i + 1)) { const x = i % S; if (x && x < S - 1 && i >= S && i < N2 - S) { place[i] = k.length; k.push(i); state[i] = 1; } }
+    // state: 0 the ground as it is, 1 under a cone, 2 worked out, 3 where a tree stands, whose height is known; 4 beside one; 5 under one, but the last point of the face (rim): that is as the
+    // point next to it is, further in
+    const B = p.height[f], N = p.normal[f], C = p.albedo[f], M = p.mat[f], A = AXES[f], k = [], rim = [], inward = q => clamp(q / S | 0, 1, S - 2) * S + clamp(q % S, 1, S - 2);
+    for (let i = M.indexOf(sort); i >= 0; i = M.indexOf(sort, i + 1)) { const x = i % S; if (x && x < S - 1 && i >= S && i < N2 - S) { place[i] = k.length; k.push(i); state[i] = 1; } else { rim.push(i, B[i]); state[i] = 5; } }
     const own = k.length, col = new Uint8Array(own * 3), kind = new Uint8Array(own), had = new Float32Array(own);   // (worked out in place, and put back as it was before anybody looks)
     for (let i = 0; i < own; i++) had[i] = B[k[i]];
     for (let i = 0; i < feet[f].length; i += 2) if (state[feet[f][i]] === 1) B[feet[f][i]] = feet[f][i + 1];
     // its kind, its colour and its height go inward from its edges, and then the height is evened out between those and the foot of the tree
-    // (the floor of a wood: needles, and what little grows there)
+    // (the floor of a wood: needles, and what little grows there; and round a crystal some of its light stays on the ground)
     let wave = k.slice(), round = 0;
     while (wave.length && round++ < 12) {
       const later = [], done = [];
       for (const q of wave) {
         let c = 0, h = 0, first = -1;
-        for (let b = 0; b < 4; b++) { const o = q + (b === 0 ? 1 : b === 1 ? -1 : b === 2 ? S : -S), st = state[o]; if (st === 1) continue; h += B[o]; c++; if (first < 0) first = o; }
+        for (let b = 0; b < 4; b++) { const o = q + (b === 0 ? 1 : b === 1 ? -1 : b === 2 ? S : -S), st = state[o]; if (st === 1 || st === 5) continue; h += B[o]; c++; if (first < 0) first = o; }
         if (!c) { later.push(q); continue; }
         const i = place[q], j = state[first] === 0 ? -1 : place[first];
-        if (j < 0) { kind[i] = M[first]; for (let e = 0; e < 3; e++) col[i * 3 + e] = .8 * C[first * 4 + e] + 9 - 3 * e; } else { kind[i] = kind[j]; for (let e = 0; e < 3; e++) col[i * 3 + e] = col[j * 3 + e]; }
+        if (j < 0) { kind[i] = M[first]; for (let e = 0; e < 3; e++) col[i * 3 + e] = sort === TREE ? .8 * C[first * 4 + e] + 9 - 3 * e : C[first * 4 + e]; } else { kind[i] = kind[j]; for (let e = 0; e < 3; e++) col[i * 3 + e] = col[j * 3 + e]; }
         done.push(q, h / c);
       }
       for (let i = 0; i < done.length; i += 2) { state[done[i]] = 2; B[done[i]] = done[i + 1]; }
       wave = later;
     }
     for (let i = 0; i < feet[f].length; i += 2) { const q = feet[f][i]; if (state[q]) { state[q] = 3; B[q] = feet[f][i + 1]; } }
+    for (let i = 0; i < rim.length; i += 2) B[rim[i]] = B[inward(rim[i])];
     for (let n = 0; n < 4; n++) for (let i = 0; i < own; i++) { const q = k[i]; if (state[q] !== 3) B[q] = (B[q - 1] + B[q + 1] + B[q - S] + B[q + S]) / 4; }
     for (let i = 0; i < own; i++) for (let b = 0; b < 4; b++) { const q = k[i] + (b === 0 ? 1 : b === 1 ? -1 : b === 2 ? S : -S), x = q % S; if (!state[q] && x && x < S - 1 && q >= S && q < N2 - S) { state[q] = 4; k.push(q); } }
+    if (clear) for (let i = 0; i < own; i++) for (let e = 0; e < 3; e++) col[i * 3 + e] = lerp(col[i * 3 + e], C[k[i] * 4 + e], .3);
     // the slopes, as paintFace() has them, in the face's own three ways
     const all = k.length, n = new Uint8Array(all * 3), seen = new Uint8Array(SB * SB), list = hit[f] = [];
     for (let i = 0; i < all; i++) {
@@ -10863,21 +10759,29 @@ function* bareGround() {
     }
     const h = new Float32Array(all);
     for (let i = 0; i < all; i++) { h[i] = B[k[i]]; state[k[i]] = 0; }
+    const face = { k: Int32Array.from(k), own, h, n, c: col, m: kind, g: marks(own) };   // (g: which ground lies under a crystal, in the fourth number of its slope, and how that glows)
+    // (and those last points of the face, put in after the first `own`)
+    if (rim.length) {
+      const many = rim.length / 2, from = Array.from({ length: many }, (_, i) => inward(rim[2 * i])), at = from.map(q => k.indexOf(q)), among = (A, w, more) => { const o = new A.constructor(A.length + many * w); o.set(A.subarray(0, own * w)); more.forEach((v, i) => o.set(v, (own + i) * w)); o.set(A.subarray(own * w), (own + many) * w); return o; };
+      Object.assign(face, { own: own + many, k: among(face.k, 1, from.map((_, i) => [rim[2 * i]])), h: among(h, 1, from.map(q => [B[q]])), n: among(n, 3, from.map((q, i) => (at[i] < 0 ? N.subarray(q * 4, q * 4 + 3) : n.slice(at[i] * 3, at[i] * 3 + 3)))),
+        c: among(col, 3, from.map((q, i) => (at[i] < 0 || at[i] >= own ? C.subarray(q * 4, q * 4 + 3) : col.slice(at[i] * 3, at[i] * 3 + 3)))), m: among(kind, 1, from.map((q, i) => [at[i] < 0 || at[i] >= own ? M[q] : kind[at[i]]])), g: marks(own + many) });
+    }
+    cleared.faces.push(face);
     for (let i = 0; i < own; i++) B[k[i]] = had[i];
-    cleared.faces.push({ k: Int32Array.from(k), own, h, n, c: col, m: kind });
+    for (let i = 0; i < rim.length; i += 2) { B[rim[i]] = rim[i + 1]; state[rim[i]] = 0; }
     yield;
   }
   yield* woodTops(highest, slopes, hit);
 }
 // Those blocks at every level of the pyramid, for the eye, in the first two of the four numbers of each; in the other two, for the shadows, what highGround() has
 function* woodTops(highest, slopes, hit) {
-  const out = [];
+  const out = [], thin = sortHere() === CRYSTAL ? THIN : 0;
   let n = SB;
   for (let level = 0; level < LEVELS; level++, n /= 2) {
     const all = [], half = n / 2, next = [];
     for (let f = 0; f < 6; f++) {
       const own = highest[level][f], sl = slopes[level][f], from = planet.tops[level][f], T = new Float32Array(n * n * 4), again = new Uint8Array(n * n), up = level < LEVELS - 1 ? new Uint8Array(half * half) : null, list = [];
-      for (let i = 0, k = 0, q = 0; i < n * n; i++, k += 2, q += 4) { T[q] = T[q + 2] = from[k]; T[q + 1] = T[q + 3] = from[k + 1]; }
+      for (let i = 0, k = 0, q = 0; i < n * n; i++, k += 2, q += 4) { T[q] = T[q + 2] = from[k]; T[q + 1] = T[q + 3] = from[k + 1]; if (thin && T[q + 3] >= 1.7) T[q + 3] += thin; }
       // (at the edge of a face, where the blocks of the next do not line up with these, what stands there now will do: it is no lower)
       for (const b of hit[f]) for (let dj = -n; dj <= n; dj += n) for (let di = -1; di <= 1; di++) {
         const c = b + dj + di, i = c % n;
@@ -10908,9 +10812,9 @@ function* woodTops(highest, slopes, hit) {
 function withoutFirs(unit, faces, f, send) {
   const P = planet, B = unit !== FIR_CAST && cleared.of === P.height[0] && cleared.faces[f], what = B ? [P.height, P.normal, P.albedo, P.mat].indexOf(faces) : -1;
   if (what < 0) return send();
-  const A = faces[f], M = P.mat[f], own = B.own, k = B.k, step = what === 1 || what === 2 ? 4 : 1, from = [B.h, B.n, B.c, B.m][what], last = what === 1 ? k.length : own;
+  const A = faces[f], M = P.mat[f], sort = sortHere(), own = B.own, k = B.k, step = what === 1 || what === 2 ? 4 : 1, from = [B.h, B.n, B.c, B.m][what], last = what === 1 ? k.length : own;
   // (one that has been felled since is not under a cone any more)
-  const swap = () => { for (let i = 0; i < last; i++) { const q = k[i]; if (what < 3 ? i < own && M[q] !== TREE : (A[q] === TREE) === (from[i] === TREE)) continue; if (step === 1) { const v = A[q]; A[q] = from[i]; from[i] = v; } else for (let c = 0; c < 3; c++) { const v = A[q * 4 + c]; A[q * 4 + c] = from[i * 3 + c]; from[i * 3 + c] = v; } } };
+  const swap = () => { for (let i = 0; i < last; i++) { const q = k[i]; if (what < 3 ? i < own && M[q] !== sort : (A[q] === sort) === (from[i] === sort)) continue; if (B.g && step === 4 && i < own) { const g = B.g[what - 1], v = A[q * 4 + 3]; A[q * 4 + 3] = g[i]; g[i] = v; } if (step === 1) { const v = A[q]; A[q] = from[i]; from[i] = v; } else for (let c = 0; c < 3; c++) { const v = A[q * 4 + c]; A[q * 4 + c] = from[i * 3 + c]; from[i * 3 + c] = v; } } };
   swap();
   try { return send(); } finally { swap(); }
 }
@@ -10918,7 +10822,7 @@ function withoutFirs(unit, faces, f, send) {
 // Which firs are drawn for an eye, in lots of as many triangles and tiers, on the graphics card where they stand from a point near it: gone through again
 // when it has gone a few metres or turned a little. That point is the middle of the block of space the eye is in, 4 m wide by the ground and wider the
 // higher it is, and nothing here goes by where the eye was before: a link opens on the very same picture. here: for yours; there: for what is seen through a door
-const wood = { p: null, fbo: null, clear: false, of: null, n: 0, at: null, own: null, here: null, there: null };   // (clear: there is nothing in what they are drawn into)
+const wood = { fbo: null, clear: false, of: null, n: 0, at: null, own: null, here: null, there: null };   // (clear: there is nothing in what they are drawn into)
 function woodGL() {
   const list = () => {
     const L = { vao: gl.createVertexArray(), buf: gl.createBuffer(), at: null, of: null, way: null, lots: [], fine: 0 };
@@ -10940,12 +10844,14 @@ function woodSize() {
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, w, h, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
   wood.clear = false;
 }
-// all of them in plain numbers, made anew when one is felled: where each stands, how high and wide it is, its seed, its colour, how white it is
+// all of them in plain numbers, made anew when one is felled: where each stands, how high and wide it is, its seed, its colour, how white it is (or what SORTS has for
+// the crystals and the towers)
 function woodNow() {
-  const T = planet.trees, W = wood;
+  const T = uprights(), W = wood, what = sortHere(), its = SORTS[what].own;
   if (W.of === T && W.had === T.length) return;
   const all = T.left ? T.concat(T.left) : T, N = all.length, at = new Float64Array(N * 3), own = new Float32Array(N * 7), low = planet.R + Math.max(planet.low || 0, planet.sea ? 0 : -1e9);
   all.forEach((t, i) => {
+    if (its) { at.set(t.pos, i * 3); own.set([matAt(norm(t.pos)) === what ? t.h : 0, t.r, ...its(t, i), 0, Math.acos(Math.min(low / (len(t.pos) + t.h), 1))], i * 7); return; }   // (gone, once the ground there is of another sort)
     if (t.white === undefined) { let n = 0; if (planet.snow) { const d = norm(t.pos), [e, g] = levelAt(d); for (let k = 0; k < 6; k++) n += snowy(matAt(outFrom(d, add(mul(e, Math.cos(k * 1.047)), mul(g, Math.sin(k * 1.047))), 1.5 * t.r + 1.5))); } t.white = n / 6; }
     at.set(t.pos, i * 3); own.set([t.h, t.r, t.seed, t.alt || 0, t.white, Math.min(1.5 * t.r + .45, t.h * .26 + .5), Math.acos(Math.min(low / (len(t.pos) + t.h), 1))], i * 7);
   });
@@ -10957,7 +10863,7 @@ function woodRound(L, eye, fwd) {
   const wide = 4 * 2 ** Math.max(0, Math.floor(Math.log2(Math.max(len(eye) - planet.R, 1) / 40))), at = eye.map(v => (Math.floor(v / wide) + .5) * wide), slack = wide * .87;
   if (L.of === W.of && L.many === N && L.fine === fine && L.half === half && at.every((v, i) => v === L.at[i]) && dot(fwd, L.way) > Math.cos(spare)) return;
   Object.assign(L, { of: W.of, many: N, fine, half, at, way: fwd.slice() });
-  const lots = FIR_LOTS.length, rows = FIR_ROWS.length, which = new Uint8Array(N), count = new Int32Array(lots * rows), pix = 2 ** (fine / 16), r = len(at) + slack, sight = Math.acos(Math.min((planet.R + Math.max(planet.low || 0, planet.sea ? 0 : -1e9)) / r, 1)) + slack / planet.R;
+  const sort = SORTS[sortHere()], which = new Uint8Array(N), count = new Int32Array(sort.lots), pix = 2 ** (fine / 16), r = len(at) + slack, sight = Math.acos(Math.min((planet.R + Math.max(planet.low || 0, planet.sea ? 0 : -1e9)) / r, 1)) + slack / planet.R;
   for (let i = 0; i < N; i++) {
     const x = P[i * 3] - at[0], y = P[i * 3 + 1] - at[1], z = P[i * 3 + 2] - at[2], h = Q[i * 7], d = Math.sqrt(x * x + y * y + z * z), near = h + slack, far = Math.max(d - .6 * h - slack, .1);
     which[i] = 255;
@@ -10965,15 +10871,17 @@ function woodRound(L, eye, fwd) {
     // (nor one that is not before the eye, nor would be before it has turned so far that this is gone through again; nor one under the edge of the world)
     if (d > near && Math.acos(clamp((x * fwd[0] + y * fwd[1] + z * fwd[2]) / d, -1, 1)) > half + spare + Math.asin(near / d)) continue;
     if (far > 60 && (at[0] * P[i * 3] + at[1] * P[i * 3 + 1] + at[2] * P[i * 3 + 2]) < Math.cos(Math.min(sight + Q[i * 7 + 6], Math.PI)) * len(at) * Math.hypot(P[i * 3], P[i * 3 + 1], P[i * 3 + 2])) continue;
-    const small = Math.log2(far * pix / (FIR_FINE * Q[i * 7 + 5])) + .5 * (Q[i * 7 + 2] * .618 % 1) - .29, lot = clamp(Math.floor(small + FIR_HASTE * Math.max(small - 3, 0)), 0, lots - 1), n = clamp(Math.floor(h / 1.25), 4, FIR_ROWS[rows - 1]);
-    count[which[i] = lot * rows + FIR_ROWS.findIndex(q => n <= q)]++;
+    count[which[i] = sort.lotOf(Q, i * 7, far * pix)]++;
   }
   const from = new Int32Array(count.length);
   let all = 0;
   L.lots = [];
-  count.forEach((n, k) => { from[k] = all; if (n) { const [a, b, c] = FIR_LOTS[k / rows | 0], limbs = FIR_LIMBS[k % rows]; L.lots.push({ a, b, c, limbs, from: all, n, size: 3 * (FIR_BUTT + Math.ceil(FIR_ROWS[k % rows] / 2 ** c) * Math.ceil(limbs / 2 ** b) * 2 * (32 >> a)) }); } all += n; });
+  count.forEach((n, k) => { from[k] = all; if (n) L.lots.push({ ...sort.laid(k), from: all, n }); all += n; });
   const data = new Float32Array(all * 8);
-  for (let i = 0; i < N; i++) if (which[i] < 255) { const k = from[which[i]]++ * 8; for (let c = 0; c < 3; c++) data[k + c] = P[i * 3 + c] - at[c]; for (let c = 0; c < 5; c++) data[k + 3 + c] = Q[i * 7 + c]; }
+  // (stones hide what is behind them, so the nearest are drawn first)
+  const order = Array.from(which.keys()).filter(i => which[i] < 255), off = sort.own ? Float64Array.from(which, (q, i) => (q < 255 ? Math.hypot(P[i * 3] - at[0], P[i * 3 + 1] - at[1], P[i * 3 + 2] - at[2]) : 0)) : null;
+  if (off) order.sort((a, b) => off[a] - off[b]);
+  for (const i of order) { const k = from[which[i]]++ * 8; for (let c = 0; c < 3; c++) data[k + c] = P[i * 3 + c] - at[c]; for (let c = 0; c < 5; c++) data[k + 3 + c] = Q[i * 7 + c]; }
   gl.bindBuffer(gl.ARRAY_BUFFER, L.buf);
   gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
 }
@@ -10981,7 +10889,7 @@ function woodRound(L, eye, fwd) {
 // shares of it), and none that is on this side of that plane (gate)
 function drawWood(L, eye, fwd, right, up, box = null, gate = [0, 0, 0, 0]) {
   const W = wood, p = planet, w = view.across * 4, h = view.down * 6;
-  if (p.trees && p.trees.length) woodRound(L, eye, fwd); else L.lots = [];
+  if (uprights().length) woodRound(L, eye, fwd); else L.lots = [];
   // (nothing to do where there was none before and there is none now)
   if (!box && W.clear && !L.lots.length) return;
   gl.bindFramebuffer(gl.FRAMEBUFFER, W.fbo);
@@ -10991,8 +10899,8 @@ function drawWood(L, eye, fwd, right, up, box = null, gate = [0, 0, 0, 0]) {
   gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   W.clear = !L.lots.length && (!box || W.clear);   // (through a door only that part was cleared)
   if (L.lots.length) {
-    const u = W.p.u;
-    gl.useProgram(W.p.p);
+    const P = SORTS[sortHere()].p, u = P.u;
+    gl.useProgram(P.p);
     gl.uniform1i(u.uNoise, 3);
     gl.uniform3fv(u.uRoot, L.at); gl.uniform3fv(u.uFrom, sub(L.at, eye));
     gl.uniform3fv(u.uFwd, fwd); gl.uniform3fv(u.uRight, right); gl.uniform3fv(u.uUp, up); gl.uniform2f(u.uFov, cam.fx, cam.fy);
@@ -11003,7 +10911,7 @@ function drawWood(L, eye, fwd, right, up, box = null, gate = [0, 0, 0, 0]) {
     gl.bindVertexArray(L.vao); gl.bindBuffer(gl.ARRAY_BUFFER, L.buf);
     for (const q of L.lots) {
       for (let i = 0; i < 2; i++) gl.vertexAttribPointer(i, 4, gl.FLOAT, false, 32, q.from * 32 + i * 16);
-      gl.uniform4i(u.uLot, q.a, q.b, q.c, q.limbs);
+      gl.uniform4i(u.uLot, ...q.lot);
       gl.drawArraysInstanced(gl.TRIANGLES, 0, q.size, q.n);
     }
   }
@@ -11019,124 +10927,499 @@ function woodWind(eye) {
 // where the scene finds all that
 function woodRead(u) {
   gl.uniform1i(u.uWoodFace, 27); gl.uniform1i(u.uWoodCoat, 28); gl.uniform1i(u.uWoodDeep, 29);
-  gl.uniform1i(u.uCast, planet.trees && planet.trees.length ? FIR_CAST : 0);
+  gl.uniform1i(u.uCast, uprights().length ? FIR_CAST : 0);
+  if (sortHere() === CRYSTAL) { gl.uniform3fv(u.uTreeCol, linear(hex(planet.K.props[0].col))); gl.uniform1f(u.uTreeNight, -1); }   // (where there are crystals there are no trees: the colour is theirs, and the other says so)
 }
 
-// ---- crystals near by
+// ---- the crystals and the towers of rock
 //
-// The maps have a point to a metre or so, and hold a crystal as a cone. Within GEMS metres of the eye (GEMS_FAR where there is time to spare) each is what it is: a few leaning
-// pieces out of one root, with six flat sides and a point (LIFE_SHAPE). Its cone, which would show through them, is taken out of the maps
-// the picture is drawn from; what you walk by has it still, so a crystal stops you where it did.
-const GEMS = 80, GEMS_FAR = 150, gems = { of: null, made: 0, at: null, near: [] };
-function gemOf(s, i) {
-  const u = k => lot(i * 977 + 13, k), up = norm(s.pos), [e, g] = levelAt(up), a0 = 6.283 * u(0), out = [], far = s.r * 1.6 + 1.2;
-  // (the ground slopes: how much, from four places round it)
-  const lean = w => clamp((heightAt(outFrom(up, w, far)) - heightAt(outFrom(up, w, -far))) / (2 * far), -.8, .8), le = lean(e), lg = lean(g);
-  const one = (a, off, tilt, long, wide, see) => {
-    const c = Math.cos(a), q = Math.sin(a), w = add(mul(e, c), mul(g, q)), y = norm(add(mul(up, Math.cos(tilt)), mul(w, Math.sin(tilt)))), sunk = .5 + .8 * wide + off * .5, k = out.length;
-    out.push({ root: sub(add(add(s.pos, mul(w, off)), mul(up, off * (le * c + lg * q))), mul(y, sunk)), y, long: long + sunk, wide, turn: 6.283 * u(20 + k), part: Math.floor(6 * u(30 + k)), see });
-  };
-  one(a0, 0, .02 + .1 * u(1), s.h, s.r * (.4 + .12 * u(2)), 1e9);
-  one(a0 + 1.9 + u(3), s.r * .5, .13 + .14 * u(4), s.h * (.5 + .28 * u(5)), s.r * (.32 + .1 * u(6)), 1e9);
-  one(a0 + 3.9 + u(7), s.r * .55, .22 + .2 * u(8), s.h * (.28 + .22 * u(9)), s.r * (.27 + .1 * u(10)), 1e9);
-  for (let k = 0; k < 3; k++) if (u(11 + k) < .8) one(a0 + .8 + k * 2.1 + .8 * u(14 + k), s.r * .62, .4 + .4 * u(17 + k), Math.min(s.h * .12, .9) + 1.1 * u(24 + k), s.r * (.16 + .1 * u(27 + k)), 34);
-  return out;
+// They are drawn as the firs are and into the same three textures (drawWood()), so that the scene reads and lights them as it does those: each is whole
+// from your feet to where it is smaller than a character, and is made in the vertex shader from where it stands, how tall and wide it is and its number,
+// and nothing else. The cone the maps have for each is what you walk against, and throws its shade; the eye's own maps are without it (bareGround()).
+//
+// A crystal is a few leaning pieces out of one root, each with six flat sides and a point that is cut a little askew. The splinters round its foot shrink
+// into the ground as you go away, and further off two corners of the six draw together until they are one (GEM_LOTS).
+const GEM_LOTS = [[6, 6], [3, 6], [3, 3]];   // how many pieces, and how many sides to each
+const GEM_FINE = [.085, .15, .32, .6];   // how many metres there are to a sample of the picture where the splinters begin to shrink and where they are gone, and the same for the corners
+const STONE_LEAST = 2.2;   // how many samples high one has to be to be drawn at all
+const GEM_GROUND = 34;     // how strongly the ground under one glows, of 255
+const GEM_SHAPE = `#version 300 es
+precision highp float;
+precision highp int;
+layout(location = 0) in vec4 aFoot;    // where it stands, from a point near the eye (uRoot), and how tall it is
+layout(location = 1) in vec4 aKind;    // its radius, its number, and how the ground it stands on rises, either way
+uniform vec3 uRoot, uFrom;             // that point, from the middle of the planet and from the eye
+uniform vec3 uFwd, uRight, uUp;
+uniform vec2 uFov;
+uniform float uPix;                    // how wide a sample of the picture is, a metre off
+uniform ivec4 uLot;                    // how many pieces of it are drawn, and with how many sides (GEM_LOTS)
+out vec3 vAt, vOn, vFace;              // from the eye; from its foot; which way its side faces
+out vec3 vEdge;                        // how far up its piece this is; and how far from the middle of the side and from its edges, m
+out vec4 vOf;                          // what the outlines go by; this side's share of the light; which stroke lies along it: 1 - 2 / 3 \\ 4 |; a number of its own
+uint key;
+float lot(int n) {   // (as lot() in the script has it)
+  uint h = (key ^ uint(n + 1) * 0x9E3779B1U) * 0x85EBCA6BU;
+  h = (h ^ h >> 13) * 0xC2B2AE35U;
+  return float((h ^ h >> 16) >> 8) / 16777216.;
 }
-// What the maps have where its cone stands, with the ground run on under it instead: of each point its height, slope, colour and material.
-// (Worked out from what lies about it, and from the height it stands on)
-function footOfGem(s) {
-  const p = planet, [f, u, v] = cubeUV(s.pos), wide = s.r * (SIDE / 2) / p.R * 1.8 + 2, H = p.height[f], N = p.normal[f], C = p.albedo[f], M = p.mat[f], stands = len(s.pos) - p.R, from = (x, m) => clamp(Math.round(x + m), 0, SIDE - 1), foot = new Map(), clear = [];
-  const own = (i, j) => M[clamp(j, 0, SIDE - 1) * SIDE + clamp(i, 0, SIDE - 1)] === CRYSTAL, near = (i, j) => { for (let y = -1; y < 2; y++) for (let x = -1; x < 2; x++) if (own(i + x, j + y)) return true; return false; };
-  for (let j = from(v, -wide - 2); j <= from(v, wide + 2); j++) for (let i = from(u, -wide - 2); i <= from(u, wide + 2); i++) if (!near(i, j)) clear.push([i, j, j * SIDE + i]);
-  for (let j = from(v, -wide); j <= from(v, wide) && clear.length; j++) for (let i = from(u, -wide); i <= from(u, wide); i++) {
-    if (!near(i, j)) continue;
-    const at = j * SIDE + i, its = own(i, j), sum = [0, 0, 0, 0, 0, 0, 0, 0, 0], r2 = (i - u) ** 2 + (j - v) ** 2 + .3, here = 2 / (r2 * r2);
-    let all = 0, best = [1e9];
-    for (const [x, y, q] of clear) {
-      const d2 = (x - i) ** 2 + (y - j) ** 2, by = 1 / (d2 * d2);
-      all += by; if (d2 < best[0]) best = [d2, q];
-      sum[0] += H[q] * by; for (let c = 0; c < 4; c++) { sum[1 + c] += N[q * 4 + c] * by; sum[5 + c] += C[q * 4 + c] * by; }
+void main() {
+  gl_Position = vec4(2., 2., 2., 1.);
+  float h = aFoot.w, r = aKind.x;
+  key = uint(aKind.y + .5) * 977U + 13U;
+  vec3 up = normalize(uRoot + aFoot.xyz), at = uFrom + aFoot.xyz, mid = at + up * h * .5;
+  // (not one that is out of the picture)
+  float round_ = h * .6 + r, z = dot(mid, uFwd);
+  if (z < -round_ || abs(dot(mid, uRight)) > max(z, 0.) * uFov.x + round_ * sqrt(1. + uFov.x * uFov.x) || abs(dot(mid, uUp)) > max(z, 0.) * uFov.y + round_ * sqrt(1. + uFov.y * uFov.y)) return;
+  // (one as small as two samples is not drawn, and a little larger it has sunk away)
+  float px = length(at + up * h * .4) * uPix, grown = smoothstep(${STONE_LEAST}, 4., h / px), fine = px * exp2(.5 * fract(aKind.y * .618) - .25);
+  if (grown <= 0.) return;
+  int sides = uLot.y, tri = gl_VertexID / 3, corner = gl_VertexID % 3, k = tri / (3 * sides), j = tri % (3 * sides);
+  vec3 e = normalize(cross(up, abs(up.y) < .9 ? vec3(0., 1., 0.) : vec3(1., 0., 0.))), g = cross(up, e);
+  // this piece of it: which way round it stands and how far out, how much it leans, how long it is and how thick; the last three are the splinters
+  float a = 6.283 * lot(0), off = 0., tilt = .02 + .1 * lot(1), tall = h, wide = r * (.4 + .12 * lot(2));
+  int n = k;
+  if (k == 1) { a += 1.9 + lot(3); off = r * .5; tilt = .13 + .14 * lot(4); tall = h * (.5 + .28 * lot(5)); wide = r * (.32 + .1 * lot(6)); }
+  else if (k == 2) { a += 3.9 + lot(7); off = r * .55; tilt = .22 + .2 * lot(8); tall = h * (.28 + .22 * lot(9)); wide = r * (.27 + .1 * lot(10)); }
+  else if (k > 2) {
+    int i = k - 3;
+    float left = 1. - smoothstep(${GEM_FINE[0]}, ${GEM_FINE[1]}, fine);
+    if (left <= 0. || lot(11 + i) >= .8) return;
+    for (int q = 0; q < i; q++) if (lot(11 + q) >= .8) n--;
+    a += .8 + float(i) * 2.1 + .8 * lot(14 + i); off = r * .62; tilt = .4 + .4 * lot(17 + i); tall = (min(h * .12, .9) + 1.1 * lot(24 + i)) * left; wide = r * (.16 + .1 * lot(27 + i)) * left;
+  }
+  vec3 w = e * cos(a) + g * sin(a), y = normalize(up * cos(tilt) + w * sin(tilt));
+  float sunk = .5 + .8 * wide + off * .5, turn = 6.283 * lot(20 + n), part = floor(6. * lot(30 + n));
+  vec3 root = w * off + up * off * (aKind.z * cos(a) + aKind.w * sin(a)) - y * sunk;
+  tall += sunk;
+  // (the eye is in it)
+  if (length(at + root + y * clamp(-dot(at + root, y), 0., tall)) < wide + .3) return;
+  // its corners: at the root, where its point begins, and the point. (Far off no piece is thinner than a sample)
+  vec3 x = normalize(cross(y, abs(y.y) < .9 ? vec3(0., 1., 0.) : vec3(1., 0., 0.))), v = cross(x, y), u = x * cos(turn) + v * sin(turn);
+  v = cross(u, y);
+  float half_ = max(wide, .55 * px), top = half_ * .92, cut = min(top * 2.4, tall * .45), merged = sides < 6 ? 1. : smoothstep(${GEM_FINE[2]}, ${GEM_FINE[3]}, fine);
+  half_ *= 1. + .155 * merged; top *= 1. + .155 * merged;
+  int side = j / 3, which = j % 3;
+  vec3 low[2], high[2], point = y * tall + u * top * .3;
+  float spread = 0.;
+  for (int i = 0; i < 2; i++) {
+    int c = side + i;
+    float b = sides < 6 ? float(c) * 2. + 1.5 : mix(float(c), float((c + 1) / 2) * 2. - .5, merged);   // (1 and 2, 3 and 4, 5 and 6 draw together)
+    vec2 q = vec2(cos(b * 1.047198), sin(b * 1.047198));
+    vec3 rim = u * q.x + v * q.y * .8;
+    low[i] = rim * half_; high[i] = y * (tall - cut + top * .7 * q.x) + rim * top;
+  }
+  vec3 p = which == 2 ? (corner == 2 ? point : high[corner]) : which == 0 ? (corner == 2 ? high[0] : low[corner]) : (corner == 0 ? low[1] : corner == 1 ? high[1] : high[0]);
+  vec3 face = which == 2 ? cross(high[1] - high[0], point - high[0]) : cross(low[1] - low[0], high[0] - low[0]), out_ = (low[0] + low[1]) * .5;
+  face = normalize(dot(face, out_) < 0. ? -face : face);
+  // how far along the side it is, and how wide that is there
+  float s = which == 2 ? (corner == 2 ? 0. : corner == 0 ? -1. : 1.) : which == 0 ? (corner == 1 ? 1. : -1.) : (corner == 2 ? -1. : 1.), over = which == 2 && corner == 2 ? 0. : length(which == 2 || p == high[0] || p == high[1] ? high[1] - high[0] : low[1] - low[0]) * .5;
+  int own = which == 2 ? 6 : sides < 6 ? (side * 2 + 2) % 6 : side;
+  vEdge = vec3(clamp(dot(p, y) / tall, 0., 1.), s * over, over);
+  vOf = vec4(153. + (own == 6 ? 6. : mod(float(own) + part, 6.)), fract((float(own) + 1.) * .618 + part * .37), 0., 31. * fract(aKind.y * .618 + float(k) * .37));
+  p = (root + p) * grown;
+  vOn = p; vAt = at + p; vFace = face;
+  // the stroke that lies along it, as it is seen from here
+  vec3 q = at + root + y * tall * .6;
+  vec2 to = vec2(dot(y, uRight), dot(y, uUp)) - vec2(dot(q, uRight), dot(q, uUp)) * dot(y, uFwd) / max(dot(q, uFwd), .1);
+  float steep = abs(to.y) / max(abs(to.x), 1e-5);
+  vOf.z = steep < .4 ? 1. : steep > 3.7 ? 4. : to.x * to.y > 0. ? 2. : 3.;
+  z = dot(vAt, uFwd);
+  gl_Position = vec4(dot(vAt, uRight) / uFov.x, dot(vAt, uUp) / uFov.y, z - .24, z);
+}`;
+// What one sees in a crystal, as far as it goes by the crystal alone: how milky it is where this looks into it, and how much there is there of its own light,
+// most of it low down. (The rest is worked out where it is lit: gem() in SCENE)
+const GEM_LOOK = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp sampler3D;
+uniform sampler3D uNoise;
+uniform float uPix;
+uniform vec3 uRoot, uFrom;
+uniform vec4 uGate;                    // seen through a door: none is drawn on this side of that plane
+in vec3 vAt, vOn, vFace, vEdge;
+in vec4 vOf;
+layout(location = 0) out vec4 oFace;   // which way it faces, folded into two numbers, how far up its piece it is, and its stroke
+layout(location = 1) out vec4 oCoat;   // how milky it is, how much of its own light there is, (the roots of them) and which side of it this is
+float n3(vec3 p) { vec3 i = floor(p), f = p - i; f *= f * (3. - 2. * f); return textureLod(uNoise, (i + f + .5) / 32., 0.).r; }
+float fine(float F, float lambda) { return 1. - smoothstep(lambda, 2.5 * lambda, F); }
+void main() {
+  if (uGate != vec4(0.) && dot(uGate.xyz, uRoot - uFrom + vAt) < uGate.w) discard;
+  float t = length(vAt), px = t * uPix, own = vOf.y, along = vEdge.x;
+  vec3 rd = vAt / t, n = normalize(vFace);
+  if (dot(n, rd) > 0.) n = -n;
+  // veils in it, that lie deeper than its side
+  vec3 r = refract(rd, n, .72), p = vOn + vOf.w;
+  float veil = smoothstep(.42, .74, mix(.5, n3((p + r * 1.5) * 1.3), fine(px, .5)) * .65 + mix(.5, n3((p + r * .7) * 3.7), fine(px, .2)) * .35);
+  float milk = clamp(.04 + .8 * own * own + .5 * veil * (1. - .7 * along), 0., 1.), light = (.95 * exp(-along * 2.3) + .15 + .3 * veil) * (.55 + .7 * own);
+  n /= abs(n.x) + abs(n.y) + abs(n.z);
+  oFace = vec4((n.z < 0. ? (1. - abs(n.yx)) * vec2(n.x < 0. ? -1. : 1., n.y < 0. ? -1. : 1.) : n.xy) * .5 + .5, along, floor(vOf.z + .5) / 255.);
+  oCoat = vec4(sqrt(vec3(milk, min(light * .5, 1.), 0.)), floor(vOf.x + .5) / 255.);
+}`;
+
+// A tower of rock is a few blocks that stand together, one rock once and split from top to foot by joints that go two ways: a core in two halves, the one a little higher
+// and mostly with a slab of the hardest bed on it that hangs over; shoulders at its four sides, broken off at the height of the ledge the maps have there, and lower ones
+// between them; and a few blocks that have come down and lie at its foot. It lies in beds, the same all over this world, and each stands out as far as it is hard. On a
+// molten world it is a bundle of basalt columns instead, each about as high as the maps have it there and broken off where it likes. Everything keeps within what the
+// maps hold (scatter()), but for the slab and the tops of some columns, and those draw back before the eye: nobody comes to look out of one from inside.
+// Far off the ledges draw in, two corners of six become one, the fallen blocks and the lowest shoulders sink away (TOWER_LOTS).
+const TOWER_LOTS = [[98, 1, 6], [16, 0, 6], [11, 0, 4], [7, 0, 4], [3, 0, 4]], BASALT_LOTS = [[82, 1, 6], [23, 0, 6], [19, 0, 4], [7, 0, 4], [4, 0, 4]];   // how many blocks, or (1) beds of blocks, and how many corners to each
+// how many metres there are to a sample of the picture where its ledges begin to draw in, and where they are gone; and so for the fallen blocks, the corners, the lowest shoulders and the rest of them
+const TOWER_FINE = [.1, .19, .16, .3, .32, .58, .55, 1.05, 1.3, 2.2];
+const TOWER_BEDS = `
+#define BED 1.55                       // how thick the beds are, about
+float own(float k) { uint h = uint(int(k) + 4096) * 0x9E3779B1U; h = (h ^ h >> 15) * 0x85EBCA6BU; h = (h ^ h >> 13) * 0xC2B2AE35U; return float((h ^ h >> 16) >> 8) / 16777216.; }
+float level(float k) { return BED * (k + .56 * (own(k + 900.) - .5)); }   // how far from the middle of the planet bed k begins
+// and what it is of: one or two in every five are cream, .6 to 1, and hard; the rest red, two or three of them together much alike
+float sort(float k) {
+  float g = floor(k / 5.), at = k - 5. * g - floor(2.99 * own(g + 300.));
+  return at >= 0. && at < 1. + step(.45, own(g + 400.)) ? .7 + .3 * own(k) : .45 * own(700. + floor((k + floor(2. * own(500. + floor(k / 4.)))) / 2.));
+}
+`;
+const TOWER_SHAPE = `#version 300 es
+precision highp float;
+precision highp int;
+layout(location = 0) in vec4 aFoot;    // where it stands, from a point near the eye (uRoot), and how tall it is
+layout(location = 1) in vec4 aKind;    // its radius, its number in scatter(), and how the ground it stands on rises, either way
+uniform vec3 uRoot, uFrom;             // that point, from the middle of the planet and from the eye
+uniform vec3 uFwd, uRight, uUp;
+uniform vec2 uFov;
+uniform float uPix;                    // how wide a sample of the picture is, a metre off
+uniform ivec4 uLot;                    // (TOWER_LOTS); and 1 for basalt
+out vec3 vAt, vOn;                     // from the eye; from its foot
+out vec4 vOf;                          // what the outlines go by; how near to the outside of it this is, 0 to 1; how far from the middle of the planet; how far under the slab
+out vec3 vKind;                        // which stroke lies along it: 1 - 2 / 3 \\\\ 4 |; a number of the block's own; how much of a top this is
+${TOWER_BEDS}
+uint key;
+float lot(int n) {   // (as lot() in the script has it)
+  uint h = (key ^ uint(n + 1) * 0x9E3779B1U) * 0x85EBCA6BU;
+  h = (h ^ h >> 13) * 0xC2B2AE35U;
+  return float((h ^ h >> 16) >> 8) / 16777216.;
+}
+float r, h, stepped, foot, fine, raw = 0.;   // (raw: how much its edges are broken, bed by bed)
+vec3 worn;
+// what the weather has left of it, as scatter() has it: how far out it goes that way, as a share of its radius; and at so much of its height
+float cut(float a) { return 1. / (1.17 + .11 * sin(a * 3. + worn.x) + .06 * sin(a * 5. + worn.y)); }
+float undone(float s) { return .5 - sin(asin(1. - 2. * clamp(s, 0., 1.)) / 3.); }   // (of smoothstep)
+float girth(float f) { return max(f < stepped ? 1. - .16 * undone(f / stepped) : 0., .86 - .34 * undone(f / .95)); }
+float peak(vec2 q) {   // (a pointed one: how high it is there)
+  float d = length(q) / cut(atan(q.y, q.x)), v = d < 1. ? pow(1. - d, 1.15) : 0., a = worn.x + 1.7 + fract(aKind.y * .4311) * 2.4;
+  v = max(v, (.66 + .16 * fract(aKind.y * .3247)) * (1. - length(q - .3 * vec2(cos(worn.x), sin(worn.x))) / .5));
+  return max(v, (.4 + .18 * fract(aKind.y * .2911)) * (1. - length(q - .5 * vec2(cos(a), sin(a))) / .42));
+}
+// one of its blocks: its middle and half its width either way, as shares of the radius; how it is turned; from where to where it goes up, m; how much narrower it is at its top; how that
+// slopes; how far it may stand out past what the maps hold, m; how it lies, if it has fallen
+struct Block { vec2 at, wide; float turn, low, high, taper; vec2 slope; float out_, lies; vec2 from; };   // (from: where it leans, on the block next to it: it grows narrower toward that)
+float away;                // how far it has drawn together into its core, on the skyline
+float line_, gap, thick;   // where the joint through its core goes, and how wide it is open; how thick the slab is, and 0 if it is gone
+bool both;                 // whether that lies on both halves
+Block block(int i) {
+  Block b = Block(vec2(0.), vec2(.3), 0., -1.5, h, 0., vec2(0.), 0., 0., vec2(9.));
+  float u = lot(i * 5), v = lot(i * 5 + 1), w = lot(i * 5 + 2), x = lot(i * 5 + 3);
+  if (uLot.w == 1) {
+    if (i < 19) {
+      // in rings round the first, which is the highest and not quite in the middle: the six next to it, and the twelve round those
+      float a = float(i < 7 ? i - 1 : i - 7) * (i < 7 ? 1.047198 : .5235988) + worn.z, far = i == 0 ? 0. : i < 7 ? 1. : (i & 1) == 1 ? 2. : 1.7320508, size = .27 + .08 * lot(90);
+      b.at = size * (far * vec2(cos(a), sin(a)) + .62 * (vec2(lot(91), lot(92)) - .5)); b.wide = vec2(size * (.585 + .03 * u)); b.turn = worn.z + .5235988;
+      b.high = h * clamp(i == 0 ? .9 + .08 * v : (peak(b.at * .9) + .02) * (x < .16 ? .55 : .84 + .36 * v), .04, .94); b.out_ = .35;
+      b.slope = (vec2(w, u) - .5) * 1.1 - (i == 0 ? vec2(0.) : normalize(b.at) * (.2 + .9 * lot(120 + i)));   // (broken off aslant, and down toward the outside)
+      if (i > 6) b.high *= 1. - smoothstep(${TOWER_FINE[6]}, ${TOWER_FINE[7]}, fine); else if (i > 3) b.high *= 1. - away;
+      if (i < 4) b.wide *= 1. + .5 * away;
+      return b;
     }
-    // (some of its light stays on the ground it stands in)
-    foot.set(at, [its ? (sum[0] + stands * here) / (all + here) : H[at], [1, 2, 3, 4].map(c => sum[c] / all), its ? [5, 6, 7].map(c => lerp(sum[c] / all, C[at * 4 + c - 5], .3)).concat(34) : [...C.subarray(at * 4, at * 4 + 4)], its ? M[best[1]] : M[at]]);
+    i += 11 - 19;
   }
-  return { f, foot, box: [from(u, -wide), from(v, -wide), from(u, wide), from(v, wide)] };
-}
-// sends the maps as they are to be seen now, a square of them round each of these, in eights so that the coarser copies can go too
-function gemsSent(list) {
-  const p = planet;
-  for (const s of list) {
-    const { f, box } = s.foot, i0 = box[0] >> 3 << 3, j0 = box[1] >> 3 << 3, w = (box[2] + 8 >> 3 << 3) - i0, h = (box[3] + 8 >> 3 << 3) - j0, face = gl.TEXTURE_CUBE_MAP_POSITIVE_X + f, inIt = [];
-    for (const q of gems.near) if (q.foot.f === f && q.foot.box[0] < i0 + w && q.foot.box[2] >= i0 && q.foot.box[1] < j0 + h && q.foot.box[3] >= j0) inIt.push(q.foot.foot);
-    [[0, 1, p.height, 0], [1, 4, p.normal, 1], [2, 4, p.albedo, 2], [11, 1, p.mat, 3]].forEach(([unit, n, faces, what]) => {
-      let at = new faces[f].constructor(w * h * n), W = w, T = h;
-      for (let y = 0; y < h; y++) at.set(faces[f].subarray(((j0 + y) * SIDE + i0) * n, ((j0 + y) * SIDE + i0 + w) * n), y * w * n);
-      for (const foot of inIt) for (const [k, q] of foot) { const x = k % SIDE - i0, y = (k / SIDE | 0) - j0; if (x >= 0 && y >= 0 && x < w && y < h) if (n > 1) at.set(q[what], (y * w + x) * 4); else at[y * w + x] = q[what]; }
-      gl.activeTexture(gl.TEXTURE0 + unit);
-      for (let l = 0; l < (n > 1 ? 4 : 1); l++) {
-        gl.texSubImage2D(face, l, i0 >> l, j0 >> l, W, T, n > 1 ? gl.RGBA : gl.RED, unit ? gl.UNSIGNED_BYTE : gl.FLOAT, at);
-        if (n > 1) { const half = new Uint8Array(W * T); for (let j = 0; j < T >> 1; j++) for (let i = 0; i < W >> 1; i++) for (let c = 0; c < 4; c++) { const k = (2 * j * W + 2 * i) * 4 + c; half[(j * (W >> 1) + i) * 4 + c] = (at[k] + at[k + 4] + at[k + W * 4] + at[k + W * 4 + 4] + 2) >> 2; } at = half; W >>= 1; T >>= 1; }
-      }
-    });
+  if (i < 2) {
+    // the core: its higher half and the lower
+    float side = i == 0 ? -1. : 1., far = .45;
+    b.at = vec2((side * far + line_ + side * gap) * .5, (u - .5) * .1); b.wide = vec2((far - side * line_ - gap) * .5, (.33 + .08 * lot(90)) * (.84 + .16 * v)); b.turn = (w - .5) * .2;
+    b.high = i == 0 ? h - max(thick, 0.) : both ? h - thick : h * (x < .35 ? .7 + .3 * v : .895); b.taper = .1 + .16 * w; b.slope = thick > 0. && (i == 0 || both) ? vec2(0.) : vec2(side * -.25, 0.) + (vec2(u, v) - .5) * .8; b.out_ = .1;
+    if (gap > .1) { b.taper = -.12; b.wide.y *= 1.12; } else if (both || lot(94) < .75) b.from = vec2(line_ + side * gap * .5, 0.);
+    b.wide *= 1. + .16 * away; b.taper = mix(b.taper, .2, away);
+    if (thick < 0. && i == 0) b.high = h * .9;
+  } else if (i == 2 && thick < 0.) {
+    // (where the slab is gone, what is left of the bed under it: a crest)
+    b.at = vec2(-.24 + .12 * u, (v - .5) * .24); b.wide = vec2(.15 + .07 * w, .17 + .12 * x); b.turn = (u - .5) * .9;
+    b.low = h * .82; b.taper = .25 + .25 * v; b.slope = (vec2(w, x) - .5) * 1.4;
+  } else if (i == 2) {
+    // and the slab on it, over the one half or over both
+    float over = both ? .54 : line_ + .1 + .1 * u;
+    b.at = vec2((over - .56) * .5, (v - .5) * .12); b.wide = vec2((over + .56) * .5, .44 + .08 * w); b.turn = (x - .5) * .4;
+    b.low = h - thick - .05; b.taper = .06; b.slope = (vec2(u, w) - .5) * .16; b.out_ = .16 * r;
+  } else if (i < 7) {
+    // the four shoulders
+    vec2 way = i == 3 ? vec2(1., 0.) : i == 4 ? vec2(-1., 0.) : i == 5 ? vec2(0., 1.) : vec2(0., -1.);
+    float deep = .16 + .06 * u, wide = .24 + .13 * v, from = i < 5 ? .33 : .29;
+    b.at = way * (from + deep) + way.yx * (w - .5) * .26; b.wide = i < 5 ? vec2(deep, wide) : vec2(wide, deep); b.turn = (x - .5) * .3;
+    b.high = stepped * h * (lot(100 + i) < .25 ? .35 + .3 * u : .8 + .24 * lot(110 + i)) * (1. - away); b.taper = .1 + .22 * v; b.slope = way * -.4 + (vec2(u, x) - .5) * .7; b.from = way * from * .9;
+  } else if (i < 11) {
+    // and the lower ones between them
+    vec2 way = vec2((i & 1) == 0 ? 1. : -1., i < 9 ? 1. : -1.);
+    b.at = way * vec2(.44 + .12 * u, .39 + .12 * v); b.wide = vec2(.15 + .09 * v, .14 + .09 * w); b.turn = (x - .5) * .9;
+    b.high = stepped * h * (.14 + .5 * w * w) * (1. - smoothstep(${TOWER_FINE[6]}, ${TOWER_FINE[7]}, fine)); b.taper = .1 + .3 * u; b.slope = (vec2(u, v) - .5);
+  } else {
+    // what has come down, and lies there if the ground is not too steep for that
+    float a = 6.283 * u, big = (.05 + .16 * v * v * v) * (1. - smoothstep(${TOWER_FINE[2]}, ${TOWER_FINE[3]}, fine)) * (1. - smoothstep(.22, .45, length(aKind.zw)));
+    if (big < .02) { b.high = 0.; return b; }
+    b.at = vec2(cos(a), sin(a)) * cut(uLot.w == 1 ? a : a + 1.5707963 - worn.y) * (.95 + .22 * w); b.wide = big * vec2(1., .55 + .4 * x); b.turn = 6.283 * x;
+    b.low = -.4 * big * r - .3; b.high = big * r * (.7 + .8 * w); b.taper = .2 * u; b.lies = (w - .5) * 1.6; b.out_ = 9.;
   }
+  return b;
 }
-// which of them are near by, and their cones out of the maps
-function gemsRound() {
-  const G = gems, p = planet;
-  if (p.K.props[0].mat !== CRYSTAL || mode === 'title' || mode === 'loading' || !p.spikes) { if (G.of !== p.spikes) G.near = []; return; }
-  if (G.of !== p.spikes || G.made !== madeAt) { Object.assign(G, { of: p.spikes, made: madeAt, at: null, near: [] }); for (const s of p.spikes) s.gem = null; }
-  if (G.at && len(sub(cam.pos, G.at)) < 2.5) return;
-  G.at = cam.pos.slice();
-  const reach = lerp(GEMS, GEMS_FAR, view.more), out = reach + 6, was = new Set(G.near), here = [];
-  p.spikes.forEach((s, i) => { const x = s.pos[0] - cam.pos[0], y = s.pos[1] - cam.pos[1], z = s.pos[2] - cam.pos[2], d2 = x * x + y * y + z * z; if ((d2 < reach * reach || d2 < out * out && was.has(s)) && matAt(norm(s.pos)) === CRYSTAL) { s.far = d2; s.no = i; here.push(s); } });
-  // (four new ones to a frame, the nearest first: thirty at once, where you land, would hold it up)
-  let room = 4;
-  const now = here.sort((a, b) => a.far - b.far).filter(s => was.has(s) || room-- > 0), set = new Set(now), fresh = now.filter(s => !was.has(s));
-  for (const s of fresh) if (!s.gem) { s.gem = gemOf(s, s.no); s.foot = footOfGem(s); }
-  if (now.length < here.length) G.at = null;
-  const back = G.near.filter(s => !set.has(s));
-  G.near = now;
-  gemsSent([...back, ...fresh]);
+Block its;
+float less, gLow, gHigh;   // by how much its top is drawn in to where the rock ends at that height; and how far out that is, at its foot and at its top
+float skin = 1.;     // of the corner asked for: how near to the outside of the rock it is
+mat2 turned;
+vec2 X_, Z_, lean;   // the way its joints go, and how far it leans
+float fan;           // how much its columns come together toward the top
+// a place of it, from the way it lies to how that is in the maps' own ways
+vec3 put(vec2 p, float y) {
+  vec3 P = vec3(p.x, y, p.y);
+  if (its.lies != 0.) {
+    vec2 way = turned[0], o = vec2(dot(p - its.at * r, way), y), s = vec2(cos(its.lies), sin(its.lies)), t = vec2(o.x * s.x - o.y * s.y, o.x * s.y + o.y * s.x);
+    P = vec3(p.x + way.x * (t.x - o.x), t.y, p.y + way.y * (t.x - o.x));
+  }
+  if (uLot.w == 0) P.xz = X_ * P.x + Z_ * P.z;
+  if (its.lies == 0.) P.xz += lean * P.y; else P.y += dot(P.xz, aKind.zw);
+  return P;
 }
-// A foot of the sleeper has come down at d (stampIn()): what it trod on is gone, and as the maps have been sent again round it, as far as this,
-// the cones of the rest have to come out of them again
-function gemsTrod(d, wide) {
-  const G = gems, hit = G.of === planet.spikes ? G.near.filter(s => gapTo(norm(s.pos), d) < wide + 3 * s.r) : [];
-  if (!hit.length) return;
-  G.near = G.near.filter(s => matAt(norm(s.pos)) === CRYSTAL);
-  const left = hit.filter(s => G.near.includes(s));
-  for (const s of left) s.foot = footOfGem(s);
-  gemsSent(left);
+// corner c of it at height y, in bed k, standing out so far
+vec3 spot(int c, float y, float out_, bool top, float k) {
+  int M = uLot.z;
+  c = c % M;
+  vec2 q;
+  if (uLot.w == 1) {
+    // (six corners, and far off four: two and two of them draw together)
+    float m = M == 6 ? smoothstep(${TOWER_FINE[4]}, ${TOWER_FINE[5]}, fine) : 1., b = M == 6 ? mix(float(c), c < 2 ? .5 : c == 2 ? 2. : c < 5 ? 3.5 : 5., m) : .5 + 1.5 * float(c);
+    q = vec2(cos(b * 1.047198), sin(b * 1.047198)) * (1. + .06 * m);
+  } else if (M == 6) {
+    // (two of its corners are broken off)
+    float m = 1. - smoothstep(${TOWER_FINE[4]}, ${TOWER_FINE[5]}, fine), a = m * (.3 + .6 * fract(its.turn * 7.7 + .3)), b = m * (.3 + .6 * fract(its.turn * 5.3 + .6));
+    q = c == 0 ? vec2(-1., -1. + a) : c == 1 ? vec2(-1. + b, -1.) : c == 2 ? vec2(1., -1.) : c == 3 ? vec2(1., 1. - b) : c == 4 ? vec2(1. - a, 1.) : vec2(-1., 1.);
+    float own1 = own(float(c) + 13. * its.turn * 7. + 60.), own2 = own(float(c) * 3. + 31. * k + 90.);
+    q *= 1. - m * .22 * own1; out_ += (own2 - .5) * .34 * raw;
+  } else q = c == 0 ? vec2(-1.) : c == 1 ? vec2(1., -1.) : c == 2 ? vec2(1.) : vec2(-1., 1.);
+  vec2 d = turned * (q * its.wide), p = its.at + d, p1 = p;
+  if (its.lies == 0.) {
+    // (no further out at its foot than the rock the maps hold; and its top is the same figure, only smaller, so that its sides are flat)
+    float a = uLot.w == 1 ? atan(p.y, p.x) : atan(dot(p, vec2(X_.y, Z_.y)), dot(p, vec2(X_.x, Z_.x))), most = cut(a);
+    p *= min(1., (most * gLow + its.out_ / r) / length(p));
+    vec2 from = its.from.x > 8. ? its.at : its.from;
+    p1 = (from + (p - from) * (1. - its.taper)) * less;
+    skin = mix(length(p) / gLow, length(p1) / gHigh, clamp((y - its.low) / (its.high - its.low), 0., 1.)) / most;
+  }
+  p = mix(p, p1, clamp((y - its.low) / (its.high - its.low), 0., 1.));
+  p = p * r + normalize(d) * out_;
+  if (top) y += dot(p - its.at * r, its.slope);
+  return put(p, y);
 }
-// the scene is told of the nearest of them, for the shadows they cast
-function gemsDrawn(u) {
-  const rods = gems.near.flatMap((s, i) => s.gem.slice(0, i < 4 ? 2 : 1)).slice(0, 12), at = new Float32Array(96);
-  rods.forEach((q, i) => at.set([...q.root, q.long, ...q.y, q.wide * .92], i * 8));
-  gl.uniform1i(u.uGems, rods.length); gl.uniform4fv(u.uGem, at);
-}
-function layGems() {
-  const p = planet;
-  if (!gems.near.length || gems.of !== p.spikes) return;
-  const coat = linear(hex(p.K.props[0].col)), dark = 1 - smooth(-.25, .25, dot(norm(cam.pos), sunDir()));
-  for (const s of gems.near) {
-    const v = sub(s.pos, cam.pos), far = len(v), up = norm(s.pos);
-    if (dot(v, cam.fwd) < -s.h - 3) continue;
-    if (s.see === undefined || time > s.see || s.see > time + 4) { s.see = time + 1.5 + Math.random(); s.sun = sunOn(up, 3); if (s.lit === undefined) s.lit = s.sun; }
-    s.lit += (s.sun - s.lit) * .06;
-    for (const q of s.gem) {
-      if (far > q.see) continue;
-      const a = sub(q.root, cam.pos), along = clamp(-dot(a, q.y), 0, q.long), off = len(add(a, mul(q.y, along)));
-      if (off < q.wide + .3) continue;   // (the eye is in it)
-      piece(a, q.wide, add(a, mul(q.y, q.long)), q.wide * .92, coat, q.part, s.lit, .02 + .3 * dark, CRYSTAL, up, dot(up, v), 20 + q.turn);
+void main() {
+  gl_Position = vec4(2., 2., 2., 1.);
+  h = aFoot.w; r = aKind.x;
+  float no = aKind.y;
+  key = uint(no + .5) * 977U + 29U;
+  vec3 up = normalize(uRoot + aFoot.xyz), at = uFrom + aFoot.xyz, mid = at + up * h * .5;
+  // (not one that is out of the picture)
+  float round_ = length(vec2(h * .55, r * 1.25)), z = dot(mid, uFwd);
+  if (z < -round_ || abs(dot(mid, uRight)) > max(z, 0.) * uFov.x + round_ * sqrt(1. + uFov.x * uFov.x) || abs(dot(mid, uUp)) > max(z, 0.) * uFov.y + round_ * sqrt(1. + uFov.y * uFov.y)) return;
+  float px = length(at + up * h * .4) * uPix, grown = smoothstep(${STONE_LEAST}, 4., h / px);
+  if (grown <= 0.) return;
+  fine = px * 3.6 / r * exp2(.5 * fract(no * .618) - .25);
+  worn = 6.283 * fract(no * vec3(.6180339, .7548777, .5698403)); stepped = .42 + .3 * fract(no * .4311); foot = length(uRoot + aFoot.xyz);
+  float phi = 1.5707963 - worn.y;
+  X_ = vec2(cos(phi), sin(phi)); Z_ = vec2(-X_.y, X_.x);
+  lean = (vec2(lot(88), lot(89)) - .5) * (uLot.w == 1 ? .11 : .05); fan = uLot.w == 1 ? .1 + .36 * lot(87) : 0.;
+  // (a slender one has mostly lost its slab; and in some that lies on both halves like a lintel, and one looks through under it)
+  bool slab = uLot.w == 0 && lot(98) < mix(.86, .3, smoothstep(3.4, 5., h / r));
+  both = slab && lot(95) < .45 && h < 15.; thick = slab ? clamp(h * .1, .9, 1.9) : uLot.w == 0 ? -1. : 0.;
+  line_ = (lot(96) - .5) * .26; gap = both && lot(99) < .2 ? .15 : .01 + .025 * lot(97);
+  // which block of it this is, and which of that one's beds: the core has the most. (The outer ones first: they hide most of the others)
+  int M = uLot.z, tri = gl_VertexID / 3, corner = gl_VertexID % 3, each = uLot.y == 1 ? 4 : 3, slot = uLot.x - 1 - tri / (each * M), c = tri / each % M, which = tri % each, i = slot, j = 0, most = 1;
+  if (uLot.y == 1) {
+    int k = uLot.w == 1 ? 42 : 29;
+    if (uLot.w == 1) { if (slot < k) { most = 6; i = slot / 6; j = slot % 6; } else if (slot < 78) { most = 3; i = 7 + (slot - k) / 3; j = (slot - k) % 3; } else i = slot - 59; }
+    else if (slot < 26) { most = 13; i = slot / 13; j = slot % 13; }
+    else if (slot < k) { most = 3; i = 2; j = slot - 26; }
+    else if (slot < 69) { most = 10; i = 3 + (slot - k) / 10; j = (slot - k) % 10; }
+    else if (slot < 93) { most = 6; i = 7 + (slot - 69) / 6; j = (slot - 69) % 6; }
+    else i = slot - 82;
+  }
+  if (slot < 0) { if (uLot.y == 1) return; i = 2; which = 3; c = tri % M; }   // (the underside of the slab, by itself)
+  away = smoothstep(${TOWER_FINE[8]}, ${TOWER_FINE[9]}, fine);
+  its = block(i);
+  // which of its beds this is (many a one is above where this block ends)
+  float ledge = 1. - smoothstep(${TOWER_FINE[0]}, ${TOWER_FINE[1]}, fine), k = 0., one = 0., two = 0.;
+  bool beds = uLot.y == 1 && its.lies == 0.;
+  if (!beds && j > 0) return;
+  if (beds) {
+    if (uLot.w == 1) { if (j >= 2 + int((its.high + 1.) / 2.4)) return; k = float(j); }
+    else { k = floor((foot + max(its.low, -1.5)) / BED - .3) + float(j); if (j > 0 && its.high - (level(k) - foot) < .55) return; }
+  }
+  // Nobody is to look out of a stone. The eye, from its foot: what stands out past what the maps hold draws back before it, a column it would be in is no higher than it is, and what has fallen
+  // down lies low before it.
+  vec3 ax = normalize(cross(up, abs(up.y) < .9 ? vec3(0., 1., 0.) : vec3(1., 0., 0.))), az = cross(up, ax), eye = -vec3(dot(at, ax), dot(at, up), dot(at, az));
+  vec2 mid2 = r * (uLot.w == 1 ? its.at : X_ * its.at.x + Z_ * its.at.y);
+  if (its.lies == 0.) {
+    if (its.low < 0.) its.low = min(its.low, dot(mid2, aKind.zw) - length(aKind.zw) * r * max(its.wide.x, its.wide.y) * 1.3 - 1.);   // (it goes down into the ground on the low side, too)
+    eye.xz -= lean * eye.y;
+    if (length(eye.xz) < 1.3 * r + 2.) {
+      float off = length(eye.xz) - r * cut(atan(eye.z, eye.x)) * (uLot.w == 1 ? 1. : girth(clamp(eye.y / h, 0., 1.)));
+      its.out_ = min(its.out_, max(off - .35, 0.) + 1.5 * max(max(its.low - eye.y, eye.y - its.high), 0.));
+      if (uLot.w == 1 && eye.y < its.high + .5) its.high = mix(max(eye.y - .5, 0.), its.high, smoothstep(.1, .3, length(eye.xz - mid2) - r * its.wide.x));
+    }
+  } else {
+    float tall = its.high * cos(its.lies) + r * its.wide.x * abs(sin(its.lies)), clear = max(eye.y - dot(mid2, aKind.zw) - .45, .05) + 2. * max(length(eye.xz - mid2) - 1.2 * r * its.wide.x - .4, 0.), f = min(1., clear / max(tall, .01));
+    its.wide *= f; its.low *= f; its.high *= f;
+  }
+  if (its.high - max(its.low, 0.) < .02) return;
+  gLow = uLot.w == 1 ? 1. : girth(max(its.low, 0.) / h); gHigh = uLot.w == 1 ? 1. : girth(its.high / h);
+  less = uLot.w == 1 ? 1. - fan * its.high / h : min(1., (gHigh + its.out_ / r) / ((length(its.at) + .8 * length(its.wide)) / .84));
+  turned = mat2(cos(its.turn), sin(its.turn), -sin(its.turn), cos(its.turn));
+  // where this bed begins and ends, and how far it and the next stand out
+  float low = its.low, high = its.high;
+  bool last = true;
+  if (beds) {
+    if (uLot.w == 1) {
+      // (basalt has joints across instead, each column its own, and what is over one is a little off what is under it)
+      int n = min(2 + int((high + 1.) / 2.4), most);
+      if (j >= n) return;
+      float s = (high + 1.) / float(n);
+      last = j == n - 1;
+      low = j == 0 ? its.low : -1. + s * (float(j) + .5 * (own(k + 7. * float(i)) - .5)); if (!last) high = -1. + s * (float(j + 1) + .5 * (own(k + 1. + 7. * float(i)) - .5));
+      one = (own(k + 31. + 7. * float(i)) - .5) * .14 * ledge; two = (own(k + 32. + 7. * float(i)) - .5) * .14 * ledge;
+    } else {
+      float b = level(k + 1.) - foot;
+      low = j == 0 ? low : max(level(k) - foot, low); last = high - b < .55 || j == most - 1; high = last ? high : max(b, low);
+      raw = ledge; one = ((sort(k) - .5) * .2 + (own(k) - .5) * .16) * ledge; two = ((sort(k + 1.) - .5) * .2 + (own(k + 1.) - .5) * .16) * ledge;
     }
   }
-}
+  // This corner of it. A wall is two triangles, and on it lies the ledge to the next bed, two more, or its top; and what hangs over has an underside
+  bool under = last && which == 3, hangs = !last && two > one, mid_ = last && which > 1 && corner == 2;
+  if (under && its.low < -.1 && its.lies == 0.) return;
+  float y = under ? low : high, out_ = one, bed = k;
+  int from = c;
+  if (which == 0) { if (corner == 1) from++; if (corner < 2) y = low; }
+  else if (which == 1) { if (corner < 2) from++; if (corner == 1) y = low; }
+  else {
+    if (corner == 1) from++;
+    else if (!last && (corner == 2 || which == 3)) { out_ = two; bed = k + 1.; if (corner == 0) from++; }
+  }
+  vec3 P = mid_ ? put(its.at * r * less, y) : spot(from, y, out_, last && !under && (which > 1 || y == high), bed);
+  float top = which < 2 ? 0. : under || hangs ? -1. : 1.;
+  if (mid_) skin = .4;
+  // (which of its beds this is goes by how high it lies, and is said in TOWER_LOOK)
+  vOf = vec4(float(103 + i % 8 * 6) + (uLot.w == 1 ? mod(k + (top > 0. ? 1. : 0.), 6.) : 0.), its.lies == 0. ? skin : 1., foot + P.y, slab && (i == 0 || i == 1 && both) ? h - thick - P.y : 9.);
+  P *= grown;
+  vOn = P;
+  vAt = at + ax * P.x + up * P.y + az * P.z;
+  // the stroke that lies down it, as it is seen from here
+  vec3 q = at + up * h * .5;
+  vec2 to = vec2(dot(up, uRight), dot(up, uUp)) - vec2(dot(q, uRight), dot(q, uUp)) * dot(up, uFwd) / max(dot(q, uFwd), .1);
+  float steep = abs(to.y) / max(abs(to.x), 1e-5);
+  vKind = vec3(top != 0. ? 1. : steep < .4 ? 1. : steep > 3.7 ? 4. : to.x * to.y > 0. ? 2. : 3., lot(i * 5 + 4), top);
+  z = dot(vAt, uFwd);
+  gl_Position = vec4(dot(vAt, uRight) / uFov.x, dot(vAt, uUp) / uFov.y, z - .24, z);
+}`;
+const TOWER_LOOK = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp sampler3D;
+uniform sampler3D uNoise;
+uniform float uPix;
+uniform vec3 uRoot, uFrom;
+uniform ivec4 uLot;
+uniform vec4 uGate;                    // seen through a door: none is drawn on this side of that plane
+in vec3 vAt, vOn, vKind;
+in vec4 vOf;
+layout(location = 0) out vec4 oFace;   // which way it faces, folded into two numbers, how likely a stroke is there, and which
+layout(location = 1) out vec4 oCoat;   // its colour (the root of it), and which block and bed it is
+${TOWER_BEDS}
+float n3(vec3 p) { vec3 i = floor(p), f = p - i; f *= f * (3. - 2. * f); return textureLod(uNoise, (i + f + .5) / 32., 0.).r; }
+float fine(float F, float lambda) { return 1. - smoothstep(lambda, 2.5 * lambda, F); }
+float on(float d, float w, float px) { return 1. - smoothstep(w - px, w + px, d); }
+void main() {
+  if (uGate != vec4(0.) && dot(uGate.xyz, uRoot - uFrom + vAt) < uGate.w) discard;
+  float t = length(vAt), px = t * uPix, F = px * 4., z = vOf.z, top = vKind.z, part = vOf.x;
+  vec3 rd = vAt / t, up = normalize(uRoot - uFrom + vAt), n = normalize(cross(dFdx(vAt), dFdy(vAt))), q = vOn + vKind.y * 17., n0 = vec3(0., dot(n, up), 0.), alb;   // (n0.y: how level it lies)
+  if (dot(n, rd) > 0.) n = -n;
+  // (in the joints and at the back of its ledges it is dark, and under the slab)
+  float shut = mix(.36, 1., smoothstep(.5, .95, vOf.y)) * mix(.5, 1., smoothstep(0., 1.5, vOf.w));
+  // where water has run down it there are grooves, some cells of the picture from one to the next, whatever that is in metres: in those a stroke may lie, and they are the darker
+  // (one size of them goes over into the next as you come. Each look into the noise is dear, and none is taken that would not be seen)
+  float cell = log2(max(px, .004) * 7.), i = floor(cell), s = exp2(-i), next = smoothstep(.3, .7, cell - i), ink = 0.;
+  if (next < 1.) ink = n3(q * vec3(s, s * .11, s));
+  if (next > 0.) ink = mix(ink, n3(q * vec3(s, s * .11, s) * .5 + 7.3), next);
+  float groove = smoothstep(.5, .68, ink) * (1. - abs(n0.y)), near = fine(F, .5), rough = near > 0. ? n3(q * vec3(1.9, .9, 1.9)) : .5, low = n3(q * vec3(.62, .06, .62) + 3.);
+  if (uLot.w == 1) {
+    // black, paler where ash lies on what is level, rusty in streaks, and each column its own shade; it is cracked across
+    alb = mix(vec3(.046, .040, .040), vec3(.098, .080, .070), vKind.y) * mix(1., .72 + .56 * rough, near);
+    alb = mix(alb, vec3(.125, .072, .045), .45 * smoothstep(.52, .7, low));
+    if (top > 0.) alb = mix(alb, vec3(.19, .17, .16), .6);
+    ink *= .78;   // (it is dark, and has its own lines between the columns: few strokes besides)
+    n = normalize(n + (vec3(rough, low, ink * 1.28) - .5) * .5 * near);
+  } else {
+    // red and cream, bed by bed, each as it was laid down in finer ones; varnish has run down over them, and sand lies on what is level
+    float k = floor(z / BED); k += z < level(k) ? -1. : z >= level(k + 1.) ? 1. : 0.;
+    part += mod(top > 0. ? floor(k + .5 + (z - level(k)) / BED) + 3. : k, 6.);
+    float in1 = z - level(k), out1 = level(k + 1.) - z, h1 = sort(k), some = fine(px, .45), wave = z + .25 * (near > 0. ? n3(q * .45) : .5);
+    vec3 red = vec3(.41, .135, .058), pale = vec3(.56, .345, .185);
+    alb = mix(mix(red, pale, .28) * .95, mix(red * (.74 + .75 * h1), mix(red * 1.15, pale, .45 + .55 * own(k + 20.)), step(.6, h1)), some);
+    alb *= 1. + (.13 * sin(wave * 8.5) + .1 * sin(wave * 21. + 2.)) * near;
+    alb *= .8 + .4 * mix(.5, rough, near);
+    alb *= 1. - .5 * on(min(in1, out1), .06, px) * fine(px, .25);
+    alb *= 1. - .55 * smoothstep(.54, .74, mix(.5, low, fine(F, 2.4))) * (1. - abs(n0.y));
+    if (top > 0.) alb = mix(alb, vec3(.55, .29, .13), .6);
+    // (and close by it is cracked, and has a grain)
+    float hand = fine(F, .24);
+    if (hand > 0.) {
+      vec3 r = vec3(own(k + 40.), 0., own(k + 41.)) - .5;
+      float grain = n3(q * 5.1);
+      alb *= 1. - .55 * smoothstep(.022, .006, abs(fract(dot(vOn, normalize(r + 1e-3)) / (1.6 + 1.4 * own(k + 42.)) + .2 * rough + .05 * grain) - .5)) * smoothstep(.35, .55, low) * hand;
+      alb *= 1. + (grain - .5) * .7 * hand;
+    }
+    n = normalize(n + (vec3(rough, low, ink) - .5) * .55 * near + up * .25 * cos(wave * 8.5) * near);
+  }
+  alb *= shut * (1. - .22 * groove);
+  n /= abs(n.x) + abs(n.y) + abs(n.z);
+  oFace = vec4((n.z < 0. ? (1. - abs(n.yx)) * vec2(n.x < 0. ? -1. : 1., n.y < 0. ? -1. : 1.) : n.xy) * .5 + .5, top != 0. ? .35 : clamp(ink + .3 * (1. - shut), 0., 1.), floor(vKind.x + .5) / 255.);
+  oCoat = vec4(sqrt(min(alb, 1.)), floor(part + .5) / 255.);
+}`;
+
+// What stands upright on this world: its firs, or its crystals, or its towers of rock; never two sorts of them. SORTS says of each how it is drawn: which of its
+// lots one is in (by its numbers in wood.own, which begin at k there, and by how many metres there are to a sample of the picture where it is nearest), what is told
+// to the shader for a lot (uLot) and how many corners one in it has; and, but for the firs, what its numbers are after its height and radius.
+const sortHere = () => planet.K.props[0].mat, uprights = () => (!SORTS[sortHere()] ? [] : planet.trees.length ? planet.trees : planet.spikes);
+// how much the ground one stands on rises, either way, by four places round it
+function liesUnder(s) { const up = norm(s.pos), far = s.r * 1.6 + 1.2; return levelAt(up).map(w => clamp((heightAt(outFrom(up, w, far)) - heightAt(outFrom(up, w, -far))) / (2 * far), -.8, .8)); }
+const SORTS = {
+  [TREE]: {
+    lots: FIR_LOTS.length * FIR_ROWS.length,
+    lotOf(Q, k, px) {
+      const small = Math.log2(px / (FIR_FINE * Q[k + 5])) + .5 * (Q[k + 2] * .618 % 1) - .29, n = clamp(Math.floor(Q[k] / 1.25), 4, FIR_ROWS[FIR_ROWS.length - 1]);
+      return clamp(Math.floor(small + FIR_HASTE * Math.max(small - 3, 0)), 0, FIR_LOTS.length - 1) * FIR_ROWS.length + FIR_ROWS.findIndex(q => n <= q);
+    },
+    laid(k) { const rows = FIR_ROWS.length, [a, b, c] = FIR_LOTS[k / rows | 0], limbs = FIR_LIMBS[k % rows]; return { lot: [a, b, c, limbs], size: 3 * (FIR_BUTT + Math.ceil(FIR_ROWS[k % rows] / 2 ** c) * Math.ceil(limbs / 2 ** b) * 2 * (32 >> a)) }; },
+  },
+  [CRYSTAL]: {
+    lots: GEM_LOTS.length,
+    lotOf(Q, k, px) { const fine = px * 2 ** (.5 * (Q[k + 2] * .618 % 1) - .26); return fine < GEM_FINE[1] ? 0 : fine < GEM_FINE[3] ? 1 : 2; },
+    laid(k) { const [pieces, sides] = GEM_LOTS[k]; return { lot: [pieces, sides, 0, 0], size: 9 * pieces * sides }; },
+    own: (s, i) => [i, ...liesUnder(s)],
+  },
+  [SPIRE]: {
+    lots: TOWER_LOTS.length,
+    lotOf(Q, k, px) { const fine = px * 3.6 / Q[k + 1] * 2 ** (.5 * (Q[k + 2] * .618 % 1) - .26); return [1, 5, 7, 9].filter(q => fine >= TOWER_FINE[q]).length; },
+    laid(k) { const flat = planet.K.props[0].flat, [blocks, beds, corners] = (flat ? TOWER_LOTS : BASALT_LOTS)[k]; return { lot: [blocks, beds, corners, flat ? 0 : 1], size: (beds ? 12 : 9) * blocks * corners + 3 * corners }; },
+    own: s => [s.no, ...liesUnder(s)],
+  },
+};
+// (one of them has been trodden on, or the ground changed: they are gone through again. One stands as long as the ground at its place is of its sort)
+function standAnew() { wood.of = wood.here.of = wood.there.of = null; }
+
 // lays out all there is to draw this frame, and says how many pieces that is
 function lifeNow() {
   const L = living;
   L.n = town.pools = town.puffs = 0;
   if (mode === 'loading') return 0;
-  gemsRound(); layGems();
   layYonder();
   layTown();
   yonderAir();
@@ -11146,6 +11429,7 @@ function lifeNow() {
   if (me.slide && me.slide.face) laySelf();
   if (kite.spread > .03 && mode === 'walk') layKite();
   if (mode !== 'title') layLines();
+  laySkein();
   if (!L.breed) return L.n;
   L.herds.forEach((H, i) => {
     if (dot(H.mid, cam.pos) < 0 || len(sub(mul(H.mid, planet.R), cam.pos)) > 330) return;
@@ -14119,6 +14403,7 @@ function airRises(p, up, high) {
     const blow = levelAt(up)[0], rise = (bedAt(outFrom(up, blow, 9)) - bedAt(outFrom(up, blow, -9))) / 18, m = matAt(up), warm = m === LAVA ? 1.7 : m === ROCK ? planet.K.veins ? 1.2 : .7 : 0;
     w += clamp(rise * breeze() * .9, -1, 3) * Math.exp(-high / 26) + warm * Math.max(dot(up, sunDir()), 0) * sunShows(p) * smooth(90, 20, high);
   }
+  w = Math.max(w, warmAir(p, up, high)) + offTheirWings(p);
   return w - 1.3 * (rains() ? shower.now : 0);
 }
 // It opens over whoever has been in the air for a moment and holds on
@@ -14231,6 +14516,803 @@ function kiteSounds(s, dt) {
   if (!soundsNow()) { s.snaps = false; return; }
   if (s.snaps) { s.snaps = false; play('kite', .2, { rate: .92 + .12 * Math.random(), hz: 7000 }); s.flapsAt = time + .7; }
   if (kite.open && time > (s.flapsAt || 0)) { s.flapsAt = time + lerp(1.5, .22, kite.flaps) * (.7 + .6 * Math.random()); play('flap', lerp(.07, .34, kite.flaps), { rate: .72 + .2 * Math.random(), hz: 2600 + 3000 * kite.flaps, side: .3 * Math.sin(s.bank) + .2 * (Math.random() - .5) }); }
+}
+
+// ---- the skein
+//
+// Large birds go round the world as the sun does: there is always a line of them where it is evening and another where it is morning, and one goes over
+// the dark side while the moon is up. They have somewhere to go, and they know what you do not: where the air goes up. Glide near them and they close up
+// beside you and keep your pace; and when they lean over and turn there is a hill under them with the sun on it, and whoever turns with them is carried
+// up as they are. From one such place to the next one can go right round the world. Nobody says so.
+//
+// First the air (warmAir()) and what kinds there are; how one of them flies (flies()), and how they keep together (together()); then their road, which goes by the
+// sky's clock alone, so that whoever opens a link sees them where they were (onRoad()); what they do about you, which is yours alone (skeinStep()); and how they
+// look and sound.
+
+// ---- the warm air
+//
+// By day a hill is warm on the side the sun is on, and that air gathers and goes up in a column (airRises()): over the best of them, one to every couple of
+// hundred metres, wide and slow and to 130 m over the top, and over the others narrower and half as high. There is nothing to be seen of it.
+// apart: how far from one to the next at the least, m; wide, core: how far from its middle it still lifts, and how far as strongly as there; lifts: how
+// fast, m/s; tall: how high over the hill; off: how far down the lit side its middle lies when the sun is low
+const HEAT = [{ apart: 190, wide: 52, core: 24, lifts: 4.9, tall: 130, off: 15 }, { apart: 72, wide: 38, core: 17, lifts: 4.4, tall: 64, off: 8 }], heat = { of: null, all: [], roads: [] };
+const landAt = d => Math.max(bedAt(d), planet.sea ? 0 : -1e9);   // (the land or the sea, without what stands on it)
+function* warmHills() {
+  const p = planet, R = p.R, N = 32, where = [], H = new Float32Array(6 * N * N), all = [];
+  Object.assign(heat, { of: p.beacons, all: [], roads: [] });
+  if (!p.atmo || p.quiet) return;
+  for (let f = 0; f < 6; f++) {
+    const A = AXES[f];
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const s = (2 * i + 1) / N - 1, t = (2 * j + 1) / N - 1, d = norm([A[0] + s * A[3] + t * A[6], A[1] + s * A[4] + t * A[7], A[2] + s * A[5] + t * A[8]]); H[where.length] = landAt(d); where.push(d); }
+    yield;
+  }
+  for (let k = 0; k < where.length; k++) {
+    const d = where[k], h = H[k], x = k % N, y = Math.floor(k / N) % N;
+    if (k % 600 === 599) yield;
+    if (p.sea && h < 2 || x && H[k - 1] > h || x < N - 1 && H[k + 1] > h || y && H[k - N] > h || y < N - 1 && H[k + N] > h) continue;
+    // (how far it stands over the ground sixty metres round it; and bare rock is warmer than grass)
+    let stands = h;
+    for (let q = 0, e = levelAt(d)[0]; q < 8; q++) stands -= landAt(outFrom(d, veer(e, d, q * .7854), 60)) / 8;
+    if (stands > 3) all.push({ d, h, good: stands + (matAt(d) === ROCK ? 3 : 0) });
+  }
+  all.sort((a, b) => b.good - a.good);
+  yield;
+  for (const K of HEAT) for (const c of all) {
+    if (c.K || c.good < 8 && K !== HEAT[0] || heat.all.some(o => dot(o.d, c.d) > Math.cos(K.apart / R))) continue;
+    for (let step = 12; step > 3; step /= 2) for (let k = 0, e = levelAt(c.d)[0], at = c.d; k < 8; k++) { const d = outFrom(at, veer(e, at, k * .7854), step), h = landAt(d); if (h > c.h) { c.d = d; c.h = h; } }
+    Object.assign(c, { K, lifts: K.lifts * lerp(.85, 1.1, smooth(5, 18, c.good)) });
+    heat.all.push(c);
+  }
+  // (and their roads, that go from one to the next)
+  if (!SKEINS[p.K.label]) return;
+  for (const road of [() => roadRound(1), () => roadRound(-1), () => (p.moon ? roadByNight() : null)]) { yield; heat.roads.push(road()); }
+}
+// the middle of a column when the sun stands so
+const warmAt = (c, s) => { const day = dot(c.d, s); return day > .98 ? c.d : outFrom(c.d, toward(c.d, add(c.d, s)), c.K.off * smooth(.95, .4, day)); };
+// how warm the land is at d: as the sun stands, and a while after it is gone
+const warmLand = (d, t = skyTime()) => Math.max(smooth(-.04, .1, dot(d, sunDir(t))), smooth(-.04, .1, dot(d, sunDir(t - .06 * planet.dayLen))));
+// how fast the air goes up at p, over the ground at up and so high, m/s. (Close to the land it only creeps along it)
+function warmAir(p, up, high) {
+  if (heat.of !== planet.beacons) for (const it = warmHills(); !it.next().done;);
+  const near = Math.cos((HEAT[0].wide + HEAT[0].off + 3) / planet.R);
+  let w = 0, s = null;
+  for (const c of heat.all) if (c.d[0] * up[0] + c.d[1] * up[1] + c.d[2] * up[2] > near) {
+    const K = c.K, over = len(p) - planet.R - c.h;
+    if (over < K.tall + 8) w = Math.max(w, c.lifts * smooth(K.wide, K.core, gapTo(warmAt(c, s = s || sunDir()), up)) * smooth(K.tall + 8, K.tall - 22, over) * smooth(-45, -12, over));
+  }
+  return w && w * warmLand(up) * smooth(3, 18, high);
+}
+// And off the ends of their wings: that is why such birds fly in a line, each beside the one before it. Whoever has a place among them sinks a third less
+function offTheirWings(p) {
+  if (skein.how === 'road' || len(sub(p, cam.pos)) > 4) return 0;
+  let w = 0;
+  for (const b of skein.birds) w += .3 * smooth(14, 6, len(sub(b.p, p)));
+  return Math.min(w, .5);
+}
+
+// ---- what kinds there are
+//
+// n: how many; long: how many of them in the longer arm of their line; beats: how many times a second; every: from the beginning of one while of work to the next, s, and works how long
+// that is; passes: how long after the one in front, s; steps: how far behind it each keeps and how far to the side, m; wave: how far they rise as they beat and sink as they rest, m.
+// The rest in metres of a bird of size 1. body: how thick it is at the breast, the middle and the rump, and how long; neck: how long, how thick at its root and at the head, and how far it
+// hangs; head, bill, legs: how large (legs: how far they are seen behind the tail); hooked: how far the bill is bent; pouch: what hangs under it; tail: how long and how broad; arm, hand:
+// how long the two parts of a wing are, and chord half how broad it is at the shoulder, the wrist and where its fingers begin; fingers: how many, and how long (or none, and it runs to a
+// point); rest: how the two parts are held as it glides, over level; sweep: how far the ends lie back; strokes: how far it beats, arm and hand; flick: how much quicker it goes up than down.
+// coat: back, wing, the ends of the wings, throat, legs and bill, cheek, crown, and the hind edge of the wings where that is another
+const SKEINS = {
+  // grey, with a long neck before and long legs behind, and a red crown. They call as they go
+  temperate: { n: [8, 11], long: 5, beats: 1.75, every: 8, works: [3.4, 5.2], passes: .13, steps: [4.7, 3.3], wave: .9,
+    size: 1.6, body: [.1, .125, .07, .6], neck: [.54, .062, .034, .06], head: .042, bill: [.12, .013], legs: [.4, .011], tail: [.17, .085], arm: .52, hand: .34, chord: [.16, .155, .125], fingers: [5, .36], rest: [.15, .03], sweep: .1, strokes: [.52, .7], flick: .32,
+    coat: ['#c3cad0', '#b9c2c9', '#2b2f37', '#4a4e55', '#2a2b30', '#f1eee6', '#c8402e'] },
+  // heavy, white, the head drawn in and a great bill laid on the breast. A few slow beats, handed down the line from one to the next, and then a long rest
+  ocean: { n: [7, 9], long: 6, beats: 1.3, every: 9.5, works: [2.9, 3.9], passes: .7, steps: [5.6, 2.4], wave: 1.3,
+    size: 1.55, body: [.16, .185, .1, .56], neck: [.17, .12, .075, -.05], head: .06, bill: [.42, .034], pouch: true, legs: [0, 0], tail: [.1, .1], arm: .68, hand: .42, chord: [.18, .165, .125], fingers: [5, .34], rest: [.1, -.1], sweep: .12, strokes: [.42, .62], flick: .08,
+    coat: ['#f1efe9', '#eeece6', '#26262a', '#f6f1e4', '#e8a24a', '#f4efe2', '#efe6cf', '#2c2c30'] },
+  // white with a flush of rose, small, with a bent bill; quick beats, and never long at one thing
+  overgrown: { n: [9, 11], long: 5, beats: 2.45, every: 5.4, works: [2.2, 3.3], passes: .1, steps: [4.1, 3.4], wave: .7,
+    size: 1.42, body: [.09, .112, .06, .5], neck: [.42, .046, .03, .02], head: .044, bill: [.24, .015], hooked: .5, legs: [.2, .012], tail: [.12, .07], arm: .46, hand: .3, chord: [.145, .14, .105], fingers: [4, .26], rest: [.08, 0], sweep: .14, strokes: [.5, .72], flick: .2,
+    coat: ['#f3ebe6', '#f0dcd6', '#1f1c22', '#f3ebe6', '#d8694a', '#f0d8ce', '#e2886a'] },
+  // white, the hind half of its wings black, bill and legs red. It hardly beats at all, and trusts to the air
+  arid: { n: [7, 10], long: 5, beats: 1.5, every: 12, works: [2, 3.2], passes: .45, steps: [5.4, 4.4], wave: 1.4,
+    size: 1.6, body: [.105, .13, .07, .58], neck: [.46, .06, .036, .05], head: .045, bill: [.2, .016], legs: [.36, .012], tail: [.14, .09], arm: .56, hand: .34, chord: [.17, .165, .14], fingers: [6, .4], rest: [.09, .03], sweep: .06, strokes: [.46, .64], flick: .12,
+    coat: ['#f4f0e6', '#f2eee2', '#1b1a1d', '#f4f0e6', '#c8402c', '#f6f2e8', '#f4f0e6', '#1d1c20'] },
+  // white all over, a neck as long as the rest of it, and wings that sing as they beat, and never stop
+  frozen: { n: [7, 9], long: 5, beats: 1.9, every: 8, works: [9, 9], passes: .16, steps: [4.8, 3.1], wave: .35,
+    size: 1.5, body: [.15, .185, .1, .7], neck: [.76, .066, .04, .02], head: .052, bill: [.09, .024], legs: [0, 0], tail: [.12, .075], arm: .56, hand: .44, chord: [.17, .155, .1], fingers: [0, .3], rest: [.06, -.03], sweep: .2, strokes: [.46, .6], flick: .05,
+    coat: ['#f7fafd', '#f2f7fb', '#e2ebf4', '#f7fafd', '#2a2622', '#f7fafd', '#f7fafd'] },
+  // and over the lava something that is not quite a bird: flat, with no neck to speak of, that goes through the air as a ray goes through the water (layGlider())
+  molten: { n: [7, 9], long: 5, beats: .72, every: 8, works: [9, 9], passes: .3, steps: [5.6, 3.7], wave: .5, ray: true, size: 1.55, flick: 0, strokes: [.34, .5],
+    coat: ['#2b2426', '#362b2c', '#1a1517', '#8a5a44', '#ff7a2a', '#4a3a38', '#2b2426'] },
+};
+
+// ---- how one of them flies
+//
+// It can do only what a wing can: to go aside it has to lean, to go up or faster it has to beat, and it is never slower than it can fly.
+// want: how it would like to go, m/s, up and down too; turns: how fast the way it wants is itself turning, radians a second; most: how far it leans at the most
+const pull_ = () => (planet.K.g || 7) * SLIDE.pull;   // (as whoever hangs under a kite is pulled, so that they lean as far as you do for the same turn)
+function flies(b, want, turns, dt, most = .95) {
+  const G = pull_(), up = b.d, rise = dot(want, up), flat = sub(want, mul(up, rise)), side = cross(b.way, up), a = Math.atan2(dot(flat, side), dot(flat, b.way));
+  const lean = clamp(Math.atan(b.v * (clamp(a * 1.9, -1.3, 1.3) + turns) / G), -most, most), was = b.bank;
+  b.bank += clamp((lean - b.bank) * (1 - Math.exp(-dt * 5.5)), -2.3 * dt, 2.3 * dt);
+  b.rolls = (b.bank - was) / dt;
+  const push = clamp(clamp(len(flat) * Math.max(Math.cos(a), .4), 8.2, 28) - b.v, -2.3 * dt, 2.9 * dt);
+  b.v += push; b.pushes = lerp(b.pushes || 0, push / dt, 1 - Math.exp(-dt * 4));
+  b.rise += clamp(clamp(rise, -14, 4.4) - b.rise, -6 * dt, 5 * dt);
+  b.turns = G * Math.tan(b.bank) / b.v;
+  b.way = veer(b.way, up, b.turns * dt);
+  b.p = add(b.p, add(mul(b.way, b.v * dt), mul(up, b.rise * dt)));
+  b.d = norm(b.p); b.way = toward(b.d, add(b.d, b.way));
+}
+// how the air rises for one of them, looked at some times a second
+function feelsAir(b, dt) {
+  if (time > b.felt || b.felt > time + 1) { b.felt = time + .15 + .1 * b.own[0]; b.airNow = airRises(b.p, b.d, len(b.p) - planet.R - landAt(b.d)); }
+  b.airs = lerp(b.airs, b.airNow, 1 - Math.exp(-dt * 3));
+}
+// how high the ground stands about d, with whatever stands on it
+const crestAt = (d, level = 2) => { const [f, u, v] = cubeUV(d), size = TB << level, n = S / size; return planet.tops[level][f][(clamp(Math.floor((v + .5) / size), 0, n - 1) * n + clamp(Math.floor((u + .5) / size), 0, n - 1)) * 2]; };
+// how high over the datum one has to be who goes that way from d; and by a hill that has got up a good deal higher
+function clears(d, way, room) {
+  const S = sleeper, low = Math.max(crestAt(d), crestAt(outFrom(d, way, 15)), crestAt(outFrom(d, way, 30))) + room;
+  return S && S.pose && dream.on && !S.still && dot(S.pose.d, d) > 0 ? Math.max(low, landAt(S.pose.d) + 118 * smooth(150, 75, gapTo(S.pose.d, d))) : low;
+}
+
+// ---- how they keep together
+//
+// In front goes one, and the others each after the one before it, a little behind and to one side. So whatever the first does runs back along the line: a turn, a
+// rise over warm ground, the beat of the wings. The beat is a while of work and a while of rest, and every one of them begins it a moment after the one in front.
+//
+// how: 'road' far from you, going their way; 'comes' toward you; 'with' you; 'climbs' where the air goes up; 'leaves' it at the top; 'goes' on without you.
+// lead: the place in front, that one of them is in; trail: where it has been, and gone how far that is; side: which side of you they are on; aim: the way they are
+// going; kept: whether they fly as they did beside you; roads: theirs, and on which; you: how you go
+const skein = {
+  of: null, K: null, lot: 0, birds: [], order: [], lead: null, trail: [], gone: 0, side: 1, how: 'road', since: 0, aim: null, waits: null, high: 0, kept: false, change: 0,
+  air: null, bound: null, sounds: 0, sated: 0, round: 1, height: 0, out: 0, thin: 0, parts: 0, leans: 0, turns: 0, weaves: 0, joins: 0, calls: 0, told: 0, met: false, shows: 1, roads: [], on: 0, last: -1e9, at: '',
+  you: { p: [0, 0, 0], d: [0, 1, 0], go: [0, 0, 0], way: [1, 0, 0], v: 0, rise: 0, turns: 0, on: false, high: 0, over: 0, since: 0, steady: 0, lit: 0 },
+};
+// Places beside you: how far ahead of you, how far to the side they are on, and how far over you, m. First the one in front, then those of the arm that is next to
+// you, of whom the last come round behind you to your other side; and those of the arm beyond. The way before you is left free
+const BESIDE = [[30, 8.4, -4.4], [23.2, 8.6, -3.7], [16.6, 8.2, -3.2], [10.6, 7.2, -2.5], [5.2, 5.8, -1.5], [3, -6.2, -2.2], [11.4, -9.6, -3.6]], BEYOND = [[21.5, 15.6, -6.4], [15.6, 19.8, -6.6], [10, 23.8, -6.2], [4, 27, -5.8]];
+const lot_ = n => { const x = Math.sin(n * 127.1 + skein.lot * 311.7) * 43758.5453; return x - Math.floor(x); };
+// the while of work that goes on at t, or went before it: when it began, how long it lasts, and when the next begins
+function workAt(t, K) { let i = Math.floor(t / K.every); const from = i => (i + .45 * lot_(i)) * K.every; if (from(i) > t) i--; return [from(i), lerp(...K.works, lot_(i + .5)), from(i + 1)]; }
+// (they rise a little as they work and sink as they rest: 0 to 1)
+const waves = (t, [from, long, next]) => (t < from + long ? smooth(0, long, t - from) : 1 - smooth(long, next - from, t - from));
+// how many go in the longer arm, that is the one next to you; and the place in the line of the one that is k-th: how far behind the first, how far to its right, how far over it
+const longArm = () => (skein.birds.length > 9 ? 6 : skein.K.long);
+function inLine(k) {
+  const S = skein, [back, aside] = S.K.steps, a = longArm(), far = k > a, m = far ? k - a : k;
+  if (S.kept) { const [x, y, z] = far ? BEYOND[m - 1] : BESIDE[k], o = BESIDE[0]; return [o[0] - x, (y - o[1]) * S.side, z - o[2]]; }   // (as they were beside you)
+  return [back * m + (far ? .8 : 0), aside * m * (far ? 1 : -1) * S.side, .12 * m];
+}
+// where the first of them was when it was so many metres back along its way
+function trailAt(back) {
+  const T = skein.trail, s = skein.gone - Math.max(back, 0);
+  let i = T.length - 1;
+  while (i > 1 && T[i - 1].s > s) i--;
+  const b = T[i], a = T[Math.max(i - 1, 0)], u = b.s > a.s ? clamp((s - a.s) / (b.s - a.s), -3, 1) : 1, w = clamp(u, 0, 1);
+  return { p: mix3(a.p, b.p, u), way: norm(mix3(a.way, b.way, w)), v: lerp(a.v, b.v, w), rise: lerp(a.rise, b.rise, w), turns: lerp(a.turns, b.turns, w) };
+}
+// how you go, as they see it: not every turn of your head
+function sees_(dt) {
+  const Y = skein.you, s = me.slide, up = me.dir, on = mode === 'walk' && kite.open && !!s && !s.on;
+  const go = s ? s.v : mode === 'walk' ? add(me.go, mul(up, me.vr)) : [0, 0, 0], rise = dot(go, up), flat = sub(go, mul(up, rise)), v = len(flat);
+  if (!Y.on && on) Object.assign(Y, { way: v > 1 ? norm(flat) : me.fwd, v, rise, turns: 0, since: time, steady: 0 });
+  Y.way = toward(up, add(up, Y.way));
+  const a = v > 2 ? Math.atan2(dot(flat, cross(Y.way, up)), dot(flat, Y.way)) : 0, w = clamp(a * 1.1, -.62, .62);
+  Y.way = veer(Y.way, up, w * dt); Y.turns = lerp(Y.turns, w, 1 - Math.exp(-dt * 3));
+  Y.v = lerp(Y.v, v, 1 - Math.exp(-dt * 1.8)); Y.rise = lerp(Y.rise, rise, 1 - Math.exp(-dt * 2));
+  Y.steady = on && Math.abs(a) < .5 && !s.drawn ? Y.steady + dt : 0;
+  // (lit: how high the light you are in will carry you)
+  Object.assign(Y, { p: cam.pos, d: up, go, on, high: len(cam.pos) - planet.R, over: me.h - landAt(up), lit: s && s.drawn ? landAt(up) + KITE.tall - 18 : 0 });
+}
+// round the middle of the rising air: which way to go at d so as to come into a circle r wide about C and stay in it, and how fast that turns
+function rounds(d, C, r, v, round) {
+  const out = mul(toward(d, C), -1), m = gapTo(d, C), way = mul(cross(out, d), round), a = Math.atan((m - r) / 11) * (m > r ? 1 : .8);
+  return [norm(sub(mul(way, Math.cos(a)), mul(out, Math.sin(a)))), round * v / Math.max(m, r * .8) * Math.cos(a)];
+}
+// The next place they know of where the air will be going up, for whoever is at d, so high, and goes that way: not far off it, within reach, and where the sun will be a minute
+// and more from now, so that the day does not leave them. (had: where they are bound already, and do not give up for one that is hardly better)
+function nextPlace(d, way, high, nearest_, had = null) {
+  const later = skyTime() + 70, west = norm([-d[2], 0, d[0]]);
+  let best = null, most = .02;
+  for (const [c, h, good] of [...heat.all.map(c => [c.d, c.h, warmLand(c.d, later) * (c.K === HEAT[0] ? 1 : .5)]), ...planet.beacons.map(b => [b.dir, landAt(b.dir), b.got ? 1.2 : 0])]) {
+    const m = good && gapTo(c, d);
+    if (!good || m < nearest_ || m > 640) continue;
+    const to = toward(d, c), a = Math.acos(clamp(dot(to, way), -1, 1)), q = good * smooth(640, 420, m) * (.35 + smooth(1.7, .2, a)) * (.25 + smooth(-.4, .8, dot(to, west))) * (high - m / 9 > h + 12 ? 1 : .12) * (c === had ? 1.6 : 1);
+    if (q > most) { most = q; best = c; }
+  }
+  return best;
+}
+// Once a second the air is sounded on a few rings of places before them, no further than they are in twenty seconds: whether it goes up anywhere near
+// their way. (Whoever is high enough goes on; and with you along, only what you can get to)
+function listens() {
+  const S = skein, L = S.lead, up = L.d, R = planet.R, with_ = S.how === 'with' || S.how === 'comes', high = with_ ? Math.min(S.you.high, len(L.p) - R) : len(L.p) - R, over = high - landAt(up), wide = !with_ ? 1.3 : S.you.over < 32 ? 1.9 : 1.45;
+  if (time < S.sounds && S.sounds < time + 2) return;
+  S.sounds = time + 1;
+  // (whoever makes for a light is not drawn away from it)
+  const Y = S.you, light = with_ && planet.beacons.some(b => !b.got && gapTo(b.dir, Y.d) < 900 && dot(toward(Y.d, b.dir), Y.way) > .985);
+  S.bound = with_ && S.met && time > S.sated && !light ? nextPlace(Y.d, S.aim, high, 60, S.bound) : null;
+  // (nor do they turn aside as soon as they have met you, or while you make for the ground)
+  if (over > 88 || time < S.sated || with_ && Y.on && (Y.rise < -3 || Y.over > 45 && time - S.since < (light ? 24 : 12))) return;
+  let best = null, most = 1;
+  // (right here first, and all round them; and further off only the way they go)
+  for (const [m, n, all] of [[2, 1, 1], [26, 9, 1], [50, 9, 1], [80, 7], [130, 11], [185, 13], [240, 15]]) for (let k = 0; k < n; k++) {
+    const a = n > 1 ? (all ? 2.8 : wide) * (k / (n - 1) * 2 - 1) : 0, d = outFrom(up, veer(toward(up, add(up, S.aim)), up, a), m), h = high - m / (with_ ? 8.5 : 12), land = landAt(d), good = airRises(mul(d, R + h), d, h - land) - (all ? .3 : .6) * Math.abs(a) - m * (with_ ? .01 : .006);
+    if (good > most && h > land + 3) { most = good; best = d; }
+  }
+  if (!best) return;
+  // (the middle of it: from there to where it is strongest all round, a few times over)
+  const at = d => Math.max(airRises(mul(d, R + high), d, high - landAt(d)), 0), ring = (d, m, f) => { const e = levelAt(d)[0]; for (let k = 0; k < 10; k++) { const q = outFrom(d, veer(e, d, k * .6283), m); f(q, at(q)); } };
+  for (const m of [26, 22, 18, 12, 8]) { let sum = mul(best, at(best) + .01); ring(best, m, (q, w) => { sum = add(sum, mul(q, w)); }); best = norm(sum); }
+  let all = 0; ring(best, 17, (q, w) => { all += w / 10; });
+  if (airRises(mul(best, R + high + 28), best, high + 28 - landAt(best)) < 1.4) return;   // (they are as good as at the top of it)
+  const round = dot(sub(best, up), cross(L.way, up)) < 0 ? -1 : 1, r = all > .5 * at(best) ? 17 : 8.6;
+  // (those beside you come into it as they are, one where the other was, and the first of them so far from the middle that you, if you go with them, go round in the best of it)
+  S.kept = S.how === 'with';
+  if (S.kept) S.order.forEach(i => { const b = S.birds[i], c = b.c, o = BESIDE[0]; if (b.beside > .5) b.o = [o[0] - c[0], (c[1] - o[1]) * S.side, c[2] - o[2]]; b.beside = 0; });
+  Object.assign(S, { air: { d: best, r, first: S.kept ? clamp(r + 1 - 8.4 * S.side * round, 10, 25) : r }, round, height: high, how: 'climbs', since: time, thin: 0, out: 0, calls: 0, met: true });
+}
+// at the top, or when it carries no more, they leave it, one after another as they come round to the way they want to go; and whoever is first out is in front
+function tops(dt) {
+  const S = skein, L = S.lead, Y = S.you, R = planet.R, all = S.birds, land = landAt(L.d), airs = all.reduce((q, b) => q + b.airs, 0) / all.length, yours = Y.on && Math.min(gapTo(Y.d, S.air.d), len(sub(L.p, Y.p))) < 75;
+  // (as long as you are among them they come there as you do, no higher, and go up as you do, and a little faster if you do not; but they do not wait for ever)
+  S.height += dt * (yours && time - S.since < 50 ? clamp((Y.high + 1 - S.height) * .9, L.airs > 1.5 ? .5 : -3, 4) : clamp(airs - .9, 0, 4));
+  S.thin = airs < 1.1 && (time - S.since > 26 || gapTo(L.d, S.air.d) < S.air.r * 1.3) ? S.thin + dt : 0;
+  if (S.how === 'climbs' && (S.height - land > 112 || S.thin > 6 || time - S.since > 90)) {
+    const best = nextPlace(L.d, toward(L.d, add(L.d, S.aim)), len(L.p) - R, 130);
+    if (best) S.aim = toward(L.d, best);
+    S.how = 'leaves'; S.since = time; S.out = 0; S.kept = false; S.high = len(L.p) - R;
+  }
+  if (S.how !== 'leaves') return;
+  for (const b of all) if (S.order.indexOf(b.i) >= S.out) {
+    const a = Math.acos(clamp(dot(b.way, toward(b.d, add(b.d, S.aim))), -1, 1));
+    if (a > .42 || !S.out && len(b.p) - R < S.height - 4 && time - S.since < 9) continue;
+    if (!S.out) { Object.assign(L, { p: b.p, d: b.d, way: b.way, v: b.v, rise: b.rise, bank: b.bank }); S.trail = [-30, 0].map(m => ({ s: S.gone + m, p: mul(outFrom(b.d, b.way, m), len(b.p)), way: b.way, v: b.v, rise: 0, turns: 0 })); }
+    S.order.splice(S.order.indexOf(b.i), 1); S.order.splice(S.out++, 0, b.i);
+  }
+  if (S.out < all.length && time - S.since < 14) return;
+  // (out of it they go their way, but not fast; and whoever comes after them has them beside him again. So has he after a while who is still about, if he does not go quite another way)
+  const near = Math.min(...all.map(b => len(sub(b.p, Y.p)))), a = Math.abs(Math.atan2(dot(S.aim, cross(Y.way, Y.d)), dot(S.aim, Y.way)));
+  if (!Y.on || near > 150 || time - S.since > 34) goesOn(); else if (near < 60 && a < .55 || time - S.since > 22 && a < 1.7) joinsYou();
+}
+// from where each of them is to its place beside you
+function joinsYou() {
+  const S = skein, Y = S.you, right = cross(S.aim, Y.d);
+  Object.assign(S, { how: 'with', met: true, since: time, sated: time + 10, parts: 0, leans: 0, side: S.birds.reduce((s, b) => s + Math.sign(dot(sub(b.p, Y.p), right)), .5) < 0 ? -1 : 1 });
+  for (const b of S.birds) b.beside = 0;
+}
+function goesOn() { const S = skein; S.how = 'goes'; S.since = S.last = time; S.joins = 0; S.kept = false; S.high = Math.max(S.high, len(S.lead.p) - planet.R); }
+// The one that leads, or nobody: a place in the air that goes their way, and the first of them is in it
+function goesAhead(dt) {
+  const S = skein, L = S.lead, Y = S.you, up = L.d, high = len(L.p) - planet.R, to = (h, k = .3, most = 3.2) => clamp((h - high) * k, -4.5, most);
+  let way = L.way, v = 11.2, rise = 0, turns = 0, most = .72;
+  S.aim = toward(up, add(up, S.aim));
+  if (S.how === 'comes' || S.how === 'with') {
+    // It has a place before you, and goes over to the line that goes along, slantwise and never straight across, and up or back along it. So from far off you see the
+    // whole of them come over your way on a slant, and lean over one after another, and let you come up.
+    // Once they have met you they go on the way they were bound (aim) as long as yours is near enough to it; if you turn, they turn, each where it is, and are in their places
+    // about you a little later: they are not fastened to you
+    const with_ = S.how === 'with', a = Math.atan2(dot(Y.way, cross(S.aim, up)), dot(Y.way, S.aim)), course = S.met ? S.aim : toward(up, add(up, Y.way)), side = cross(course, up), q = sub(L.p, Y.p), along = dot(q, course), across = dot(q, side), place = BESIDE[0];
+    if (S.how === 'comes' && Y.on && Y.steady < 1 && !S.met) {
+      // (you go up in a light, and are turned round and round in it: they go round a good way off, toward the next one, at the height you will be at; and on the side they are on
+      // as you set out, there they stay)
+      S.waits = toward(Y.d, add(Y.d, S.waits || Y.way));
+      [way, turns] = rounds(up, outFrom(Y.d, S.waits, 96), 24, 11.5, S.side); v = len(q) > 150 ? 18 : len(q) > 90 ? 14.5 : 11.6; rise = to(Math.max(Y.high + 2, Y.lit), .3, 4);
+      if (Y.steady > 0 && Math.abs(across) > 5) S.side = Math.sign(across);
+    } else {
+      const e = across - S.side * place[1], off = place[0] - along;
+      let turn = clamp(-e / 34, -1, 1) * (S.met ? .5 : .98);
+      // (a long way ahead of you they go from side to side over your way, all of them one after another, until you have come up)
+      S.weaves = !S.met && off < (S.weaves ? -35 : -75) ? (Math.abs(across) > 32 ? -Math.sign(across) : S.weaves || -S.side) : 0;
+      if (S.weaves) turn = 1.2 * S.weaves;
+      way = veer(course, up, turn); turns = with_ ? Y.turns * .7 : 0;
+      v = clamp((Y.v + clamp(off * .2, -3, S.met ? 5 : 9)) / Math.max(Math.cos(turn), .7), 8.4, S.how === 'with' || len(q) < 90 ? 28 : 22); rise = Y.rise + to(Y.high + place[2], .35);
+      if (S.how === 'comes' && (S.met ? len(q) < 75 : off > -30 && off < 24 && Math.abs(e) < 10)) { S.how = 'with'; S.since = time; if (!S.met) S.aim = Y.way; S.met = true; }
+    }
+    // (and they draw a little toward their own way; if you turn after them they go on drawing: whoever only does as they do is led. If you do not, they give way to yours.
+    // Where they are bound: to the next place they know of)
+    S.turns = S.met ? clamp((a - clamp(a, -.2, .2)) * 1.3, -.32, .32) : 0;
+    S.leans += ((with_ ? 1.9 * clamp(-a / .12, -1, 1) : 0) - S.leans / 6) * dt;
+    if (Y.turns * S.leans > 0) S.leans -= Math.sign(S.leans) * Math.min(Math.abs(Y.turns) * 12 * dt, Math.abs(S.leans));
+    S.leans = clamp(S.leans, -6, 6);
+    const to_ = S.bound && toward(up, S.bound), w = to_ ? Math.atan2(dot(to_, cross(S.aim, up)), dot(to_, S.aim)) : a;
+    S.aim = veer(S.aim, up, (S.turns || (to_ ? clamp(w, -.08, .08) : clamp(a, -.03, .03))) * dt);
+    S.parts = with_ && Math.abs(a) > 1.2 ? S.parts + dt : 0;
+    if (!Y.on || S.parts > 4 || S.how === 'comes' && time - S.since > 75) goesOn();
+  } else if (S.how === 'climbs' || S.how === 'leaves' && !S.out) {
+    [way, turns] = rounds(up, S.air.d, lerp(S.air.first, S.air.r, smooth(6, 16, time - S.since)), 10.4, S.round); v = 10.4; most = .95;
+    rise = clamp((S.height - high) * .4, -2.6, Math.max(L.airs - .8, -.6));
+  } else {
+    way = S.aim; v = 11.6; rise = to(Math.max(S.high, landAt(up) + 62), .12, 1.6);
+    if (S.how === 'leaves' && Y.on && len(sub(L.p, Y.p)) < 130) { v = 9.4; rise = clamp(Y.rise * .8 + to(Y.high, .2), -3, 1.6); }
+  }
+  feelsAir(L, dt);
+  const low = clears(up, L.way, 11);
+  if (high < low) rise = Math.max(rise, (low - high) * .9);
+  flies(L, add(mul(way, v), mul(up, rise)), turns, dt, most);
+  S.gone += L.v * dt;
+  const T = S.trail, now = { s: S.gone, p: L.p, way: L.way, v: L.v, rise: L.rise, turns: L.turns };
+  if (T.length > 1 && S.gone - T[T.length - 2].s < 1.2) T[T.length - 1] = now; else T.push(now);
+  if (T.length > 90) T.shift();
+}
+// The one in front has the hardest work of it, and does not do it for long: it lets itself fall back, out between the arms, and the next goes up into its place. So whoever has
+// led comes to fly next to you
+function changes() {
+  const S = skein;
+  if (S.change > time + 60) S.change = 0;
+  if (time < S.change || S.how !== 'with' && S.how !== 'goes' || time - S.since < 9) return;
+  S.change = time + 13 + 9 * lot_(Math.floor(time));
+  S.order.splice(4, 0, S.order.shift());
+}
+// All of them, a step on
+function together(dt) {
+  const S = skein, K = S.K, Y = S.you, R = planet.R, all = S.order.map(i => S.birds[i]), fore = toward(Y.d, add(Y.d, S.aim)), yside = cross(fore, Y.d), a = longArm(), still = STILL.matches, apart = still ? 1.45 : 1, wave = K.wave * (still ? .4 : 1);
+  // (whoever falls back beside you flies as you do, only slower, and not slower than it can)
+  const e = Math.atan2(dot(Y.go, yside), dot(Y.go, fore)), slower = Math.max(Y.v - 8.6, .5);
+  all.forEach((b, k) => {
+    // (whoever has a new place in the line moves over to it without haste)
+    const line = inLine(k), up = b.d, own = b.own, sways = (a, i) => (still ? .4 : 1) * Math.sin(time * a * (.8 + .4 * own[i]) + own[i + 1] * 40);
+    for (let j = 0; j < 3; j++) b.o[j] += clamp((line[j] - b.o[j]) * (1 - Math.exp(-dt / 1.6)), -2.6 * dt, 2.6 * dt);
+    const t = time - k * K.passes, W = workAt(t, K), u = waves(t, W) - .45;
+    const T = trailAt(b.o[0]), out = norm(T.p), bent = 1 - .8 * smooth(.12, .5, Math.abs(T.turns)), y = b.o[1] * bent + b.loose * .55 * sways(.41, 0), z = b.o[2] + wave * u + .3 * b.loose * sways(.33, 2);
+    let at = add(T.p, add(mul(cross(T.way, out), y), mul(out, z))), goes = add(mul(T.way, Math.max(T.v - y * T.turns, 5)), mul(up, T.rise)), turns = T.turns;
+    // beside you: a place that goes as you go
+    b.beside = clamp(b.beside + (S.how === 'with' && time - S.since > k * .4 ? dt / 3 : -dt / 2.5), 0, 1);
+    if (b.beside > 0) {
+      const [x, y0, z0] = k > a ? BEYOND[k - a - 1] : BESIDE[k], w = smooth(0, 1, b.beside), q = sub(b.p, Y.p), was = dot(q, yside) * S.side, by = dot(q, fore), c = b.c;
+      // (it comes there from where it was, faster along your way than across it; whoever has to go over to your other side lets you go by first, and crosses behind you; and
+      // whoever has been in front and falls back does it out between the arms)
+      const falls = y0 > 0 ? smooth(4, 9, c[0] - x) : 0, crosses = y0 < 0 && was > -4 && !(was < 3 && by > 9);
+      const to = crosses ? [-12, lerp(y0, Math.max(was, 7), smooth(-9.5, -6.5, c[0])), -3.4] : [lerp(x, by > 9 ? by : x, y0 < 0 && was > -4 ? 1 : 0), lerp(y0 * apart, 12.4, falls), lerp(z0, -4.6, falls)];
+      if (b.beside < .02) b.c = [by, was, dot(q, Y.d)];
+      else {
+        const [dx, dy, dz] = to.map((v, j) => (v - c[j]) * (1 - Math.exp(-dt / 1.4))), l = clamp(dx, -slower * dt, 5 * dt), m = v => (1.2 + .06 * Math.abs(v)) * dt;
+        c[0] += l * Math.cos(e); c[1] += l * Math.sin(e) * S.side + clamp(dy, -m(to[1] - c[1]), m(to[1] - c[1])); c[2] += clamp(dz, -m(to[2] - c[2]), m(to[2] - c[2]));
+        const r = Math.hypot(c[0], c[1]) || .1, near = Math.max(5.6 - r, 0) * (1 - Math.exp(-dt * 3)); c[0] += c[0] / r * near; c[1] += c[1] / r * near;
+      }
+      const y1 = (b.c[1] + b.loose * .7 * sways(.41, 0)) * S.side + S.leans * (b.c[1] * S.side * S.leans > 0 ? 1 : lerp(.25, 1, smooth(6, 20, b.c[0]))), x1 = b.c[0] + b.loose * .9 * sways(.29, 1);
+      const at1 = add(Y.p, add(add(mul(fore, x1), mul(yside, y1)), mul(Y.d, b.c[2] + wave * .8 * u + .3 * b.loose * sways(.33, 2)))), go1 = add(Y.go, add(mul(yside, x1 * S.turns), mul(fore, -y1 * S.turns)));
+      at = mix3(at, at1, w); goes = mix3(goes, go1, w); turns = lerp(turns, Y.turns, w);
+    }
+    // (and where the one before it has strayed, it goes a part of the way after it)
+    if (k && all[k - 1].strays) at = add(at, mul(all[k - 1].strays, .35));
+    const off = sub(at, b.p), far = len(off);
+    b.strays = mul(off, -Math.min(1, 3 / Math.max(far, .01)));
+    let want = add(goes, mul(off, Math.min(.55, 7 / Math.max(far, .01))));
+    // round and round in the rising air, each as wide as it likes and at a height of its own
+    const free = S.how === 'climbs' && (b.free > 0 || gapTo(b.d, S.air.d) < S.air.first * 1.25 || time - S.since > 22) || S.how === 'leaves' && k >= S.out;
+    b.free = clamp(b.free + (free ? dt / 1.5 : -dt / 1.2), 0, 1);
+    if (b.free > 0 && S.air) {
+      const v = 9.9 + .9 * own[1], [way, w] = rounds(up, S.air.d, S.air.r * lerp(.8, 1.35, own[0]) + 1.5 * sways(.17, 3), v, S.round), h = S.height + lerp(-8, 8, own[2]) - (len(b.p) - R);
+      want = mix3(want, add(mul(way, v), mul(up, clamp(h * .3, -1.6, Math.max(b.airs - .8, -.6)))), b.free); turns = lerp(turns, w, b.free);
+    }
+    b.want = want; b.turning = turns; b.works = b.free > .5 || t > W[0] + W[1] ? 0 : 1; b.worked = t - W[0];
+  });
+  // nobody flies into another, or into you: they see a second or two ahead where they would be nearest, and give way there; before you downward, as over you is the kite
+  const gives = (q, v, up, room, soon = 1.5, tall = 1.7, under = false) => { const t = clamp(-dot(q, v) / Math.max(dot(v, v), .01), 0, soon), at = add(q, mul(v, t)), h = dot(at, up), flat = sub(at, mul(up, h)), m = Math.hypot(len(flat), h * tall); return m < room ? mul(norm(add(flat, mul(up, under ? (h > 3.6 ? 1 : -1) * (1.5 + Math.abs(h)) : h * 1.5 + .02))), (room - m) * 2.2 / (.7 + t)) : null; };
+  const goes = b => add(mul(b.way, b.v), mul(b.d, b.rise)), vel = all.map(goes), ship_ = mode === 'fly' ? ship : null;
+  all.forEach((a, i) => {
+    for (let j = i + 1; j < all.length; j++) { const b = all[j], q = sub(b.p, a.p); if (Math.abs(q[0]) + Math.abs(q[1]) + Math.abs(q[2]) > 26) continue; const g = gives(q, sub(vel[j], vel[i]), a.d, 3.9); if (g) { a.want = sub(a.want, mul(g, .6)); b.want = add(b.want, mul(g, .6)); } }
+    if (Y.on || ship_) { const q = sub(a.p, ship_ ? cam.pos : add(cam.pos, mul(Y.d, .7))), g = len(q) < 60 && gives(q, sub(vel[i], ship_ ? ship_.vel : Y.go), a.d, ship_ ? 16 : 6.8 * apart, 2.4, 1.35, !ship_); if (g) a.want = add(a.want, mul(g, 2.2));
+      // (and none that is next to you comes any nearer)
+      const n = len(q) || 1, nears = ship_ || n > 10 ? 0 : -dot(sub(a.want, Y.go), q) / n; if (nears > 0) a.want = add(a.want, mul(q, nears / n * smooth(10, 6.5 * apart, n))); }
+  });
+  for (const b of all) {
+    const high = len(b.p) - R, low = clears(b.d, b.way, 10), rise = dot(b.want, b.d);
+    if (high < low) b.want = add(b.want, mul(b.d, Math.max((low - high) * .8 - Math.max(rise, 0), 0)));
+    feelsAir(b, dt);
+    flies(b, b.want, b.turning, dt);
+    beating(b, dt);
+  }
+}
+// how hard it has to work, and how far through a beat it is
+function beating(b, dt) {
+  const K = skein.K, beats = K.beats * (STILL.matches ? .7 : 1), need = (b.rise - b.airs + .7 * (b.v / 11) ** 2.2) / 3 + Math.max(b.pushes, 0) * .16, own = need > (b.toils ? .22 : .42);
+  b.toils = own;
+  const hard = Math.max(b.works && b.rise > -3.5 ? .85 : 0, own ? clamp(.55 + .5 * need, 0, 1) : 0);
+  if (hard && b.flap < .04) b.beat = 0;
+  b.flap = lerp(b.flap, hard, 1 - Math.exp(-dt * (hard > b.flap ? 7 : 3.4)));
+  b.beat += dt * 6.2832 * beats * b.quick * (.93 + .14 * hard);
+  if (b.works && !own) { const lag = b.worked * beats - b.beat / 6.2832; b.beat += (lag - Math.round(lag)) * 6.2832 * Math.min(dt * 1.4, 1); }   // (in step with the rest, the one before it a moment ahead)
+}
+
+// ---- their road
+//
+// Once round the world in a day, from one warm hill to the next: so where they are it is always evening on the one road (side 1), and always morning on the other (-1). It is laid once,
+// and where each of them is on it goes by the sky's clock and nothing else.
+// at: the turns they make about the rising air, and from each the way to the next. C: the middle of it, r: how wide, round: to the right 1 or to the left -1, sweep: how far round, radians;
+// t0, t1: from when to when, s after the first of them begins, and next: when the next one does; h0, h1: from what height to what; A, T, arc: the way on, a great circle;
+// hs: how high along it; sways: how it is not quite straight
+function roadRound(side) {
+  const p = planet, R = p.R, day = p.dayLen, r = mulberry(hashStr(`${p.seed} road ${side}`)), lon = d => Math.atan2(d[2], d[0]), on = (a, b) => ((lon(b) - lon(a)) % 6.2832 + 6.2832) % 6.2832, far = (a, b) => R * Math.acos(clamp(dot(a, b), -1, 1));
+  const sunOver = d => { const a = lon(d) + 1.15 * side, c = Math.cos(p.tilt); return [Math.cos(a) * c, Math.sin(p.tilt), Math.sin(a) * c]; };
+  const hills = heat.all.filter(c => c.K === HEAT[0] && Math.abs(c.d[1]) < .72 && dot(c.d, sunOver(c.d)) > .12), costs = m => Math.abs(m - 560) / 240, keeps = .42 * side * (hashStr(p.seed) & 1 ? 1 : -1);   // (keeps: how far from the middle of the world each keeps, the one north of it and the other south)
+  let best = null, least = 1e9;
+  for (let t = 0; t < 16 && hills.length > 3; t++) {
+    const near = hills.filter(c => Math.abs(c.d[1] - keeps) < .3), way = [(near.length ? near : hills)[Math.floor(r() * (near.length || hills.length))]];
+    let gone = 0, cost = 0;
+    for (let a = way[0], to; way.length < 14; a = to) {
+      let low = 1e9; to = null;
+      for (const c of hills) {
+        const m = far(a.d, c.d), e = on(a.d, c.d);
+        if (way.includes(c) || m < 320 || m > 1200 || e > 2.4 || e < .2) continue;
+        const q = costs(m) + Math.abs(c.d[1] - a.d[1]) * R / m * .7 + Math.abs(c.d[1] - keeps) * 1.6 + .5 * r();
+        if (q < low) { low = q; to = c; }
+      }
+      if (!to || gone + on(a.d, to.d) > 6.0) break;
+      gone += on(a.d, to.d); cost += low; way.push(to);
+    }
+    const home = far(way[way.length - 1].d, way[0].d), q = cost / way.length + costs(home) * .6 + (6.2832 - gone > 2.6 ? 9 : 0);
+    if (way.length > 2 && q < least) { least = q; best = way; }
+  }
+  if (!best) return null;
+  const at = best.map(c => ({ c, C: warmAt(c, sunOver(c.d)), r: 17, round: r() < .5 ? 1 : -1, turns: 2, own: [r(), r(), r(), r()] })), n = at.length, W = { day, at, side };
+  // the ways from one turn to the next touch both; and all of it together is as long as they fly in a day
+  let legs = 0, rounds_ = 0;
+  for (let go = 0; go < 4; go++) {
+    legs = rounds_ = 0;
+    at.forEach((a, j) => {
+      const b = at[(j + 1) % n];
+      let E = outFrom(a.C, toward(a.C, b.C), a.r), N = b.C;
+      for (let k = 0; k < 5; k++) {
+        const w = toward(a.C, add(a.C, toward(E, N))), v = toward(b.C, sub(b.C, toward(N, E)));
+        E = outFrom(a.C, mul(cross(w, a.C), -a.round), a.r); N = outFrom(b.C, mul(cross(v, b.C), -b.round), b.r);
+      }
+      Object.assign(a, { A: E, T: toward(E, N), arc: Math.acos(clamp(dot(E, N), -1, 1)) }); b.N = N;
+    });
+    for (const a of at) {
+      [a.e, a.g] = levelAt(a.C);
+      const angle = d => { const q = toward(a.C, d); return Math.atan2(dot(q, a.g), dot(q, a.e)); };
+      a.a0 = angle(a.N); a.sweep = ((angle(a.A) - a.a0) * -a.round % 6.2832 + 6.2832) % 6.2832 + 6.2832 * (a.turns - 1);
+      if (a.sweep < 9) a.sweep += 6.2832;   // (once round and a half at the least)
+      legs += a.arc * R; rounds_ += a.sweep * a.r;
+    }
+    const want = 11.2 * day;
+    if (!go) for (let k = 0; legs + rounds_ < want - 60 && k < 60; k++) { const a = at.reduce((p, q) => (q.turns + q.own[0] < p.turns + p.own[0] ? q : p)); a.turns++; a.sweep += 6.2832; rounds_ += 6.2832 * a.r; }
+    else if (go < 3) { const f = clamp((want - legs) / rounds_, .74, 1.3); for (const a of at) a.r = clamp(a.r * f, 12.5, 23); }
+  }
+  W.v = (legs + rounds_) / day;
+  let t = 0;
+  for (const a of at) {
+    a.t0 = t; t += a.sweep * a.r / W.v; a.t1 = t; t += a.arc * R / W.v; a.next = t;
+    a.h1 = a.c.h + 100 + 14 * a.own[2]; a.h0 = Math.max(landAt(a.C) + 44, crestAt(a.C, 3) + 32, a.h1 - 1.9 * (a.t1 - a.t0));
+  }
+  at.forEach((a, j) => {
+    // (down again on the way, and over whatever stands there)
+    const b = at[(j + 1) % n], lies = u => norm(add(mul(a.A, Math.cos(u * a.arc)), mul(a.T, Math.sin(u * a.arc))));
+    a.hs = Array.from({ length: 25 }, (_, k) => { const u = k / 24; return Math.max(lerp(a.h1, b.h0, u - Math.sin(6.2832 * u) / 6.2832), crestAt(lies(u), 3) + 24); });
+    for (let k = 0; k < 6; k++) a.hs = a.hs.map((h, i) => (i && i < 24 ? Math.max((a.hs[i - 1] + 2 * h + a.hs[i + 1]) / 4, crestAt(lies(i / 24), 3) + 20) : h));
+    a.sways = [6 + 9 * a.own[3], 3 + 3 * a.own[0], 6.28 * a.own[1], 6.28 * a.own[2]];
+  });
+  // (the first of them begins when the sun stands so over that hill)
+  W.from = ((lon(at[0].C) + 1.15 * side - 1) / 6.2832 % 1 + 1) % 1 * day - at[0].t1 / 2;
+  return W;
+}
+// By night they do not look for warm hills: a long winding way straight across from the sun
+function roadByNight() {
+  const p = planet, r = mulberry(hashStr(p.seed + ' road by night')), W = { day: p.dayLen, night: true, a: .2 + .25 * r(), b: 6.28 * r(), hs: [], v: 11 };
+  const hs = Array.from({ length: 160 }, (_, k) => crestAt(nightWay(W, k / 160), 4) + 34);
+  for (let k = 0; k < 8; k++) for (let i = 0; i < 160; i++) hs[i] = Math.max(hs[i], (hs[(i + 159) % 160] + hs[(i + 1) % 160]) / 2);
+  W.hs = hs;
+  return W;
+}
+const nightWay = (W, u) => { const l = 6.2832 * u, f = .1 * Math.sin(l + W.b) + W.a * Math.sin(3 * l + W.b); return [Math.cos(f) * Math.cos(l), Math.sin(f), Math.cos(f) * Math.sin(l)]; };
+const SHUT = .3;   // (how much of the breadth of their line is left as they go round)
+// Where on it somebody is at t, by the sky's clock, who keeps y metres to the right and z over it, and goes `more` times oftener round in the rising air than the one in front, `up` metres higher
+function onRoad(W, t, y = 0, z = 0, more = 0, up = 0) {
+  const R = planet.R, wrap = v => ((v % W.day) + W.day) % W.day;
+  if (W.night) {
+    const u = wrap(t + (1 + Math.PI) / 6.2832 * W.day) / W.day, d = nightWay(W, u), way = toward(d, nightWay(W, u + .002)), k = u * 160, i = Math.floor(k);
+    return mul(outFrom(d, cross(way, d), y), R + lerp(W.hs[i % 160], W.hs[(i + 1) % 160], k - i) + z);
+  }
+  const at = W.at, s = wrap(t - W.from);
+  let j = at.length - 1;
+  while (j && at[j].t0 > s) j--;
+  const q = at[j];
+  if (s < q.t1) {
+    const long = q.t1 - q.t0, u = (s - q.t0) / long, w = smooth(0, .3, u) * smooth(1, .7, u), a = q.a0 - q.round * (q.sweep * u + 6.2832 * more * u * u * (3 - 2 * u)), r = lerp(q.r - q.round * y * SHUT, Math.max(W.v * long / (q.sweep + 37.7 * more * u * (1 - u)), 8.5), w);
+    return mul(outFrom(q.C, add(mul(q.e, Math.cos(a)), mul(q.g, Math.sin(a))), r), R + lerp(q.h0, q.h1, u - Math.sin(6.2832 * u) / 6.2832) + z + up * w);
+  }
+  const u = (s - q.t1) / (q.next - q.t1), f = u * q.arc, d = add(mul(q.A, Math.cos(f)), mul(q.T, Math.sin(f))), way = sub(mul(q.T, Math.cos(f)), mul(q.A, Math.sin(f))), k = Math.min(u * 24, 23.999), i = Math.floor(k), [w1, w2, p1, p2] = q.sways, e = Math.sin(Math.PI * u) ** 2;
+  // (they close up as they come to a turn, and open out again after it)
+  return mul(outFrom(d, cross(way, d), y * (SHUT + (1 - SHUT) * smooth(0, .25, u) * smooth(1, .8, u)) + e * (w1 * Math.sin(9 * u + p1) + w2 * Math.sin(21 * u + p2))), R + lerp(q.hs[i], q.hs[i + 1], k - i) + z);
+}
+// The place in the line of the i-th of them at t. Every so often the one in front falls back under the others to the end of the longer arm, and the rest of that go up by one
+const CHANGE = 34;
+function placeThen(i, t) {
+  const S = skein, a = longArm() + 1;
+  if (i >= a) return inLine(i);
+  const m = Math.floor(t / CHANGE), u = smooth(0, .3, t / CHANGE - m), rank = k => ((i - k) % a + a) % a, p = inLine(rank(m)), q = inLine(rank(m + 1)), falls = rank(m) ? 0 : Math.sin(Math.PI * u);
+  return [lerp(p[0], q[0], u), lerp(p[1], q[1], u) + 2.2 * falls * S.side, lerp(p[2], q[2], u) - 3.4 * falls];
+}
+// whether anybody is on that road now, 0 to 1: not in the rain, by night only by moonlight, and not while the sky runs on as you sit
+function goesNow(W, t = skyTime()) {
+  if (!W) return 0;
+  const p = onRoad(W, t), d = norm(p), dry = rains() && shower.let ? 1 - smooth(.1, .4, rainOver(d) * shower.let) : 1;
+  if (!W.night) return dry * smooth(4, 1.6, sky.rate);
+  if (!planet.moon) return 0;
+  const to = norm(sub(moonPos(), p));
+  return dry * smooth(4, 1.6, sky.rate) * smooth(.1, .3, dot(to, d) * (.5 - .5 * dot(sunDir(), to)));
+}
+// All of them where they are on their road, how they lie in the air, and how far through a beat: for this very moment, whatever was before
+function onTheirWay() {
+  const S = skein, K = S.K, W = S.roads[S.on], t = skyTime(), G = pull_(), at = `${t} ${S.on}`, h = .3;
+  if (S.at === at || !W) return;
+  S.at = at;
+  for (const b of S.birds) {
+    const o = placeThen(b.i, t), own = b.own, k = o[0] / K.steps[0], beats = dt => waves(t + dt - k * K.passes, workAt(t + dt - k * K.passes, K)) - .45;
+    const where = dt => onRoad(W, t + dt - o[0] / W.v, o[1] + b.loose * .9 * Math.sin((t + dt) * .37 * (.8 + .4 * own[0]) + own[1] * 40), o[2] + K.wave * beats(dt) + .4 * b.loose * Math.sin((t + dt) * .31 + own[2] * 40), own[0] < .3 ? 1 : 0, (b.i * 5 % S.birds.length - S.birds.length / 2) * 2.3);
+    const was = where(-h), p = where(0), then = where(h), d = norm(p), go = mul(sub(then, was), .5 / h), rise = dot(go, d), flat = sub(go, mul(d, rise)), v = len(flat), way = mul(flat, 1 / v), pulls = mul(add(sub(then, p), sub(was, p)), 1 / h / h);
+    // (in the rising air they hold their wings still)
+    const s = W.night ? 1e9 : ((t - o[0] / W.v - W.from) % W.day + W.day) % W.day, q = W.night ? null : W.at.find(q => s >= q.t0 && s < q.t1), still = q ? smooth(0, 2, s - q.t0) * smooth(0, 2, q.t1 - s) : 0;
+    const [from, long] = workAt(t - k * K.passes, K), age = t - k * K.passes - from;
+    Object.assign(b, { p, d, way, v, rise, bank: clamp(Math.atan(dot(pulls, cross(way, d)) / G), -.95, .95), turns: 0, rolls: 0, airs: still * (rise + .8), flap: .85 * smooth(0, .35, age) * smooth(long + .4, long - .1, age) * (1 - still), beat: age * K.beats * 6.2832, turn: 0, nods: 0 });
+  }
+}
+
+// ---- what they do about you
+//
+// Nothing, for the most part. But whoever hangs in the air near them, with some height under him, goes their way as far as they can see. The first time they come
+// over whatever the hour, as soon as you are up; after that where their road is near, and now and then, morning and evening, from beyond what you can see.
+const SIGHT = 470;   // (how far off anybody could still make them out, m)
+// who they are on this world, by its own numbers
+function hatches() {
+  const S = skein, K = S.K = planet.atmo && !planet.quiet ? SKEINS[planet.K.label] || null : null, r = mulberry(hashStr(planet.seed + ' skein'));
+  Object.assign(S, { of: planet.beacons, how: 'road', lot: r(), birds: [], order: [], roads: [], on: 0, last: -1e9, at: '', lead: null, air: null, kept: false, side: r() < .5 ? 1 : -1 });
+  if (!K) return;
+  const n = K.n[0] + Math.floor(r() * (K.n[1] - K.n[0] + 1)), C = Object.fromEntries(['back', 'wing', 'tip', 'throat', 'leg', 'cheek', 'crown', 'rear'].map((k, i) => [k, K.coat[i] && linear(hex(K.coat[i]))]));
+  S.birds = Array.from({ length: n }, (_, i) => {
+    // own: numbers of its own; loose: how loosely it keeps its place; and one or two are not a year old yet, smaller, and browner
+    const own = Array.from({ length: 6 }, () => r()), young = i > 2 && i % 4 === 3;
+    return { i, own, young, size: (young ? .86 : .95) + .1 * own[4], quick: (young ? 1.05 : .98) + .05 * own[3], loose: (young ? 1.1 : .5) + 1.1 * own[5] ** 1.5, coat: young ? Object.fromEntries(Object.entries(C).map(([k, c]) => [k, c && mix3(c, [.2, .13, .08], k === 'crown' && K.coat[6] !== K.coat[0] ? .8 : .28)])) : C, part: 224 + (i * 7 + 3) % 30, o: [0, 0, 0], c: [0, 0, 0], ...ONEBIRD };
+  });
+  S.order = S.birds.map(b => b.i);
+  if (heat.of !== planet.beacons) for (const it = warmHills(); !it.next().done;);
+  S.roads = heat.roads;
+}
+const ONEBIRD = { p: [0, 0, 0], d: [0, 1, 0], way: [1, 0, 0], v: 11, rise: 0, bank: 0, rolls: 0, turns: 0, pushes: 0, flap: 0, beat: 0, airs: 0, airNow: 0, felt: -9, beside: 0, free: 0, strays: null, toils: false, turn: 0, nods: 0, lit: 1, shade: null, seen: -9, struck: 0 };
+// which way you will go, as far as anybody can tell: to the nearest light not read yet
+const nextLight = up => { const b = planet.beacons.filter(b => !b.got && !b.dark && dot(b.dir, up) < .999).sort((a, b) => dot(b.dir, up) - dot(a.dir, up))[0]; return b ? toward(up, b.dir) : null; };
+// the first of them in the air at p, going that way, and the rest in line behind
+function setOut(p, way, v = 11.5) {
+  const S = skein, d = norm(p), w = toward(d, add(d, way));
+  Object.assign(S, { how: 'comes', met: false, weaves: 0, waits: S.you.lit && nextLight(S.you.d) || (d === S.you.d ? null : toward(S.you.d, d)), since: time, sated: 0, parts: 0, air: null, kept: false, aim: w, high: len(p) - planet.R, gone: 1000, lead: { ...ONEBIRD, p, d, way: w, v, own: [.5, .5, .5, .5, .5, .5] } });
+  S.trail = Array.from({ length: 62 }, (_, i) => { const s = (61 - i) * 1.5, q = outFrom(d, w, -s); return { s: S.gone - s, p: mul(q, len(p)), way: toward(q, d), v, rise: 0, turns: 0 }; });
+  S.trail[61].way = w;
+}
+// each to its place behind the first
+function fallsIn() { const S = skein; S.order.forEach((i, k) => { const b = S.birds[i], o = inLine(k), T = trailAt(o[0]), d = norm(T.p), p = add(T.p, add(mul(cross(T.way, d), o[1]), mul(d, o[2]))); Object.assign(b, ONEBIRD, { o, p, d: norm(p), way: toward(norm(p), add(norm(p), T.way)), v: T.v, seen: b.seen }); }); }
+// from their road, wherever on it they are
+function turnsToYou() {
+  const S = skein, W = S.roads[S.on], t = skyTime(), a = longArm() + 1, c = t / CHANGE, m = Math.floor(c) + (c % 1 > .15 ? 1 : 0), at = s => onRoad(W, t - s / W.v);
+  onTheirWay();
+  setOut(at(0), sub(at(-1), at(1)), W.v);
+  for (const q of S.trail) { const s = S.gone - q.s; q.p = at(s); q.way = toward(norm(q.p), at(s - 1.5)); }
+  S.order = S.birds.map((b, i) => (i < a ? ((i + m) % a + a) % a : i));
+  for (const b of S.birds) Object.assign(b, { o: placeThen(b.i, t), beside: 0, free: 0, strays: null, pushes: 0 });
+}
+// and from nowhere, that is from beyond what you see
+function comesAcross() {
+  const S = skein, Y = S.you, up = Y.d, lot = lot_(Math.floor(time)), side = lot < .5 ? -1 : 1;
+  let at, way;
+  // (you are going up in a light: they are a long way off yet, where you will be going)
+  if (Y.lit) { at = outFrom(up, veer(nextLight(up) || Y.way, up, (lot * 7 % 1 - .5) * 1.8), 420); way = toward(at, up); }
+  // (or on your way: from the side, so far ahead that they come over it before you)
+  else { at = outFrom(outFrom(up, Y.way, 55 + 17 * Math.max(Y.v - 7, 3)), cross(Y.way, up), -185 * side); way = veer(toward(at, add(at, Y.way)), at, .9 * side); }
+  S.side = side; S.shows = 0;
+  setOut(mul(at, planet.R + Math.max(Y.high - 5, Y.lit, clears(at, way, 16))), way);
+  fallsIn();
+}
+// morning or evening where you are, or a night with a good moon
+const theirHour = () => { const s = dot(norm(cam.pos), sunDir()); return s > -.06 ? s < .62 : (sky.moon || 0) > .3; };
+function meets() {
+  const S = skein, Y = S.you, first = !(opts.taught & 128);
+  if (!Y.on || time - Y.since < 1 || time - S.last < 45 && time >= S.last || shower.now > .25 || snow.now > .6) return;
+  const W = S.roads[S.on], near = goesNow(W) > .6 ? len(sub(onRoad(W, skyTime()), cam.pos)) : 1e9;
+  if (near < (Y.over < 42 ? 170 : first ? 600 : 210) && Y.over > 10) return turnsToYou();
+  if (Y.over > (Y.lit ? 14 : 42) && (first ? dot(Y.d, sunDir()) > -.06 || theirHour() : theirHour() && lot_(Math.floor(Y.since)) < .45 && !(time - S.last < 230))) comesAcross();
+}
+// Where they pass low over the land, whatever eats there lifts its head
+function lookUp() {
+  const S = skein, here = norm(cam.pos);
+  if (time < S.told && S.told < time + 9) return;
+  S.told = time + 1.4;
+  for (const b of S.birds) if (b.i % 3 === 0) for (const at of [b.d, b.shade && b.shade.d]) if (at && dot(at, here) > 0 && gapTo(at, here) < 130 && len(b.p) - planet.R - landAt(b.d) < 140) {
+    heads(at);
+    for (const D of wildlife.near) if (D.who === 'hares' && D.all) for (const o of D.all) if (o.mode === 'eats' && gapTo(o.d, at) < 24) { o.mode = 'sees'; o.until = time + 1.5 + 2.5 * o.own; }
+  }
+}
+// How each turns its head: now and then to one side or the other or down at the land; who flies next to you looks at you, with one eye, as birds do; and as they go on
+// without you each of them looks back once
+function turnsHead(b, k, dt) {
+  const S = skein, q = sub(cam.pos, b.p), far = len(q), n = Math.floor(time / (2.1 + 2 * b.own[1]) + b.i * .37), lot = lot_(n + b.i * 31), up = b.d, a = Math.atan2(dot(q, cross(b.way, up)), dot(q, b.way)), after = S.how === 'goes' ? time - S.since - .3 - .35 * k : -1;
+  let turn = lot < .5 ? 0 : (lot - .75) * 2.6, nods = lot > .8 ? -.25 : 0;
+  if (after > 0 && after < 2.2 && far < 120) turn = clamp(a, -2.4, 2.4);
+  else if (far < 15 && S.how !== 'comes' && lot_(n * 1.7 + b.i) < .55) { turn = clamp(a - 1.1 * Math.sign(a), -1.7, 1.7); nods = clamp(dot(q, up) / far, -.5, .5) * .6; }
+  b.turn += clamp((turn - b.turn) * (1 - Math.exp(-dt * 10)), -7 * dt, 7 * dt); b.nods += (nods - b.nods) * (1 - Math.exp(-dt * 6));
+}
+function skeinStep(dt) {
+  const S = skein, Y = S.you;
+  if (S.of !== planet.beacons) hatches();
+  if (!S.K || mode === 'title' || mode === 'loading' || foggy()) { S.how = 'road'; return; }
+  if (!(dt > 0)) return;
+  sees_(dt);
+  S.shows = S.how === 'road' ? 1 : Math.min(S.shows + dt / 2.5, 1);
+  if (S.how === 'road') {
+    nearest(); meets();
+    // (and before the ship they scatter)
+    if (mode === 'fly' && S.shows > .5 && S.roads[S.on] && len(ship.vel) > 9 && len(sub(S.birds[0].p, cam.pos)) < 130) { turnsToYou(); goesOn(); }
+    if (S.how === 'road') { if (S.roads[S.on]) { if (gapTo(S.birds[0].d, norm(cam.pos)) < 160) lookUp(); skeinSounds(); } return; }
+  }
+  for (let left = dt; left > 1e-4; left -= 1 / 40) {
+    const h = Math.min(left, 1 / 40);
+    changes(); goesAhead(h); together(h);
+    if (S.how === 'climbs' || S.how === 'leaves') tops(h); else if (S.how !== 'comes' || !Y.lit && Y.over < 60 && len(sub(S.lead.p, Y.p)) < 95) listens();
+  }
+  S.order.forEach((i, k) => turnsHead(S.birds[i], k, dt));
+  if (S.how === 'with' && time - S.since > 5 && !(opts.taught & 128)) learns(128);
+  lookUp(); skeinSounds();
+  if (S.how !== 'goes') return;
+  // (whoever comes after them and gets near is one of them again; and out of your sight they are on their road)
+  const far = Math.min(...S.birds.map(b => len(sub(b.p, cam.pos))));
+  S.joins = Y.on && far < 55 && dot(Y.way, S.lead.way) > .5 && time - S.since > 4 ? S.joins + dt : 0;
+  if (S.joins > 1.2) { S.aim = S.lead.way; joinsYou(); }
+  else if (far > SIGHT || time - S.since > 200) { nearest(); if (far > SIGHT * 1.5 || !goesNow(S.roads[S.on]) || len(sub(onRoad(S.roads[S.on], skyTime()), cam.pos)) > SIGHT) S.how = 'road'; }
+}
+// which of the roads runs nearest to you now
+function nearest() {
+  const S = skein, t = skyTime();
+  let least = 1e9;
+  S.roads.forEach((W, i) => { if (!W) return; const m = len(sub(onRoad(W, t), cam.pos)); if (m < least) { least = m; S.on = i; } });
+  if (S.roads[S.on]) onTheirWay();
+}
+
+// ---- how they look
+//
+// One of them, by where it is (p), the way it goes (way), how steeply (rise) and how it leans (bank); beat, flap: how far through a beat its wings are and how hard it beats;
+// turn, nods: where it looks, to the side and up
+function layGreat(b, far, grown = 1) {
+  if (skein.K.ray) return layGlider(b, far, grown);
+  const K = skein.K, C = b.coat, s = b.size * K.size * grown, up = b.d, flap = b.flap * (STILL.matches ? .6 : 1), lift = Math.atan2(b.rise - b.airs, b.v) * .75 + .05 + .05 * flap, r0 = cross(b.way, up), f = norm(add(mul(b.way, Math.cos(lift)), mul(up, Math.sin(lift)))), u0 = cross(r0, f), cb = Math.cos(b.bank), sb = Math.sin(b.bank), r = sub(mul(r0, cb), mul(u0, sb)), u = add(mul(u0, cb), mul(r0, sb));
+  // (as the wings go down the body goes up, and the head stays where it is)
+  const beat = b.beat + K.flick * Math.sin(b.beat), heave = .055 * flap * Math.cos(beat), o = add(sub(b.p, cam.pos), mul(u, heave * s)), g = b.shade ? b.shade.n : up, gw = b.shade ? b.shade.w - dot(g, cam.pos) : -1e5, thin = far * .0011 / s, glow = b.glow || 0, sun = sunDir(), dusky = c => [c[0] * b.dusk[0], c[1] * b.dusk[1], c[2] * b.dusk[2]];
+  const at = (x, y, z) => [o[0] + (r[0] * x + u[0] * y + f[0] * z) * s, o[1] + (r[1] * x + u[1] * y + f[1] * z) * s, o[2] + (r[2] * x + u[2] * y + f[2] * z) * s], out = (p, way, k) => [p[0] + way[0] * k * s, p[1] + way[1] * k * s, p[2] + way[2] * k * s];
+  const P = (a, ra, c, rc, col, under = 0, face = null, flat = .86) => piece(a, Math.max(ra, thin) * s, c, Math.max(rc, thin) * s, glow ? dusky(col) : col, b.part, b.lit, glow * (face ? .25 + 1.5 * Math.abs(dot(face, sun)) : 1), FUR, g, gw, under, face ? mul(face, flat) : EVEN);
+  const near = far < 19, mid = far < 52, [r1, r2, r3, l] = K.body, [nl, n1, n2, hang] = K.neck, chest = at(0, 0, .42 * l), rump = at(0, .012, -.5 * l);
+  // the body, and the neck held out before it, that takes up what the wings do to the rest
+  if (near) { P(chest, r1, at(0, -.01, .02), r2, C.back, .5); P(at(0, -.01, .02), r2, rump, r3, C.back, .5); } else P(chest, r1 * 1.05, rump, r3 * 1.2, C.back, .4);
+  const way = norm(add(add(mul(f, Math.cos(b.turn)), mul(r0, Math.sin(b.turn))), mul(up, b.nods))), n0 = at(0, .01, .46 * l), hd = add(at(0, -hang, .46 * l + nl), mul(u, -heave * s)), bow = out(mix3(n0, hd, .5), u, -.35 * hang);
+  if (near) { P(n0, n1, bow, (n1 + n2) / 2, C.back); P(bow, (n1 + n2) / 2, hd, n2, C.throat); } else P(n0, n1 * .9, hd, n2, C.throat);
+  if (mid) { P(hd, K.head, out(hd, way, K.head * .9), K.head * .8, near ? C.cheek : C.throat); const b0 = out(hd, way, K.head * 1.2), hook = K.hooked || 0, b1 = out(out(b0, way, K.bill[0] * (hook ? .55 : 1)), u, -K.bill[0] * .12 * hook);
+    P(b0, K.bill[1] * 1.3, b1, K.bill[1] * (hook ? .9 : .6), C.leg); if (hook) P(b1, K.bill[1] * .9, out(out(b1, way, K.bill[0] * .42), u, -K.bill[0] * .5 * hook), K.bill[1] * .5, C.leg);
+    if (K.pouch) P(out(out(b0, way, .05), u, -.035), .045, out(out(b0, way, K.bill[0] * .72), u, -.025), .02, C.crown); }
+  if (near) {
+    const side = norm(cross(way, up)), brow = cross(side, way);
+    P(out(out(hd, brow, K.head * .62), way, K.head * .1), K.head * .62, out(out(hd, brow, K.head * .5), way, K.head * .9), K.head * .5, C.crown);
+    for (const j of [-1, 1]) { const e = out(out(out(hd, way, K.head * .72), side, j * K.head * .72), brow, K.head * .22); P(e, K.head * .22, e, K.head * .22, [.012, .009, .007]); }
+  }
+  // the legs and the tail behind
+  const tail = at(0, .005, -.5 * l - K.tail[0]);
+  P(rump, r3 * .9, tail, K.tail[1], C.wing, 0, u);
+  if (K.legs[0]) for (const j of near ? [-1, 1] : [0]) { const dangle = b.dangles || 0, k = at(.03 * j, -.03 - .1 * dangle, -.62 * l), e = at(.025 * j, -.035 - .3 * dangle, -.5 * l - K.tail[0] - K.legs[0]); P(k, K.legs[1] * 1.5, e, K.legs[1] * (near ? 1 : 1.6), C.leg); if (near) P(e, K.legs[1] * 1.1, out(e, f, -.07), K.legs[1] * .7, C.leg); }
+  // The wings: down all of a piece, and up again with the hand drawn in and a little late. At speed they are swept back, and the ends of the fingers bend up under the load
+  const a0 = Math.sin(beat), draws = Math.max(Math.cos(beat), 0) ** .8 * flap, late = Math.sin(beat - .8), swift = smooth(13, 20, b.v), load = .5 + .5 * Math.max(-Math.cos(beat), 0) * flap + .25 * Math.abs(b.bank);
+  for (const j of [-1, 1]) {
+    const roll = clamp(b.rolls * .1, -.16, .16) * -j, a = K.rest[0] + roll + (K.strokes[0] * a0 + .05) * flap, h = K.rest[1] + roll * 1.5 + (K.strokes[1] * late + .04) * flap, sw = K.sweep + .6 * draws + .7 * swift, sa = .1 - .18 * draws - .3 * swift, side = mul(r, j);
+    const arm = norm(add(mul(add(mul(side, Math.cos(a)), mul(u, Math.sin(a))), Math.cos(sa)), mul(f, Math.sin(sa)))), hv = add(mul(side, Math.cos(h)), mul(u, Math.sin(h))), hand = norm(add(mul(hv, Math.cos(sw)), mul(f, -Math.sin(sw))));
+    // (which way its under side leans: down in front as it goes down, up in front as it comes up)
+    const face = v => norm(add(mul(cross(v, f), j), mul(f, -.26 * Math.cos(beat) * flap)));
+    const root = at(.05 * j, .35 * r2, .16 * l), wrist = out(root, arm, K.arm * (1 - .1 * draws)), end = out(wrist, hand, K.hand), n1_ = face(arm), n2_ = face(hand), [c0, c1, c2] = K.chord, back = mul(f, -1);
+    if (!mid) { const tip = out(end, hand, K.fingers[1] * .7); P(out(root, back, c0 * .5), c0, wrist, c1, C.wing, 0, n1_); P(wrist, c1 * .95, tip, c2 * (K.fingers[0] ? .6 : .25), C.tip, 0, n2_); if (C.rear) P(out(root, back, c0 * 1.25), c0 * .5, out(wrist, back, c1 * 1.05), c1 * .5, C.rear, 0, n1_); continue; }
+    P(out(root, back, c0 * .45), c0, out(wrist, back, c1 * .3), c1, C.wing, 0, n1_); P(out(wrist, back, c1 * .2), c1 * .94, out(end, back, c2 * .1), c2, C.wing, 0, n2_);
+    if (C.rear) { P(out(root, back, c0 * 1.3), c0 * .5, out(wrist, back, c1 * 1.1), c1 * .5, C.rear, 0, n1_); P(out(wrist, back, c1), c1 * .5, out(end, back, c2 * .7), c2 * .6, C.rear, 0, n2_); }
+    const [n, long] = K.fingers, some = near ? n : Math.min(n, 2);
+    if (!n) { const w = norm(add(hand, mul(f, -.35 - .5 * sw))), m = out(end, w, long * .5); P(end, c2 * .92, m, c2 * .62, C.tip, 0, n2_); P(m, c2 * .62, out(out(m, norm(add(w, mul(f, -.3))), long * .55), u, .04 * load), .02, C.tip, 0, n2_); }
+    for (let i = 0; i < some; i++) {
+      // (they spread like the fingers of a hand, the foremost straight out and the last nearly back)
+      const q = some > 1 ? i / (some - 1) : .5, fan = lerp(-.12, .95, q) + sw * .35, w = norm(add(add(mul(hv, Math.cos(sw + fan * (1 - .3 * draws))), mul(f, -Math.sin(sw + fan * (1 - .3 * draws)))), mul(u, .16 + .2 * load * (1 - q)))), from = out(out(end, f, lerp(c2 * .75, -c2 * .8, q)), hand, -.05), size = long * lerp(1, .72, Math.abs(q - .25) * 1.2);
+      if (near) { const m = out(from, w, size * .55); P(from, .036, m, .031, C.tip, 0, n2_, .8); P(m, .031, out(out(m, w, size * .45), u, .05 * load), .014, C.tip, 0, n2_, .8); } else P(from, .07, out(from, w, size), .035, C.tip, 0, n2_);
+    }
+  }
+}
+// And what goes through the air as a ray through the water: a flat body that runs out on both sides into wings, a wave that goes along them from the body to the ends,
+// two horns before it and a long tail behind. Where it has had its belly over the lava all its life it is lighter below, and it has embers along its hind edge
+function layGlider(b, far, grown = 1) {
+  const K = skein.K, C = b.coat, s = b.size * K.size * grown, up = b.d, flap = b.flap * (STILL.matches ? .6 : 1), lift = Math.atan2(b.rise - b.airs, b.v) * .8, r0 = cross(b.way, up), f = norm(add(mul(b.way, Math.cos(lift)), mul(up, Math.sin(lift)))), u0 = cross(r0, f), cb = Math.cos(b.bank), sb = Math.sin(b.bank), r = sub(mul(r0, cb), mul(u0, sb)), u = add(mul(u0, cb), mul(r0, sb));
+  const beat = b.beat, much = .35 + .65 * flap, o = add(sub(b.p, cam.pos), mul(u, .07 * much * Math.cos(beat) * s)), g = b.shade ? b.shade.n : up, gw = b.shade ? b.shade.w - dot(g, cam.pos) : -1e5, thin = far * .0011 / s, glow = b.glow || 0, near = far < 19, mid = far < 52, dark = smooth(.12, -.1, dot(norm(cam.pos), sunDir()));
+  const at = (x, y, z) => [o[0] + (r[0] * x + u[0] * y + f[0] * z) * s, o[1] + (r[1] * x + u[1] * y + f[1] * z) * s, o[2] + (r[2] * x + u[2] * y + f[2] * z) * s];
+  const P = (a, ra, c, rc, col, under = 0, face = null, flat = .86, own = glow) => piece(a, Math.max(ra, thin) * s, c, Math.max(rc, thin) * s, glow && own === glow ? [col[0] * b.dusk[0], col[1] * b.dusk[1], col[2] * b.dusk[2]] : col, b.part, b.lit, own, FUR, g, gw, under, face ? mul(face, flat) : EVEN);
+  P(at(0, .01, .34), .17, at(0, .015, -.12), .25, C.back, .7, u, .62); P(at(0, .015, -.12), .24, at(0, 0, -.52), .07, C.back, .7, u, .6);
+  if (near) for (const j of [-1, 1]) { P(at(.13 * j, 0, .47), .045, at(.1 * j, -.03 - .02 * Math.sin(beat), .64), .022, C.wing, .5); const e = at(.185 * j, .055, .33); P(e, .017, e, .017, C.leg, 0, null, 0, .25 + .5 * dark); }
+  for (const j of [-1, 1]) {
+    const roll = clamp(b.rolls * .12, -.2, .2) * -j;
+    let x = .13, y = .015, z = .1;
+    // (each part further out is a little later in the wave, and goes further)
+    for (let i = 0; i < (mid ? 4 : 2); i++) {
+      const n = mid ? i : i * 2 + .5, e = .05 + roll * (.5 + .3 * n) + K.strokes[0] * (.35 + .33 * n) * much * Math.sin(beat - .75 * n), long = mid ? .3 - .015 * i : .56, back = [.02, .07, .14, .24][Math.round(n)] * (mid ? 1 : 2), ra = [.3, .25, .175, .1][Math.round(n)], rc = mid ? [.25, .175, .1, .02][i] : [.17, .03][i];
+      const a = at(x * j, y, z), nx = x + long * Math.cos(e), ny = y + long * Math.sin(e), nz = z - back, c = at(nx * j, ny, nz), face = norm(sub(mul(u, Math.cos(e)), mul(r, j * Math.sin(e))));
+      P(a, ra, c, rc, i % 2 ? C.wing : C.back, .8, face, .88);
+      if (near) { const p = at((x + .02) * j, y - .005, z - ra * .92), q = at(nx * j, ny - .005, nz - rc * .95); P(p, .013, q, .011, C.leg, 0, null, 0, .06 + (.12 + .1 * Math.sin(time * 1.3 + n + b.own[1] * 9)) * (.3 + dark)); }
+      x = nx; y = ny; z = nz;
+    }
+  }
+  // the tail, that comes after all the rest does
+  let was = at(0, 0, -.5);
+  for (let i = 1, n = mid ? 4 : 2; i <= n; i++) { const q = i / n, c = at(.1 * q * q * Math.sin(beat * .5 - 2 * q + b.own[2] * 9) - b.turns * .35 * q * q, .13 * q * much * Math.sin(beat - 2.6 - 1.6 * q), -.5 - 1.15 * q); P(was, .03 * (1 - .7 * (q - 1 / n)), c, .03 * (1 - .75 * q), i === n && near ? C.leg : C.wing, 0, null, 0, i === n && near ? .1 + .25 * dark : glow); was = c; }
+}
+// How much of the sun each has up there, where it sets later than on the land; and where its shadow comes down
+function litThere(b) {
+  const s = sunDir(), c = dot(b.p, s), off = c > 0 ? 1e9 : Math.sqrt(Math.max(dot(b.p, b.p) - c * c, 0)), low = dot(norm(cam.pos), s);
+  b.lit = smooth(planet.R + 4, planet.R + 30, off) * sunShows(b.p);
+  b.glow = .075 * b.lit * smooth(.1, -.05, low) * smooth(-.46, -.2, low);
+  if (b.glow) b.dusk = planet.K.tau.map((t, i) => planet.sunCol[i] * Math.exp((Math.min(...planet.K.tau) - t) * 5));   // (the last of it, red through all that air)
+  if (low < .02) b.shade = null; else if (!b.shade || Math.abs(time - b.seen) > .12 || skein.how === 'road') { b.seen = time; const q = shadeUnder(b.p); b.shade = q && (at => ({ d: norm(at), n: q[1], w: dot(q[1], at), at }))(add(q[0], cam.pos)); }
+}
+// lays out those near enough to have a body, or whose shadow falls near you
+const BODIES = [112, 134];
+function laySkein() {
+  const S = skein;
+  if (!S.K || S.of !== planet.beacons || mode === 'title' || foggy() || !S.birds.length) return;
+  if (S.how === 'road') { nearest(); if (!S.roads[S.on]) return; S.shows = goesNow(S.roads[S.on]); }
+  if (S.shows < .02 || Math.min(...S.birds.map(b => len(sub(b.p, cam.pos)))) > SIGHT * 1.2) return;
+  const f = cam.fwd, wide = Math.hypot(cam.fx, cam.fy) * 1.05, sees = (p, size) => { const v = sub(p, cam.pos), z = dot(v, f), m = len(v); return m < size + 2 || z > 0 && len(sub(v, mul(f, z))) < z * wide + size; };
+  for (const [far, b] of S.birds.map(b => [len(sub(b.p, cam.pos)), b]).sort((a, b) => a[0] - b[0])) {
+    if (far > SIGHT) continue;
+    litThere(b);
+    const fall = b.shade ? len(sub(b.shade.at, cam.pos)) : 1e9, shown = far < BODIES[1] && sees(b.p, 4);
+    // (from so high up a shadow comes down faint; and from under them one sees the side the sun is not on)
+    if (b.shade) b.lit *= lerp(1, .4, smooth(30, 60, far) * smooth(20, 90, len(sub(b.shade.at, b.p))));
+    if (shown || fall < 95 && sees(b.shade.at, 5)) layGreat(b, Math.min(far, Math.max(fall, 40)), (far < BODIES[1] ? smooth(BODIES[1], BODIES[0], far) : fall < 95 ? 1 : 0) * S.shows || .01);
+  }
+}
+// and those further off as a stroke each, where they are
+function skeinLetters(f) {
+  const S = skein;
+  if (!S.K || S.of !== planet.beacons || mode === 'title' || foggy() || S.shows < .02) return;
+  const up = norm(cam.pos), sun = dot(up, sunDir()), day = smooth(-.25, .25, sun), high = len(cam.pos) - planet.R, dips = Math.acos(clamp(planet.R / (planet.R + high), 0, 1)), C = S.birds[0].coat, pale = S.K.ray ? mul(C.leg, .6) : mul(C.back, .85);
+  for (const b of S.birds) {
+    const [x, y, z, far] = onPicture(b.p, f);
+    if (z < 1 || far < BODIES[0] - 14 || far > SIGHT) continue;
+    const lean = Math.abs(b.bank) > .4 ? Math.sign(b.bank) * Math.sign(dot(b.way, cam.fwd) || 1) : 0, flap = Math.sin(b.beat) * b.flap, c = lean ? (lean > 0 ? '\\' : '/') : flap > .3 ? 'v' : flap < -.3 ? '^' : '-';
+    // (dark before a bright sky; but from high up the sky over the edge of the world is dark, and before that, and before the land, the sun is on them)
+    const over = Math.asin(clamp(dot(sub(b.p, cam.pos), up) / far, -1, 1)) + dips, light = b.lit * (over < 0 ? .7 : smooth(80, 135, high) * smooth(.1, .45, over)), col = mix3([.3, .31, .34], pale, light);
+    letter(Math.round(x), Math.round(y), far, c, mul(b.lit && sun < .1 ? mix3(col, [.95, .55, .34], .6 * b.lit) : col, clamp(.3 + .7 * day, .08, 1)), S.shows * smooth(BODIES[0] - 14, BODIES[0], far) * smooth(SIGHT, SIGHT * .7, far));
+  }
+}
+// ---- how they sound
+//
+// Of those near you every stroke of their wings; and now and then a call from the one in front, that is answered down the line. It carries a long way, and a
+// little late, and by night it is nearly all there is of them.
+// says: which recording, how fast it is played, and how loud; or, of those that have no voice, how they do without
+const CALLS = { temperate: ['crane', .98, .3], ocean: ['raven', .5, .24], overgrown: ['crane', 1.75, .18], arid: ['', 0, .12], frozen: ['', 0, .22], molten: ['loon', .42, .26] };
+function saysOne(b, late = 0) {
+  const at = b.p, far = len(sub(at, cam.pos)), [name, rate, loud] = CALLS[planet.K.label] || CALLS.temperate, own = (.94 + .12 * b.own[3]) * (b.young ? 1.16 : 1), t = ac.currentTime + late + far / 343, vol = loud / (1 + far / 32), hz = 900 + 8000 / (1 + far / 55), to = placed(at);
+  if (name && play(name, vol, { at: t, rate: rate * own * (.98 + .04 * Math.random()), hz, to })) return;
+  // the white and black ones throw their bills together, a rattle that runs faster and dies away
+  if (planet.K.label === 'arid') { let s = 0; for (let k = 0; k < 15; k++) { const n = ac.createBufferSource(), f = ac.createBiquadFilter(); n.buffer = hiss; f.type = 'bandpass'; f.frequency.value = Math.min(1500 * own * (1 + .1 * (k & 1)), hz); f.Q.value = 7; n.connect(f).connect(swell(vol * 3 * (.5 + .5 * Math.sin(Math.PI * Math.min((k + 1) / 9, 1))) * (k > 10 ? .5 : 1), .002, .035, t + s)).connect(to); n.start(t + s, Math.random() * 1.8); n.stop(t + s + .05); s += .085 - .003 * k; } return; }
+  // and the swans, or where the recording is not there yet: a reed in a long throat, twice
+  for (const [k, up] of [[0, 1], [1, 1.12]]) lowing(430 * own * up, [0, 0, 640, 1350, .34, [.86, 1.04, .97]], .3, vol * .55, t + .42 * k, to);
+}
+function skeinSounds() {
+  const S = skein, K = S.K, t = time;
+  if (!soundsNow() || S.shows < .5) return;
+  for (const b of S.birds) {
+    const n = Math.floor((b.beat - 2) / 6.2832), far = len(sub(b.p, cam.pos));
+    if (n === b.struck) continue;
+    b.struck = n;
+    if (b.flap < .3 || far > 34) continue;
+    // (a breath of air at every stroke, lower the larger they are, and lowest from what is not a bird; and the swans' hum)
+    const vol = .1 * b.flap / (1 + (far / 6) ** 1.5), hz = (K.ray ? 230 : 900 / b.size / K.size) * (.9 + .2 * Math.random()), to = placed(b.p);
+    puff(hz, .8, vol, K.ray ? .16 : .05, K.ray ? .6 : .32 / K.beats, to);
+    if (planet.K.label === 'frozen') puff(690 * (.97 + .08 * b.own[3]), 9, vol * .8, .07, .2, to);
+  }
+  if (S.calls > t + 60) S.calls = 0;
+  if (t < S.calls) return;
+  const all = S.order.map(i => S.birds[i]), far = len(sub(all[0].p, cam.pos));
+  S.calls = t + (S.how === 'road' ? 8 : 6) + 9 * Math.random();
+  if (far > 420) return;
+  let late = 0;
+  for (let k = 0; k < all.length; k++) if (!k || Math.random() < .34) { saysOne(all[k], late); late += .35 + .5 * Math.random(); }
 }
 
 // ---- lines of light
@@ -16868,7 +17950,7 @@ function stampIn(spot) {
     // sent to the picture, with the coarser copies of the slopes and the colours it is drawn from further off
     const face = gl.TEXTURE_CUBE_MAP_POSITIVE_X + f, cut = (all, n, Kind, unit = 0) => { const o = new Kind(w * h * n); withoutFirs(unit, all, f, () => { for (let j = 0; j < h; j++) o.set(all[f].subarray(((j + y0) * S + x0) * n, ((j + y0) * S + x1) * n), j * w * n); }); return o; };
     gl.activeTexture(gl.TEXTURE0); gl.texSubImage2D(face, 0, x0, y0, w, h, gl.RED, gl.FLOAT, cut(p.height, 1, Float32Array));
-    if (p.trees.length) { gl.activeTexture(gl.TEXTURE0 + FIR_CAST); gl.texSubImage2D(face, 0, x0, y0, w, h, gl.RED, gl.FLOAT, cut(p.height, 1, Float32Array, FIR_CAST)); }
+    if (uprights().length) { gl.activeTexture(gl.TEXTURE0 + FIR_CAST); gl.texSubImage2D(face, 0, x0, y0, w, h, gl.RED, gl.FLOAT, cut(p.height, 1, Float32Array, FIR_CAST)); }
     gl.activeTexture(gl.TEXTURE11); gl.texSubImage2D(face, 0, x0, y0, w, h, gl.RED, gl.UNSIGNED_BYTE, cut(p.mat, 1, Uint8Array));
     for (const [unit, from] of [[1, p.normal], [2, p.albedo]]) {
       gl.activeTexture(gl.TEXTURE0 + unit);
@@ -16887,7 +17969,7 @@ function stampIn(spot) {
   const under = t => aside(norm(t.pos), spot.at) * R <= 5.5, left = (p.trees.left || []).concat(p.trees.filter(under)).filter(t => matAt(norm(t.pos)) === TREE);
   p.trees = p.trees.filter(t => !under(t));
   p.trees.left = left;   // (they are drawn still: woodNow())
-  gemsTrod(spot.at, (spot.long + 3) * 1.5 + 18);
+  standAnew();
 }
 
 // What each foot of it is on the ground: the note under the blow, Hz, from and to; how loud that is, the body of it, the middle and
@@ -20636,7 +21718,6 @@ function drawScene() {
   gl.uniform3fv(u.uBeaconCol, p.signal);
   sleeperDrawn(u);
   murkDrawn(u);
-  gemsDrawn(u);
   // A read signal's beam burns low and grey. Once all are read they come back up in the world's colour,
   // reach higher and pulse together, as the drone's chord completes.
   const beams = new Float32Array(20), done = p.beacons.length > 0 && p.beacons.every(b => b.got);
@@ -20712,7 +21793,7 @@ function inTwoGoes(dusk) {
   pass(scene);
   into(siftFbo, cols * 2, rows * 3, all.slice(0, 1));
   gl.useProgram(sift.p);
-  gl.uniform1f(sift.u.uPlain, view.plain); gl.uniform1f(sift.u.uDusk, dusk); gl.uniform1i(sift.u.uWoodDeep, 29);
+  gl.uniform1f(sift.u.uPlain, view.plain); gl.uniform1f(sift.u.uDusk, dusk); gl.uniform1i(sift.u.uWoodDeep, 29); gl.uniform1f(sift.u.uUpright, sortHere());
   pass(sift, { uQuarter: 22, uQuarterInfo: 23 });
   into(wholeFbo, cols * 4, rows * 6, all);
   gl.clearStencil(0); gl.clear(gl.STENCIL_BUFFER_BIT);
@@ -21041,7 +22122,7 @@ function drawText() {
 // What the yard is waiting for. (The first of the blocks are the land's six faces, the others their colours; and the shaders
 // are built beside all of that, the last of them by far the longest)
 function doing() {
-  if (owed.length) { going.owed = Math.max(going.owed, owed.length); reached(`s${going.owed - owed.length + owed.filter(isMade).length}`); }
+  if (owed.length) { going.owed = Math.max(going.owed, owed.length); const n = owed.filter(isMade).length; reached(`s${going.owed - owed.length + n}`); if (n === owed.length) reached('made'); }
   const building = !bigAsked || owed.length || early();
   if (yard.steps >= 12 && !building) reached('up');
   return `${yard.steps < 6 ? 'raising the land' : yard.steps < 12 ? 'painting it' : building ? 'building shaders' : 'almost there'}  ${howFar()}%`;
@@ -22188,6 +23269,7 @@ async function newPlanet(seed, at, wake) {
     for (let of = -1; of !== madeAt;) { while (!booted || lost) await nextFrame(); of = madeAt; await sends(uploading()); }
     await eased(drawIcon());
     await eased(seekLines());
+    await eased(warmHills());
     document.title = `${planet.words ? planet.words.name : planet.name} - planet.txt`;
     if (planet.words) await pressed(planet.words);
     // what the world's signals will say of it and its landform's line, measured now the world is finished
@@ -22235,16 +23317,30 @@ async function owing() {
     else await new Promise(r => setTimeout(r, 8));
   }
 }
-// Some drivers finish a shader only when it is first used, and that is better done before the fog opens than as it does:
-// one dot of the scene is drawn, that the yard then covers, and waited for
+// Some drivers finish a shader only when it is first used, and that is better done before the fog opens than as it does: so the
+// title's first picture is drawn here already, with the fog over it. None of it goes to the screen, and it is waited for
+function drawsUnseen(its) {
+  const was = scene, { on } = dream, { open, over } = yard;
+  scene = its; dream.on = on || its === dream.made;
+  mode = 'title'; yard.open = .5; yard.over = true;
+  orbit();
+  drawScene();
+  mode = 'loading'; yard.open = open; yard.over = over;
+  scene = was; dream.on = on;
+  setsFence();
+}
 async function firstUse() {
   if (scene.used || !yard.since) return;
   scene.used = true;
-  const u = scene.u;
-  gl.bindFramebuffer(gl.FRAMEBUFFER, wholeFbo); gl.viewport(0, 0, 1, 1); gl.useProgram(scene.p);
-  gl.uniform1i(u.uHeight, 0); gl.uniform1i(u.uNormal, 1); gl.uniform1i(u.uAlbedo, 2); gl.uniform1i(u.uNoise, 3); gl.uniform1i(u.uMat, 11); gl.uniform1i(u.uTops, 12); gl.uniform1i(u.uRingTex, 17); woodRead(u);
-  gl.drawArrays(gl.TRIANGLES, 0, 3);
-  if (!sideways) { setsFence(); while (!lost && !passed()) await new Promise(r => setTimeout(r, 8)); return; }
+  await sendsLong(() => drawsUnseen(scene));
+  if (!sideways) {
+    while (!lost && !passed()) await new Promise(r => setTimeout(r, 8));
+    reached('seen');
+    // (and the scene with this world's giant in it, or everything would stand still as it gets up)
+    if (dream.made && dream.ready && !lost) await sendsLong(() => drawsUnseen(dream.made));
+    while (!lost && !passed()) await new Promise(r => setTimeout(r, 8));
+    return;
+  }
   const done = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
   gl.flush();
   while (!lost && done && gl.clientWaitSync(done, 0, 0) === gl.TIMEOUT_EXPIRED) await new Promise(r => setTimeout(r, 8));
@@ -22318,6 +23414,7 @@ function frame(now) {
     lifeStep(dt);
     townStep(dt);
     wildStep(dt);
+    skeinStep(dt);
     yonderStep(dt);
     craftStep(dt);
     rushing();
@@ -22373,20 +23470,21 @@ const notice = document.getElementById('notice');
 // opened; next: of another world in the same page; both in ms from the start. (The driver keeps the shaders it has built, and that is the
 // longest of it: a page whose shaders are others than the last time goes by how long it took when they last were, new)
 const TOOK = 'planet.txt/took', SHADERS = hashStr(SCENE + CELLS + FINAL), PLAN = {
-  page: { p1: 500, p2: 900, p3: 1200, p4: 1500, h1: 1900, h2: 2100, h3: 2300, h4: 2500, h5: 2700, h6: 2900, c1: 3200, c2: 3400, c3: 3600, c4: 3800, c5: 4000, c6: 4200, land: 4800, s1: 6200, s2: 7800, s3: 9400, up: 11000, end: 12000 },
-  // (of a page that is told only when all of them are built, and does the last of the land behind them)
-  whole: { p4: 1500, h1: 1900, h2: 2100, h3: 2300, h4: 2500, h5: 2700, h6: 2900, c1: 3200, c2: 3400, c3: 3600, c4: 3800, c5: 4000, c6: 4200, s8: 10000, land: 10800, up: 11000, end: 12000 },
+  page: { p1: 500, p2: 900, p3: 1200, p4: 1500, h1: 1900, h2: 2100, h3: 2300, h4: 2500, h5: 2700, h6: 2900, c1: 3200, c2: 3400, c3: 3600, c4: 3800, c5: 4000, c6: 4200, land: 4800, s1: 6200, s2: 7800, s3: 9400, made: 10600, up: 11000, end: 12000 },
+  // (of a page that is told only when all of them are built, and does the last of the land behind them. The end of it is the first use of the two scenes)
+  whole: { p4: 2000, h1: 2600, h2: 3100, h3: 3500, h4: 4000, h5: 4600, h6: 5200, c1: 5600, c2: 5800, c3: 6000, c4: 6200, c5: 6400, c6: 6600, made: 12500, land: 16200, up: 16300, seen: 24000, end: 34000 },
   next: { h1: 250, h2: 400, h3: 550, h4: 700, h5: 850, h6: 1000, c1: 1200, c2: 1350, c3: 1500, c4: 1650, c5: 1800, c6: 1950, land: 2300, up: 2400, end: 2500 },
 };
-const going = { of: 'page', from: 0, at: 0, base: 0, shown: 0, owed: 0, was: {}, plan: PLAN.page };
+const going = { of: 'page', from: 0, at: 0, base: 0, set: 0, shown: 0, owed: 0, was: {}, plan: PLAN.page };
 let took = {};
 try { took = JSON.parse(localStorage.getItem(TOOK)) || {}; } catch (e) { /* no storage */ }
-function setsOff(of) { Object.assign(going, { of, from: of === 'page' ? 0 : performance.now(), base: 0, shown: 0, owed: 0, was: {}, plan: PLAN[of] }); const as = took[of === 'page' && took.of !== SHADERS ? 'new' : of]; if (as && as.end > 0) going.plan = as; going.at = going.from; }
+function setsOff(of) { Object.assign(going, { of, from: of === 'page' ? 0 : performance.now(), base: 0, set: 0, shown: 0, owed: 0, was: {}, plan: PLAN[of] }); const as = took[of === 'page' && took.of !== SHADERS ? 'new' : of]; if (as && as.end > 0) going.plan = as; going.at = going.from; }
 function reached(what) {
   const G = going, P = G.plan, now = performance.now();
   if (what in G.was) return;
   G.was[what] = Math.round(now - G.from); G.at = now;
   if (P[what]) G.base = Math.max(G.base, P[what] / P.end);
+  G.set = Math.max(G.base, G.shown);
   if (what !== 'end') return;
   G.shown = 1; took[G.of] = G.was;
   if (G.of === 'page' && took.of !== SHADERS) { took.of = SHADERS; took.new = G.was; }
@@ -22396,8 +23494,8 @@ function howFar() {
   const G = going, P = G.plan;
   let next = 1;
   for (const k in P) if (!(k in G.was) && P[k] / P.end > G.base) next = Math.min(next, P[k] / P.end);
-  // (at an even pace for as long as it should take. Where it takes longer it goes on toward the end, ever slower: it never stands)
-  const T = Math.max((next - G.base) * P.end, 80), t = performance.now() - G.at, by = G.base + .6 * (next - G.base) * Math.min(t / T, 1);
+  // (from where it stood, at an even pace for as long as it should take. Where it takes longer it goes on toward the end, ever slower: it never stands)
+  const T = Math.max((next - G.base) * P.end, 80), t = performance.now() - G.at, by = G.set + .6 * Math.max(next - G.set, 0) * Math.min(t / T, 1);
   G.shown = Math.max(G.shown, t < T ? by : lerp(by, .99, 1 - 1 / (1 + (t - T) / 9000)));
   return Math.floor(G.shown * 100);
 }

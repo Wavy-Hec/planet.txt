@@ -30,7 +30,7 @@ you do, tucks its wings in for a dive and holds them out to slow down, and low o
 with it, and comes up to meet it as it sets down. Standing, it folds its wings over its back, ticks as it cools, and turns
 its bow after you as you walk round it.
 
-![the ship from behind as it leans into a turn over a bay, mountains ahead, one wing red and one white, its ring of an engine burning](shots/ship.jpg)
+![the ship from behind and a little above, like a bird with one wing red and one white, leaning into a turn over the sea, the planet's ring rising out of the horizon](shots/ship.jpg)
 
 Nothing sits on the screen but the world. The key that does something where you are, such as `f land`,
 comes up for a moment and goes again; `esc` opens the menu. The ship sets
@@ -50,6 +50,11 @@ Hold `space` in the air and a kite opens over you. It has no engine: look down a
 climbs for as long as your speed lasts. The air rises in the beam of every signal you have read: specks of light go up in it, and
 if you stand there and hold `space` so do you, to 160 metres. It rises along the slopes the wind blows on, too. From the top of a beam
 you can sail a third of the way round the world, and the next signal is mostly nearer than that.
+On a long glide you may not be alone. A line of large birds comes over your way, opens to both sides of you and keeps your pace for a
+while: cranes, storks, pelicans, swans, on each kind of world its own. They know something about the air that you do not.
+
+![gliding under an orange kite at evening, golden pelicans close by on the right, the sun beside a planet's ring that stands up out of the horizon](shots/birds.jpg)
+
 Down some of the slopes runs a line of small lights. A glimmer goes down it now and then and shows how fast; slide it,
 and each light you go through flies apart in sparks and plays the next note of that world's own tune.
 
@@ -398,7 +403,7 @@ slowed to a third: a bison, a crane, an elk, a bear, a loon, and on the desert t
 A planet is 480 to 660 m in radius, three to four kilometres round. It is a height map on the six
 faces of a cube, 1024x1024 each, a point every metre or so, built from the seed with layered
 Perlin noise: one layer for continents, a ridged one for mountains, a fine one for roughness. Some
-kinds of planet add craters or terraces. Crystals and rock spires are stamped in as bumps, and trees for the shade they throw.
+kinds of planet add craters or terraces. Trees, crystals and rock towers are stamped in as bumps, for you to walk against and for the shade they throw.
 Normals, colours and a material for every texel are baked in the same pass. All of that runs once
 on the CPU and takes two or three seconds; the heights are worked out on worker threads where the
 browser has them. The same heights are what the ship and your feet collide with.
@@ -417,7 +422,7 @@ Drawing is three passes on the GPU.
    compared with the cell's six samples. The only letters in the picture are the animals' coats, and on a world made
    from a text, that text: its water reads its marks from it, along each row, in place of `-~=`.
    Close by, a cell also draws the shapes of things. The first pass notes, for anything within
-   70 m, which part of it a pixel shows: which band of a rock spire, which
+   70 m, which part of it a pixel shows: which block of a rock tower, which
    of a crystal's six faces, which plate of the ship, which stone of a ring. Where the
    distance steps between neighbouring samples (the edge of a thing against what is behind it)
    or the part changes, the cell takes the line character that runs that way, `| [ ] _ / \`.
@@ -429,10 +434,10 @@ Drawing is three passes on the GPU.
 
 This is what keeps the picture steady.
 
-- A rock spire is a near-vertical wall, so the height of a ray above the ground says
+- A cliff is a near-vertical wall, and so is a rock tower to a ray on its way to the sun, so the height of a ray above the ground says
   little about how far it can safely go. The march reads a small pyramid of maps of the highest
   and steepest ground in each block: long steps where the way is clear, short ones among steep
-  things, so a spire near you is not stepped over whole.
+  things, so nothing that thin is stepped over whole.
 - Surface detail (the mottling of the ground, the beds of a cliff and the cracks in them, the strata of a rock, the swell
   and the surf) is drawn only where the picture can resolve it. Anything finer than about four
   characters fades out, because the picture would show it only as static.
@@ -463,8 +468,12 @@ tree is, the closer its sprays draw together, until two of them lie on one anoth
 change as you walk up to it. They are drawn before the march, which reads them, goes no farther than they stand, and lights them as it
 lights the land.
 
-The ship is some flat plates on joints, moved in the script, wing by wing, and drawn as triangles, as games drew them twenty-five years ago. The crystals
-round you are, too. Everything small that somebody left is made of the same few rounded and squared pieces as the animals.
+Crystals and rock towers are made in the same way. A crystal is a few leaning pieces out of one root, each with six flat sides and a slanted
+point. A tower in the desert is one rock that has split: a core in two halves, the shoulders that have broken off round it, a slab of the hardest
+bed that hangs over the top, and the blocks that have come down; its beds, red and cream, lie at the same heights all over that world. On a lava
+world it is a bundle of basalt columns, broken off aslant. No two are alike, so you can find your way by them.
+
+The ship is some flat plates on joints, moved in the script, wing by wing, and drawn as triangles, as games drew them twenty-five years ago. Everything small that somebody left is made of the same few rounded and squared pieces as the animals.
 
 The animals are not marched. Each is thirty or forty rounded pieces, drawn as triangles over the marched picture before
 the characters are chosen, with the depth the march left deciding what hides them; a herd costs next to nothing. The
