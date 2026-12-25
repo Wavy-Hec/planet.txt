@@ -11447,13 +11447,13 @@ const SORTS = {
     lots: GEM_LOTS.length,
     lotOf(Q, k, px) { const fine = px * 2 ** (.5 * (Q[k + 2] * .618 % 1) - .26); return fine < GEM_FINE[1] ? 0 : fine < GEM_FINE[3] ? 1 : 2; },
     laid(k) { const [pieces, sides] = GEM_LOTS[k]; return { lot: [pieces, sides, 0, 0], size: 9 * pieces * sides }; },
-    own: (s, i) => [i, ...liesUnder(s)],
+    own: (s, i) => [i, ...(s.lies || (s.lies = liesUnder(s)))],
   },
   [SPIRE]: {
     lots: TOWER_LOTS.length,
     lotOf(Q, k, px) { const fine = px * 3.6 / Q[k + 1] * 2 ** (.5 * (Q[k + 2] * .618 % 1) - .26); return [1, 5, 7, 9].filter(q => fine >= TOWER_FINE[q]).length; },
     laid(k) { const flat = planet.K.props[0].flat, [blocks, beds, corners] = (flat ? TOWER_LOTS : BASALT_LOTS)[k]; return { lot: [blocks, beds, corners, flat ? 0 : 1], size: (beds ? 12 : 9) * blocks * corners + 3 * corners }; },
-    own: s => [s.no, ...liesUnder(s)],
+    own: s => [s.no, ...(s.lies || (s.lies = liesUnder(s)))],
   },
 };
 // (one of them has been trodden on, or the ground changed: they are gone through again. One stands as long as the ground at its place is of its sort)
@@ -19286,11 +19286,14 @@ function stampIn(spot) {
     const [x0, x1] = span(0), [y0, y1] = span(1), w = x1 - x0, h = y1 - y0;
     if (w <= 0 || h <= 0 || x0 >= S || y0 >= S || x1 <= 0 || y1 <= 0) continue;
     const H = p.height[f], C = p.albedo[f], N = p.normal[f], M = p.mat[f], q = [0, 0, 0], bare = coatOf(spot.at), paint = bare.slice(0, 3).map(v => 255 * v ** (1 / 2.2));
+    // (a tower of rock whose middle the foot does not come down on is left as it was: it is drawn whole for as long as its middle stands, and with a side
+    // of it trodden away one could walk into it)
+    const stand = p.spikes.filter(t => dot(t.pos, spot.at) > .999 * R).map(t => [norm(t.pos), t.r]).filter(([d]) => { const to = sub(d, spot.at); return len(to) * R < spot.long + 9 && Math.hypot(dot(to, side) * R / spot.wide, (dot(to, spot.on) * R - 1) / spot.long) >= 1.35; });
     for (let j = y0; j < y1; j++) for (let i = x0; i < x1; i++) {
       faceDir(f, i, j, q);
       const a = ((q[0] - spot.at[0]) * side[0] + (q[1] - spot.at[1]) * side[1] + (q[2] - spot.at[2]) * side[2]) * R, b = ((q[0] - spot.at[0]) * spot.on[0] + (q[1] - spot.at[1]) * spot.on[1] + (q[2] - spot.at[2]) * spot.on[2]) * R;
       const e = Math.hypot(a / spot.wide, (b - 1) / spot.long), k = j * S + i, deep = smooth(1.12, .72, e), out = smooth(1.35, 1, e);
-      if (out <= 0) continue;
+      if (out <= 0 || M[k] === SPIRE && stand.some(([d, r]) => Math.hypot(q[0] - d[0], q[1] - d[1], q[2] - d[2]) * R < r)) continue;
       if ([TREE, CRYSTAL, SPIRE].includes(M[k])) { M[k] = bare[3]; H[k] = Math.min(H[k], spot.h + .2); C[k * 4 + 3] = 0; for (let c = 0; c < 3; c++) C[k * 4 + c] = paint[c]; }
       H[k] -= 1.05 * deep;
       for (let c = 0; c < 3; c++) C[k * 4 + c] *= 1 - .42 * out;
