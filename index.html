@@ -1632,7 +1632,7 @@ uniform vec3 uRock;
 uniform vec4 uFind[3], uFindB[3];   // the things to find, the stones first, then the wreck, then the cairn: where and what (0 none, 1 stones, 2 wreck, 3 cairn); which way it faces and one number more
 uniform vec3 uTreeCol, uTreeGlowCol;   // the trees' colour, and the colour they glow if they glow
 uniform float uTreeGlow, uTreeNight;   // how much they glow; 1 if only at night
-uniform vec4 uMark;   // where the giants of a grove light the ground round them: its middle, and the cosine of its reach
+uniform vec4 uMark;   // where the giants of a grove light the ground round them, or the ice of a rift is lit from under it: its middle, and the cosine of its reach
 uniform vec4 uBeacon[5];
 uniform vec4 uGate;      // seen through a door (seeThrough() in the script): the plane the rays begin at, as those before it are on this side of it; 0 anywhere else
 #define SLEEPER 0
@@ -3150,6 +3150,12 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
     // (the ground under a fir that glows has the light of it, from so far off that the tree itself is too small to be drawn)
     bool under = uTreeNight > .5 && al.a > .2;
     if (under) em *= smoothstep(120., 500., t);
+    // In a rift the light comes up from far under the ice. From over its lips that is one glow; down in it, by the cracks it comes
+    // through: all of it as bright as from up there would be a white wall
+    if (em > .004 && t < 170. && uTreeNight < .5 && dot(d, uMark.xyz) > uMark.w && mat != ${CRYSTAL}. && mat != ${TREE}. && !byCrystal(d)) {
+      float crack = 1. - abs(2. * n3(p * .13 + .5 * n3(p * .31)) - 1.), thin = 1. - abs(2. * n3(p * .47 + 7.) - 1.);
+      em *= mix(.07 + .5 * smoothstep(.93, 1., crack) + .22 * smoothstep(.94, 1., thin), 1., smoothstep(25., 170., t));
+    }
     // Each crystal facet glows at its own brightness. Within ten metres or so a crystal is drawn darker, its
     // glow and the light it takes alike: close up the two drown its facets in light, sun and headlamp most of
     // all, and it would be drawn as a wall of #. The ground at its foot has some of its colour and glow, by the
@@ -20626,7 +20632,7 @@ function drawScene() {
   gl.uniform1f(u.uTreeGlow, p.treeGlow);
   gl.uniform3fv(u.uTreeGlowCol, p.treeGlowCol);
   gl.uniform1f(u.uTreeNight, p.treeNight);
-  gl.uniform4f(u.uMark, ...(p.mark && p.mark.what === 'grove' ? [...p.mark.d, Math.cos(p.mark.r / p.R)] : [0, 1, 0, 2]));
+  gl.uniform4f(u.uMark, ...(p.mark && (p.mark.what === 'grove' || p.mark.what === 'rift') ? [...p.mark.d, Math.cos(p.mark.r / p.R)] : [0, 1, 0, 2]));
   gl.uniform3fv(u.uBeaconCol, p.signal);
   sleeperDrawn(u);
   murkDrawn(u);

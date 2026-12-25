@@ -52,6 +52,9 @@ if you stand there and hold `space` so do you, to 160 metres. It rises along the
 you can sail a third of the way round the world, and the next signal is mostly nearer than that.
 Down some of the slopes runs a line of small lights. A glimmer goes down it now and then and shows how fast; slide it,
 and each light you go through flies apart in sparks and plays the next note of that world's own tune.
+
+![sliding on your back over evening snow past a street lamp and tall crystals, the planet's ring across the sky, then over an edge and down into a rift of glowing ice, small lamps leading the way](shots/slide.webp)
+
 With the sound on, the signals you have not read call out from a few hundred metres, louder as you come
 closer and in the ear on their side. Each call is a pulse of the beam's light, heard as much later
 as sound takes to come that far, so a beam across a valley is seen to pulse and then heard. Each one
