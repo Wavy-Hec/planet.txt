@@ -5752,7 +5752,7 @@ void main() {
     vec2 c = fract(tf), px1 = vec2(uTextCell.x / 8.) / uTextCell;
     float k = ink(uFont, tx.x, c), sh = 0.;
     for (int i = 1; i < 4; i++) { vec2 q = c - px1 * vec2(float(i & 1), float(i >> 1)); if (q.x > 0. && q.y > 0.) sh = max(sh, ink(uFont, tx.x, q)); }
-    over = vec4((tx.y == 10 ? vec3(.68) : tx.y == 11 ? uAccent : tx.y == 13 ? vec3(.42) : vec3(1.)) * k, max(max(k, tx.y == 13 ? 0. : sh * .85), tx.y == 12 ? .5 : 0.));
+    over = vec4((tx.y == 10 ? vec3(.68) : tx.y == 11 ? mix(uAccent, vec3(1.), .5) : tx.y == 13 ? vec3(.42) : vec3(1.)) * k, max(max(k, tx.y == 13 ? 0. : sh * .85), tx.y == 12 ? .5 : 0.));
   } else if (tx.y > 0) {
     int s = tx.y % 16;
     vec3 fg = s == 8 ? vec3(.2) : s == 2 || s == 6 ? uDim : s == 4 ? vec3(0.) : s == 5 || s == 7 ? uAccent : vec3(.9);
@@ -6785,10 +6785,13 @@ const HUES = {   // the grass, the grass gone to straw, and the flowers: three k
   airless: ['#8f8a82', '#6d6862', '#b9b2a6', '#77716a', '#8f8a82'],
   quiet: ['#7c8272', '#8a8170', '#a9a79c', '#94907f', '#8d8580'],
 };
-// Within the first of these, metres, everything that grows is there; out to the second, on a machine with time to spare, ever
-// less of it
-const PLANTS_OUT = 19, PLANTS_FAR = 43;
-const plants = { of: null, at: null, known: new Map(), more: false, list: [], beyond: { of: null, at: null, list: [], next: [], todo: null } };
+// Each is seen from a distance of its own, from a third of the first of these to all of it, metres: round you stands all that
+// grows, further out ever less of it, and no two of them come into sight together. Stones and shells, flat as they lie, from
+// as much of the second.
+const PLANTS_FAR = 38, PLANTS_OUT = 19, PATCH = 8;
+// (known: the patches worked out, by where they are; at: where the eye was as those round it were last looked up; there: the same for an eye on the
+// other side of a door; pace: how fast the eye goes)
+const plants = { of: null, known: new Map(), banks: [], at: null, list: [], round: [], next: [], there: { at: null, list: [], round: [], next: [] }, was: null, then: 0, pace: 0 };
 // a number of its own for each texel, and as many more as it needs
 const lot = (key, n) => { let h = Math.imul(key ^ Math.imul(n + 1, 0x9E3779B1), 0x85EBCA6B); h = Math.imul(h ^ h >>> 13, 0xC2B2AE35); return ((h ^ h >>> 16) >>> 0) / 4294967296; };
 // what stands at place n of texel (i, j) of face f, if anything does
@@ -6796,7 +6799,7 @@ function sprout(f, i, j, n) {
   const p = planet, key = (f * S + j) * S + i, u = k => lot(key, n * 16 + k), d = faceDir(f, i + u(1) - .5, j + u(2) - .5), m = matAt(d), h = heightAt(d), world = p.K.label, R = p.R;
   if (p.sea && h < .25 || solidGround(m) || wornAt(d)) return null;
   // (the texels are smaller toward the corners of a face: as many plants to a square metre there as in the middle)
-  const s = (2 * i + 1) / S - 1, t = (2 * j + 1) / S - 1, v = u(3) * (1 + s * s + t * t) ** 1.5, size = .7 + .6 * u(4), thing = (kind, hue, tall) => ({ p: mul(d, R + h), up: d, kind, hue, tall: tall * size, ph: 6.28 * u(5), out: PLANTS_OUT * (.35 + .65 * u(6)), lot: u(7) });
+  const s = (2 * i + 1) / S - 1, t = (2 * j + 1) / S - 1, v = u(3) * (1 + s * s + t * t) ** 1.5, size = .7 + .6 * u(4), thing = (kind, hue, tall) => ({ p: mul(d, R + h), up: d, kind, hue, tall: tall * size, ph: 6.28 * u(5), out: (kind === 'stone' || kind === 'shell' ? PLANTS_OUT : PLANTS_FAR) * (.35 + .65 * u(6)), lot: u(7) });
   // along a stream, in its wet margin, reeds
   let by = 1e9;
   for (const q of plants.banks) by = Math.min(by, gapTo(q.d, d) - q.half);
@@ -6816,58 +6819,46 @@ function sprout(f, i, j, n) {
   return null;
 }
 const solidGround = m => m === TREE || m === SPIRE || m === CRYSTAL || m === WATER || m === LAVA || m === ICE;
-// everything that grows within sight of here, looked up again every metre and a half you go; what has not been worked out
-// before a little at a time, over a few frames
-function growRound(up) {
-  const p = planet, P = plants, here = [];
-  let made = 0;
-  if (P.of !== p) { P.known.clear(); P.of = p; }
-  P.at = up; P.list = []; P.more = false;
-  P.banks = [];
-  for (const T of p.streams || []) for (const q of T.at) if (gapTo(q.d, up) < PLANTS_OUT + 4) P.banks.push(q);
-  // (every texel within reach, and always in the same order, so none comes and goes as you walk, nor which of two is in front)
-  texelsNear(up, PLANTS_OUT, (f, k) => {
-    const key = f * S * S + k;
-    let has = P.known.get(key);
-    if (!has) {
-      if (++made > 170 && !me.fresh) { P.more = true; return; }
-      P.known.set(key, has = [0, 1].map(n => sprout(f, k % S, Math.floor(k / S), n)).filter(Boolean));
-    }
-    here.push([key, has]); P.list.push(...has);
-  });
-  // (the nearest last, over the others)
-  const far = new Map(P.list.map(q => [q, dot(q.up, up)]));
-  P.list.sort((a, b) => far.get(a) - far.get(b));
-  if (P.known.size > 24000) P.known = new Map(here);
+// The ground is taken by the patch, so many texels each way. What stands on one is worked out once, when it is wanted, and kept
+function grows(b) {
+  const P = plants;
+  P.banks = []; b.list = []; b.wide = 0;
+  for (const T of planet.streams || []) for (const q of T.at) if (gapTo(q.d, b.d) < q.half + 9) P.banks.push(q);
+  for (let k = 0; k < PATCH * PATCH * 2; k++) {
+    const q = sprout(b.f, b.i + (k >> 1) % PATCH, b.j + Math.floor(k / 2 / PATCH), k & 1);
+    if (q) { b.list.push(q); b.wide = Math.max(b.wide, len(sub(q.p, b.p)) + 1); }
+  }
+  return b.list;
 }
-// and the ones beyond, small as they are there, in no order: a round every five metres you go, a little of it a frame
-function growBeyond(up) {
-  const p = planet, P = plants;
-  if (P.beyond.of !== p || !P.beyond.todo && gapTo(P.beyond.at, up) > 5) {
-    const todo = [];
-    const inner = Math.cos((PLANTS_OUT - 9) / p.R);
-    texelsNear(up, PLANTS_FAR, (f, k) => { if (dot(faceDir(f, k % S, Math.floor(k / S)), up) < inner) todo.push(f * S * S + k); });
-    P.beyond = { of: p, at: up, list: P.beyond.of === p ? P.beyond.list : [], next: [], todo };
-  }
-  const B = P.beyond;
-  if (!B.todo) return;
-  for (let n = 0; n < 420 && B.todo.length; n++) {
-    const key = B.todo.pop();
-    let has = P.known.get(key);
-    if (!has) P.known.set(key, has = [0, 1].map(n => sprout(Math.floor(key / S / S), key % S, Math.floor(key / S) % S, n)).filter(Boolean));
-    for (const q of has) if (q.kind !== 'shell' && q.kind !== 'stone') B.next.push(q);
-  }
-  if (!B.todo.length) { B.list = B.next; B.next = B.todo = null; }
+// The patches round an eye at c that looks along F, looked up again every two metres it goes: of those near by the plants, the
+// nearest last, over the others; of those beyond, as far as anything is seen and some way further, the patches, for plantsFor()
+// to go through. What is there and not worked out yet is next, a few a frame, and so is ready before it is within sight; after
+// a jump that is what lies behind you, and what is before you is there at once
+function growRound(Q, c, F) {
+  const p = planet, P = plants, up = norm(c);
+  if (P.of !== p) { P.known.clear(); P.of = p; P.there.at = null; }
+  Q.at = c.slice(); Q.list = []; Q.round = [];
+  texelsNear(up, PLANTS_FAR + 14, (f, k, d) => {
+    const key = f * S * S + k;
+    let b = P.known.get(key);
+    if (!b) P.known.set(key, b = { f, i: k % S, j: Math.floor(k / S), d, p: mul(d, p.R + heightAt(d)), wide: PATCH, list: null });
+    const v = sub(b.p, c), far = len(v);
+    if (far < PLANTS_OUT && (b.list || dot(v, F) > -b.wide)) Q.list.push(...(b.list || grows(b))); else if (far < PLANTS_FAR + 14 && !(b.list && !b.list.length)) Q.round.push(b);
+  }, PATCH);
+  const far = new Map(Q.list.map(q => [q, dot(q.up, up)]));
+  Q.list.sort((a, b) => far.get(a) - far.get(b));
+  Q.next = Q.round.filter(b => !b.list);
+  if (P.known.size > 3000) for (const [key, b] of P.known) if (gapTo(b.d, up) > 90) P.known.delete(key);
 }
 // ---- letters at a place of their own (LOOSE)
 // For each: the middle of it on the screen, how far off, which character, its colour, how much of it shows, and where the light on it is taken
-const LETTER = 10, LETTERS = 14000, letters = { at: new Float32Array(LETTERS * LETTER), n: 0, wide: 0, high: 0, vao: null, data: null };
+const LETTER = 10, LETTERS = 14000, letters = { at: new Float32Array(LETTERS * LETTER), n: 0, wide: 0, high: 0, vao: null, data: null, beyond: false };
 // (some thousands are set in a frame, so nothing is made here that would have to be cleared away again. light: how much of the ink)
 const GLYPH_OF = new Map([...GLYPHS].map((c, i) => [c, i]));
 function letter(x, y, far, c, ink, shows = 1, fx = -1, fy = 0, light = 1) {
   const L = letters, A = L.at;
   if (L.n >= LETTERS || shows <= .02 || x < -view.cw || y < -view.ch || x > L.wide + view.cw || y > L.high + view.ch) return;
-  if (yonder.hole && behindDoor(x, y, far) || yonder.looks && far < 45) return;
+  if (yonder.hole && behindDoor(x, y, far) !== L.beyond || yonder.looks && far < 45) return;
   const k = L.n++ * LETTER;
   A[k] = x; A[k + 1] = y; A[k + 2] = 1 - Math.exp(-far / 120) - .01; A[k + 3] = GLYPH_OF.get(c);
   A[k + 4] = ink[0] * light; A[k + 5] = ink[1] * light; A[k + 6] = ink[2] * light; A[k + 7] = shows; A[k + 8] = fx; A[k + 9] = fy;
@@ -6881,16 +6872,26 @@ function onPicture(p, f = lens()) {
 // What grows, in letters. A plant is laid out from its foot in rows of the picture, by its own numbers alone, and the foot is
 // set on a whole pixel, so it goes past with its shape kept. Nearer by it has more strokes and more blades: each comes in
 // faint at the end of the others, which stay where they are.
+// The plants before the eye; and through an open door those on its other side, for an eye there (seeThrough()), worked out as you come up to it
 function plantLetters() {
-  const P = plants, up = norm(cam.pos);
-  if (len(cam.pos) - planet.R - groundAt(up) > 16) return;
-  if (P.of !== planet || P.more || gapTo(P.at, up) > 1.5) growRound(up);
-  const wide = 1 + ((PLANTS_FAR - 5) / PLANTS_OUT - 1) * view.more;
-  if (view.more > 0 && !P.more) growBeyond(up);
-  // (those of the round beyond take over two metres short of where the others end)
-  const seam = view.more > 0 && P.beyond.of === planet && P.beyond.list.length ? PLANTS_OUT - 2 : 1e9;
+  const P = plants, up = norm(cam.pos), dt = time - P.then;
+  // (how fast the eye goes; from one place to another in no time is not going)
+  if (dt) { const v = P.was && dt > 0 ? len(sub(cam.pos, P.was)) / dt : 0; P.pace += ((v < 200 ? v : 0) - P.pace) * Math.min(1, Math.abs(dt) * 5); P.was = cam.pos.slice(); P.then = time; }
+  plantsFor(cam, P);
+  const q = yonder.near.find(q => q.what === 'door' && !q.gone && gapTo(q.d, up) < 14);
+  if (!q || mode !== 'walk') return;
+  const over = crossing(q);
+  letters.beyond = !!yonder.hole && yonder.hole.q === q;
+  plantsFor({ pos: over.place(cam.pos), fwd: over.way(cam.fwd), right: over.way(cam.right) }, P.there, letters.beyond);
+  letters.beyond = false;
+}
+function plantsFor({ pos: c, fwd: F, right: R }, Q, seen = true) {
+  const P = plants, up = norm(c), U = cross(R, F);
+  if (len(c) - planet.R - groundAt(up) > 2.5 * PLANTS_FAR) return;
+  if (P.of !== planet || !Q.at || len(sub(c, Q.at)) > 2) growRound(Q, c, F);
+  for (let n = 0; n < 3 && Q.next.length;) { const b = Q.next.pop(); if (!b.list) { grows(b); n++; } }
+  if (!seen) return;
   const { cw, ch } = view, W = gl.drawingBufferWidth, H = gl.drawingBufferHeight, f = lens(), t = time, air = planet.atmo > 0 ? 1 - .85 * murk.now : 0, blow = levelAt(up)[0], hues = (HUES[planet.K.label] || HUES.temperate).map((h, i) => (murk.now ? mix3(hex(h), hex(HUES.quiet[i]), murk.now) : hex(h))), out = 1 - .42 * murk.now;
-  const c = cam.pos, F = cam.fwd, R = cam.right, U = cross(R, F);
   // (these are of the plant being drawn)
   let q, X, Y, far, shows, fx, fy;
   // one letter of it: how far to the side of the foot and over it, in pixels, and how light, 0 low down to 1 at the tip
@@ -6898,35 +6899,44 @@ function plantLetters() {
   // one blade from its foot up: a stroke for each row it rises, by how far over it leans there, dark low down and light at its tip, and what it bears
   const strand = (dx, bend, high, hue, some = 1, head = 0, of = q.hue) => {
     const leans = k => bend * (.45 + .8 * Math.min(k / high, 1)), side = k => dx * cw + Math.tan(leans(k)) * k * ch, stem = head ? high - .8 : high;
-    for (let k = 0; k < stem; k++) { const a = leans(k + .5); stroke(side(k + .5), (k + .5) * ch, a > .24 ? '/' : a < -.24 ? '\\' : '|', hue, (k + .5) / Math.max(high, 1), Math.min(k ? stem - k : .55, some)); }
+    for (let k = 0; k < stem; k++) { const a = leans(k + .5); stroke(side(k + .5), (k + .5) * ch, a > .24 ? '/' : a < -.24 ? '\\' : '|', hue, (k + .5) / Math.max(high, 1), Math.min(stem - k, k ? 1 : .55, some)); }
     if (head) stroke(side(high - .3), (high - .3) * ch, head, of, .85, some);
   };
   const any = (k, s) => (q.lot * s + k * .618) % 1;
-  for (const list of seam < 1e9 ? [P.beyond.list, P.list] : [P.list]) for (q of list) {
+  // Of the patches beyond those that are in the picture, whether they have been worked out or not: there is nothing to come later. The faster you go the
+  // longer the way over which one comes up out of the ground's colour, so that it takes as long about it
+  const aside = (W / 2 + 60) / f, soft = 6 + .3 * P.pace, lists = [];
+  for (const b of Q.round) {
+    const x = b.p[0] - c[0], y = b.p[1] - c[1], z = b.p[2] - c[2], on = x * F[0] + y * F[1] + z * F[2];
+    if (on > -b.wide && Math.abs(x * R[0] + y * R[1] + z * R[2]) < on * aside + b.wide * Math.hypot(1, aside) && Math.hypot(x, y, z) < PLANTS_FAR * out + b.wide) lists.push(b.list || grows(b));
+  }
+  lists.push(Q.list);
+  for (const list of lists) for (q of list) {
     const rx = q.p[0] - c[0], ry = q.p[1] - c[1], rz = q.p[2] - c[2], z = rx * F[0] + ry * F[1] + rz * F[2];
     if (z < .8) continue;
     far = Math.hypot(rx, ry, rz);
-    if (far > q.out * out * wide || list === P.list && far > seam || list !== P.list && far <= seam) continue;
+    const reach = q.out * out;
+    if (far > reach) continue;
     const x = W / 2 + (rx * R[0] + ry * R[1] + rz * R[2]) / z * f, y = H / 2 - (rx * U[0] + ry * U[1] + rz * U[2]) / z * f;
     const tall = q.tall / z * f / ch;   // in rows
     if (x < -60 || x > W + 60 || y < 0 || y - tall * ch > H + ch) continue;
-    X = Math.round(x); Y = Math.round(y); shows = Math.min((q.out * out * wide - far) / (1.5 * wide * wide), (z - .8) * 2.5, 1); fx = clamp(x, 0, W); fy = clamp(y, 0, H);
+    X = Math.round(x); Y = Math.round(y); shows = Math.min((reach - far) / Math.min(soft, reach / 2), (z - .8) * 2.5, 1); fx = clamp(x, 0, W); fy = clamp(y, 0, H);
     // the wind: a little always, and gusts that cross the ground
     const gust = Math.max(Math.sin(t * .55 - dot(q.p, blow) * .11), 0) ** 4, lean = air * (.1 * Math.sin(t * 1.4 + q.ph) + .5 * gust + .07 * gust * Math.sin(t * 6 + q.ph));
     if (q.kind === 'stone') { stroke(0, 0, tall > .8 ? 'o' : '.', q.hue); continue; }
     if (q.kind === 'shell') { stroke(0, 0, q.lot < .4 ? 'v' : q.lot < .7 ? '@' : '.', q.hue); continue; }
     if (q.kind === 'flower') {
       const head = q.hue === 3 ? 'o' : q.hue === 2 ? '*' : '@';
-      if (tall < 1.6) stroke(0, tall * .6 * ch, tall < .6 ? '.' : head === '@' ? 'o' : head, q.hue); else strand(0, lean * .8 + .2 * (q.lot - .5), tall, 0, 1, head);
+      if (tall < .8) stroke(0, tall * .6 * ch, tall < .6 ? '.' : head === '@' ? 'o' : head, q.hue); else strand(0, lean * .8 + .2 * (q.lot - .5), tall, 0, 1, tall < 1.6 && head === '@' ? 'o' : head);
     } else if (q.kind === 'reed') {
-      if (tall < 1.6) stroke(0, tall * .5 * ch, '|', q.hue); else { strand(-.9, -.16 + lean * .7, tall * .8, 1, 1, ':', 1); strand(0, .03 + lean * .7, tall, 1, 1, ':', 1); strand(.9, .2 + lean * .7, tall * .7, 1, 1, ':', 1); }
+      if (tall < .8) stroke(0, tall * .5 * ch, '|', q.hue); else { strand(-.9, -.16 + lean * .7, tall * .8, 1, tall - 1.1, ':', 1); strand(0, .03 + lean * .7, tall, 1, 1, ':', 1); strand(.9, .2 + lean * .7, tall * .7, 1, tall - 1.3, ':', 1); }
     } else if (q.kind === 'stalk') strand(0, .3 * (q.lot - .5) + lean * .4, tall, q.hue, 1, tall > 2 ? 'y' : 0);
     else if (tall < .7) stroke(0, tall * .5 * ch, ',', q.hue);
-    else if (tall < 1.7) stroke(0, tall * .5 * ch, q.lot < .5 ? '"' : 'v', q.hue);
     else {
+      if (tall < 2.1) stroke(0, tall * .5 * ch, q.lot < .5 ? '"' : 'v', q.hue, .7, (2.1 - tall) * 2.5);
       // a tuft: the nearer the more blades, those outside shorter and further over, and no two tufts alike
-      const n = Math.min(2 + tall * .8, 11);
-      for (let k = 0; k < n; k++) { const b = any(k, 17) - .5 + .25 * (any(k, 71) - .5); strand(b * Math.min(tall, 7) * .5, b + lean, tall * (1 - 1.4 * b * b) * (.6 + .5 * any(k, 37)), any(k, 53) < .2 ? 1 : q.hue, n - k); }
+      const n = tall < 1.3 ? 0 : Math.min(2 + tall * .8, 11), come = (tall - 1.3) * 1.25;
+      for (let k = 0; k < n; k++) { const b = any(k, 17) - .5 + .25 * (any(k, 71) - .5); strand(b * Math.min(tall, 7) * .5, b + lean, tall * (1 - 1.4 * b * b) * (.6 + .5 * any(k, 37)), any(k, 53) < .2 ? 1 : q.hue, Math.min(n - k, come)); }
     }
   }
 }
@@ -7614,12 +7624,15 @@ function within(stride) {
     tune.next = Math.min(tune.next, Math.max(time + 8, tune.ends + 2));
     if (signals < planet.beacons.length && planet.beacons.length > 2 && !planet.hill && !dream.never && dream.none !== planet.seed) dream.due = time + 3.1;
     if (planet.words) { const line = toldBy(signals - 1); say(inWords(line), 9 + line.length / 12); continue; }
-    // (the last of them read on its back, it has the word: the survey is complete once it lies still)
-    if (signals === planet.beacons.length && sleeper && dream.on) continue;
+    // (the last of them read, the giant lies down, and then somebody comes: what else there is to do is said when their fire burns. answers())
+    const stays = signals === planet.beacons.length && !!sleeper && dream.on;
+    if (stays) sleeper.told = true;
     // each signal read puts one of the planet's other things on the chart
     const shows = planet.finds[signals - 1] && !planet.finds[signals - 1].got ? '. a place marked on the chart' : '';
-    say(signals < planet.beacons.length ? `signal ${signals} of ${planet.beacons.length}: ${facts(readAt)[signals - 1]}${shows}`
-                                        : `survey of ${planet.name} complete. lift off from the ship, or ${touched ? 'the menu' : 'n'} for another world`, 9);
+    // (the one on the giant's back says what comes of it: from here on the giant is yours. staysWithYou())
+    const its = !!sleeper && sleeper.signal === b && dream.on && !sleeper.roams;
+    say(signals < planet.beacons.length ? `signal ${signals} of ${planet.beacons.length}: ${its ? 'it is yours now, and takes you to the next. sit back and watch' : facts(readAt)[signals - 1] + shows}`
+                                        : `survey of ${planet.name} complete. ${stays ? 'stay a while' : `lift off from the ship, or ${touched ? 'the menu' : 'n'} for another world`}`, 9);
   }
   for (const f of planet.finds) {
     if (f.got || len(sub(cam.pos, f.pos)) > f.near) continue;
@@ -7902,7 +7915,7 @@ function berth(d, fwd, shown = 0, lee = false, look = me.pitch) {
   const shaded = c => before.filter(p => { const v = sub(c, p), t = dot(v, sun); return t > 0 && len(sub(v, mul(sun, t))) < 1.5; }).length / 30;
   const lees = long ? [6, 9].flatMap(far => [[away, far, 0], [norm(add(back, away)), far, 0]]) : [];
   const out = [...lees, ...round.map(w => [w, 6, 0]), ...round.map(w => [w, 9, 0])], front = (shown < 0 ? [left, side] : [side, left]).map(w => [ahead(w), 10, 1]);
-  let best = null, low = null;
+  let best = null, low = null, over = null;
   for (const [way, far, seen] of shown ? [...front, ...out] : [...out, ...front]) {
     const spot = norm(add(mul(d, R), mul(way, far))), [centre, lo, hi, bed] = seat(spot, way);
     const m = matAt(spot), prop = m === TREE || m === CRYSTAL || m === SPIRE;
@@ -7921,9 +7934,11 @@ function berth(d, fwd, shown = 0, lee = false, look = me.pitch) {
       + (shown ? (seen ? (cut ? .4 * out : 0) : 1.5) : seen * .9) + (long ? 8 * shaded(mid) : 0);
     if (stands && (!best || score < best.score || (score === best.score && centre < best.centre))) best = { score, centre, spot, way, seen, stands, woods };
     if (!seen && (!low || centre + (onThing ? 4 : 0) < low.over)) low = { over: centre + (onThing ? 4 : 0), centre: centre + ALOFT, spot, way, seen, stands: false, woods };
+    // (over the sea or the lava you look out on it holds in the air, if there is no ground before you: there you see it come)
+    if (shown && seen && !over && !hid && !cut && (m === LAVA || planet.sea && bed < -.3) && !underWonder(spot)) over = { centre: centre + ALOFT, spot, way, seen, stands: false, woods };
     if (stands && score === 0) break;
   }
-  return best || low;
+  return over && !(best && best.seen) ? over : best || low;
 }
 
 // How high the land's skyline stands over level, an angle, for an eye r from the planet's middle over d that
@@ -8827,7 +8842,7 @@ function craftsNow() {
   if (c.shows && len(sub(c.pos, cam.pos)) < 900) all.push({ J: c.J, pos: c.pos, x: c.x, y: c.y, z: c.z, only: c.how === 'within', lit: c.lit, under: c.under, vel: c.vel || [0, 0, 0], burn: c.burn, jet: c.jet, lid: Math.max(...c.lid), room: c.room, lamps: c.lamps, wet: c.wet, white: c.white, tally: c.tally, broken: 0 });
   for (const f of planet.finds) {
     const v = sub(f.pos, cam.pos), far = len(v);
-    if (f.what !== 'wreck' || far > 420 || dot(f.dir, cam.pos) < 0) continue;
+    if (f.what !== 'wreck' || far > 800 || dot(f.dir, cam.pos) < 0) continue;
     if (!f.J) { f.J = wreckPose(); f.under = coatOf(f.dir).slice(0, 3); f.litAt = -9; }
     if (Math.abs(time - f.litAt) > .5) { f.litAt = time; f.lit = sunOn(f.dir, 1); }
     const z = norm(sub(f.face, mul(f.dir, dot(f.face, f.dir))));
@@ -9844,7 +9859,7 @@ function drawKeys(cols, x0, y0, end = 1e9) {
 //
 // Nothing but the world, and for a moment what there is to press here and now: near an animal that trusts you or the ship
 // for as long as you are, and otherwise when it first comes up and then not again for a while.
-const STAYS = { climb: 1e9, 'get on': 1e9, 'get down': 6, ride: 1e9, board: 1e9, 'lift off': 1e9, land: 4, 'get off': 3.5, 'call ship': 5 };
+const STAYS = { climb: 1e9, 'get on': 1e9, 'get down': 1e9, ride: 1e9, board: 1e9, 'lift off': 1e9, land: 4, 'get off': 3.5, 'call ship': 5 };
 const prompt_ = { word: '', since: -1e9, last: {} };
 function drawPrompt(cols, low) {
   if (reel.eyes) return;
@@ -10386,11 +10401,12 @@ function liftedNow() {
   const out = [], here = norm(cam.pos);
   if (!planet.atmo || foggy() || STILL.matches || mode === 'title') return out;
   for (const b of planet.beacons) {
-    if (!b.got || time - b.read < 2 || dot(b.dir, here) < 0 || gapTo(b.dir, here) > 140) continue;
-    const [e, g] = levelAt(b.dir);
+    if (!b.got || time - b.read < 2 || dot(b.dir, here) < 0 || gapTo(b.dir, here) > 180) continue;
+    const [e, g] = levelAt(b.dir), away = gapTo(b.dir, here);
     for (let k = 0; k < 16; k++) {
       const u = (time * .11 + k * .618) % 1, own = k * .377 % 1, a = k * 2.4 + time * (.8 + .6 * own), m = 1.4 + 3.4 * own;
-      out.push([add(b.base, add(mul(b.dir, .3 + 75 * u ** 1.4), add(mul(e, m * Math.cos(a)), mul(g, m * Math.sin(a))))), .85 * smooth(0, .06, u) * (1 - smooth(.55, 1, u)), 1]);
+      const light = .85 * smooth(0, .06, u) * (1 - smooth(.55, 1, u)) * smooth(180 - 60 * own, 140 - 60 * own, away);   // (each from a distance of its own)
+      if (light > .03) out.push([add(b.base, add(mul(b.dir, .3 + 75 * u ** 1.4), add(mul(e, m * Math.cos(a)), mul(g, m * Math.sin(a))))), light, 1]);
     }
   }
   return out;
@@ -10399,8 +10415,8 @@ function liftedNow() {
 // lights up for a moment and goes out. They are fixed in the world, one to a few metres, wherever you walk.
 const SPARKS = 150, SPARK_ROOM = 46;
 function sparksNow() {
-  const p = planet, up = norm(cam.pos), dark = smooth(-.07, -.17, dot(up, sunDir())), out = [], t = time;
-  if (!dark || !living.breed || p.K.label === 'frozen' || p.K.label === 'arid' || len(cam.pos) - p.R - groundAt(up) > 60) return out;
+  const p = planet, up = norm(cam.pos), dark = smooth(-.07, -.17, dot(up, sunDir())) * smooth(60, 35, len(cam.pos) - p.R - groundAt(up)), out = [], t = time;
+  if (!dark || !living.breed || p.K.label === 'frozen' || p.K.label === 'arid') return out;
   for (let i = 0; i < SPARKS; i++) {
     const h = k => { const x = Math.sin(i * 91.7 + k * 47.3) * 43758.5453; return x - Math.floor(x); };
     const lights = Math.max(Math.sin(t * (.5 + .45 * h(4)) + 6.28 * h(5)), 0) ** 7 * dark;
@@ -10416,8 +10432,17 @@ function sparksNow() {
 // ---- how they are drawn (LIFE_SHAPE, drawLife()): each piece's two ends from the eye and their radii, its colour and
 // the number its outline goes by, how much sun it has, its glow and its material, and the ground under it
 const PIECE = 23, laid = new Float32Array(PIECE * 1200), EVEN = [0, 0, 0];
+// (What is laid only from a certain distance on comes up out of the ground under it, and thickens, over the last of the way there, so that nothing
+// is there whole from one moment to the next. comesUp: how far it has, 0 to 1; upAt: as far off as that, of a thing seen out to so many metres; own: a number
+// of its own, for no two of many to come together)
+let comesUp = 1;
+const upAt = (far, out, own = 0) => smooth(out * (1 - .15 * own), out * (.83 - .15 * own), far);
 function piece(a, ra, b, rb, col, part, lit, glow, mat, g, gw, under = 0, flat = EVEN) {
-  if ((living.n + 1) * PIECE > laid.length) return;
+  if (!comesUp || (living.n + 1) * PIECE > laid.length) return;
+  if (comesUp < 1) {
+    const low = gw > -1e4 ? comesUp - 1 : 0, down = p => { const h = (dot(p, g) - gw) * low; return [p[0] + g[0] * h, p[1] + g[1] * h, p[2] + g[2] * h]; };
+    a = down(a); b = down(b); ra *= comesUp; rb *= comesUp;
+  }
   const L = laid;
   let k = living.n++ * PIECE;
   L[k++] = a[0]; L[k++] = a[1]; L[k++] = a[2]; L[k++] = ra; L[k++] = b[0]; L[k++] = b[1]; L[k++] = b[2]; L[k++] = rb; L[k++] = col[0]; L[k++] = col[1]; L[k++] = col[2]; L[k++] = part;
@@ -11474,17 +11499,18 @@ function lifeNow() {
   yonderAir();
   craftGlow();
   if (me.hang && len(sub(me.hang.body, cam.pos)) > 1.3) layClimber();
-  if (planet.old) layOld();
+  if (planet.old) { layOld(); comesUp = 1; }
   if (me.slide && me.slide.face) laySelf();
   if (kite.spread > .03 && mode === 'walk') layKite();
   if (mode !== 'title') layLines();
   laySkein();
   if (!L.breed) return L.n;
+  const close = 1 + .13 * me.wide;   // (as in layYonder())
   L.herds.forEach((H, i) => {
-    if (dot(H.mid, cam.pos) < 0 || len(sub(mul(H.mid, planet.R), cam.pos)) > 330) return;
+    if (dot(H.mid, cam.pos) < 0 || len(sub(mul(H.mid, planet.R), cam.pos)) > 420) return;
     H.beasts.forEach((b, k) => {
       const v = sub(mul(b.d, planet.R + heightAt(b.d) + 1.5), cam.pos), far = b === me.mount ? 1 : len(v);
-      if (far < 280 && (far < 9 || dot(v, cam.fwd) > -4)) layBeast(b, L.breed, 224 + (i * 9 + k) % 30, far);
+      if (far < 360 && (far < 9 || dot(v, cam.fwd) > -4)) { comesUp = upAt(far * close, 360, b.bold); layBeast(b, L.breed, 224 + (i * 9 + k) % 30, far * close); comesUp = 1; }
     });
   });
   return L.n;
@@ -12533,8 +12559,9 @@ const MOTHS = {   // what their wings are: four kinds to a world, before and beh
 };
 function flutters(dt, sun) {
   const W = wildlife, t = time, r = Math.random, kinds = MOTHS[planet.K.label], up = norm(cam.pos), R = planet.R;
-  if (!kinds || len(cam.pos) - R - groundAt(up) > 9) { W.motes = []; return; }
-  const over = sun < .02 || shower.now > .1;   // (then they are gone, one after the other)
+  const high = len(cam.pos) - R - groundAt(up);
+  if (!kinds || high > 60) { W.motes = []; return; }
+  const over = sun < .02 || shower.now > .1 || high > 9;   // (then they are gone, one after the other)
   for (const b of W.motes) { if (over && r() < dt * 1.2) b.goes = true; b.grown = clamp(b.grown + (b.goes ? -1.6 : 2) * dt, 0, 1); }
   W.motes = W.motes.filter(b => !b.goes || b.grown);
   const blooms = plants.of === planet ? plants.list.filter(q => q.kind === 'flower') : [];
@@ -12880,7 +12907,7 @@ const folkAt = (h, first, most) => Math.round(lerp(first, most, h < 1 ? 0 : h < 
 // The world has a village from now on, or none. comes: the moment the first of them comes over the edge of the land, on the
 // evening itself; null where they came some time ago
 function townFor(p, comes) {
-  Object.assign(town, { of: p, folk: [], huts: [], solid: [], posts: [], cloths: [], fire: null, wood: null, mast: null, places: [], worn: null, grid: null, mid: null, yard: {}, comes, lit: comes === null ? 1 : 0, hearth: comes === null ? 1 : 0, trust: 0, away: true, bell: null, flute: null, pools: 0, puffs: 0, looked: 0, work: null });
+  Object.assign(town, { of: p, folk: [], huts: [], solid: [], posts: [], cloths: [], fire: null, wood: null, mast: null, places: [], worn: null, grid: null, mid: null, yard: {}, comes, lit: comes === null ? 1 : 0, hearth: comes === null ? 1 : 0, trust: 0, away: true, bell: null, flute: null, pools: 0, puffs: 0, looked: 0, kindled: 0, work: null });
   town.lamps.fill(0);
   if (p) town.work = founded(comes !== null);
 }
@@ -13136,20 +13163,25 @@ function stepDown(cost, k) {
   }
   return best;
 }
-// The evening they come: from as far off as the ground lets them walk, and out of your sight if there is such a place
+// The evening they come: from where you do not see them, some sixty metres off, and on by the way that has them longest before your eyes: they are to be seen coming
 function* onTheWay(cost) {
-  const N = TOWN_N, eye = cam.pos, all = [];
-  for (let k = 0; k < N * N; k += 7) {
-    const m = Math.hypot(...cellPlace(k));
-    if (cost[k] < 190 && m < 104 && m > 20) all.push([k, m]);
-  }
-  all.sort((a, b) => b[1] - a[1]);
-  let from = null;
-  for (const [i, [k, m]] of all.entries()) {
-    if (i % 12 === 11) yield;
-    if (i > (from && from.unseen ? 900 : 2400)) break;
-    const d = there(...cellPlace(k)), unseen = hidden(eye, mul(d, planet.R + heightAt(d) + 1.3)), worth = m + (unseen ? 45 : 0) - .25 * Math.max(cost[k] - m, 0);
-    if (!from || worth > from.worth) from = { worth, k, unseen };
+  const N = TOWN_N, eye = cam.pos, up = norm(eye), on = toward(up, town.at), seen = new Map();
+  // (1: somebody there stands in the open before you, as you look over at the hill; 0: he does not; and not right over you. Asked once for
+  // each six metres of the land)
+  const shows = k => {
+    const [x, y] = cellPlace(k), at = Math.round(x / 6) * 100 + Math.round(y / 6);
+    if (!seen.has(at)) { const d = there(x, y); seen.set(at, gapTo(up, d) < 5 ? -3 : (gapTo(up, d) < 9 || dot(toward(up, d), on) > .3) && !hidden(eye, mul(d, planet.R + heightAt(d) + 1.3)) ? 1 : 0); }
+    return seen.get(at);
+  };
+  let from = null, asked = 0;
+  for (let j = 2; j < N; j += 5) for (let i = 2; i < N; i += 5) {
+    const k = j * N + i, m = Math.hypot(...cellPlace(k));
+    if (!(cost[k] < 190) || m > 104 || m < 20) continue;
+    let before = 0;
+    for (let q = k, n = 0; q >= 0 && n < 110; n++) { before += shows(q) * TOWN_CELL; q = stepDown(cost, q); if (seen.size > asked + 5) { asked = seen.size; yield; } }
+    if (i % 25 === 2) yield;
+    const worth = (shows(k) ? 0 : 60) + Math.min(before, 45) - .25 * Math.abs(cost[k] - 60);
+    if (!from || worth > from.worth) from = { worth, k };
   }
   const at = from ? there(...cellPlace(from.k)) : town.fire.d;
   let when = town.comes;
@@ -13187,7 +13219,7 @@ function townStep(dt) {
     if (T.comes === null || t > T.comes + 160) { settled_(); for (const p of T.folk) { p.job = null; jobFor(p, E); p.d = p.goal.d; p.f = p.goal.f || p.f; p.h = heightAt(p.d); p.sit = p.goal.pose === 'sit' ? 1 : 0; p.in = p.goal.pose === 'in' ? 1 : 0; p.lamp = p.goal.lamp ? 1 : 0; } }
   }
   // How used to you they are: it comes with your being near and still, and goes when you run
-  const near = foot ? gapTo(T.at, me.dir) < 60 : false, quick = living.pace > 6 || mode === 'walk' && me.mount && me.mount.v > 3;
+  const near = foot && (gapTo(T.at, me.dir) < 60 || T.comes !== null && T.folk.some(p => !p.off && gapTo(p.d, me.dir) < 20)), quick = living.pace > 6 || mode === 'walk' && me.mount && me.mount.v > 3;
   T.still = foot && living.pace < .4 ? (T.still || 0) + dt : 0;
   T.trust = clamp(T.trust + dt * (quick && T.folk.some(p => gapTo(p.d, me.dir) < 14) ? -.25 : near && (me.seated || T.still > 1) ? .07 : near ? .008 : -.004), 0, 1);
   // the fire, and the cloths they put up on the first evening
@@ -13440,7 +13472,7 @@ function layPerson(p, far) {
   const on = (x, y, z) => { const a = x * w; return [hd[0] + (rs[0] * a + crown[0] * y + face[0] * z) * s, hd[1] + (rs[1] * a + crown[1] * y + face[1] * z) * s, hd[2] + (rs[2] * a + crown[2] * y + face[2] * z) * s]; };
   if (far > 85) {
     P(at(0, .12, 0), hem, at(0, .6, 0), .13, robe); P(on(0, .02, 0), .16, on(0, .1, 0), .13, p.mask);
-    if (p.lamp > .05) { const l = at(.24, .97, .3); P(l, far * .0085 / s, l, far * .0085 / s, WARM, EVEN, p.lamp, LAVA); T.halos.push([l, far * .034, p.lamp]); if (T.pooled++ < 14) lightOn(p.d, p.h, 5.5, .8 * p.lamp); }
+    if (p.lamp > .05) { const l = at(.24, .97, .3); P(l, far * .0085 / s, l, far * .0085 / s, WARM, EVEN, p.lamp, LAVA); T.halos.push([l, far * .034, p.lamp * comesUp]); if (T.pooled++ < 14) lightOn(p.d, p.h, 5.5, .8 * p.lamp); }
     return;
   }
   const near = far < 15;
@@ -13618,7 +13650,7 @@ function layStill(near) {
 function layYard(far, E) {
   const T = town, N = FOLK[T.kind], t = time, F = T.fire, near = far < 60, calm = STILL.matches;
   T.lit3 = stepped(T.sun === undefined ? 1 : T.sun, 16);
-  still(T.yard, `${near} ${nicety(far)} ${T.lit3} ${Math.ceil(T.hearth * 14)} ${T.cloths.map(c => stepped(c.up, 30))}`, () => layStill(near));
+  still(T.yard, `${near} ${nicety(far)} ${stepped(comesUp, 30)} ${T.lit3} ${Math.ceil(T.hearth * 14)} ${T.cloths.map(c => stepped(c.up, 30))}`, () => layStill(near));
   const fire = T.lit * (1 - .6 * smooth(.05, .3, T.wet)) * (E.when === 2 ? .5 : E.when === 1 ? 1 : .4), wild = k => Math.sin(t * (5.1 + k) * (calm ? .3 : 1) + k * 2.7) * .5 + Math.sin(t * (8.3 + 1.7 * k) * (calm ? .3 : 1) + k) * .5;
   if (fire > .02) {
     const [at, P] = setAt(F.d, T.e);
@@ -13629,8 +13661,8 @@ function layYard(far, E) {
       for (let k = 0; k < (near ? 5 : 2); k++) { const a = k * 1.9, tall = (k ? .7 : 1.25) * (.8 + .22 * wild(k)) * fire + .1, b = .17 * (k ? 1 : 0); P(at(b * Math.cos(a), .1, b * Math.sin(a)), .15 * (k ? .8 : 1.1) * (.5 + .5 * fire), at((b + .05 * wild(k + 2)) * Math.cos(a), .1 + tall, (b + .05 * wild(k + 3)) * Math.sin(a)), .02, k % 2 ? [.5, .16, .02] : [.4, .075, .01], LAVA, EVEN, .8, 0); }
     }
     const flick = 1 + .09 * wild(1);
-    if (far > 60) T.halos.push([at(0, .8, 0), far * .03, smooth(60, 150, far) * Math.min(fire * 1.6, 1)]);
-    lamps.push([at(0, .7, 0), 3.2 * fire * flick * lerp(.35, 1, E.dark)]); lightOn(F.d, heightAt(F.d), 9, .75 * fire * flick * E.dark);
+    if (far > 60) T.halos.push([at(0, .8, 0), far * .03, smooth(60, 150, far) * Math.min(fire * 1.6, 1) * comesUp]);
+    lamps.push([at(0, .7, 0), 3.2 * fire * flick * lerp(.35, 1, E.dark)]); lightOn(F.d, heightAt(F.d), 9, .75 * fire * flick * E.dark * comesUp);
   }
   if (T.mast) {
     const [at, P, r] = setAt(T.mast.d, T.mast.f), rung = T.bell !== null ? clamp(1 - (t - T.bell) / 5, 0, 1) : 0, swing = .35 * rung * Math.sin((t - T.bell) * 6), turn = planet.atmo ? t * .7 * (calm ? .25 : 1) + 1.9 * Math.sin(t * .13) : 0;
@@ -13696,8 +13728,8 @@ function smokeLetters(day) {
 function embersNow() {
   const T = town, out = [];
   if (!T.of || !T.ready || !T.hour || T.lit < .3 || T.kind === 'airless' || !T.hour.dark || gapTo(T.at, norm(cam.pos)) > 90) return out;
-  const n = STILL.matches ? 2 : 7, base = mul(T.fire.d, planet.R + heightAt(T.fire.d));
-  for (let k = 0; k < n; k++) { const u = (time * (.23 + .03 * k) + k * .37) % 1, h = .5 + 3.6 * u, x = .5 * Math.sin(time * 1.3 + k * 2.4) * u, y = .5 * Math.sin(time * 1.1 + k * 4.1) * u; out.push([add(base, add(mul(T.fire.d, h), add(mul(T.e, x), mul(T.g, y)))), T.hour.dark * (1 - u) * (T.hour.when === 2 ? .5 : 1), 0]); }
+  const seen = smooth(90, 60, gapTo(T.at, norm(cam.pos))), n = STILL.matches ? 2 : 7, base = mul(T.fire.d, planet.R + heightAt(T.fire.d));
+  for (let k = 0; k < n; k++) { const u = (time * (.23 + .03 * k) + k * .37) % 1, h = .5 + 3.6 * u, x = .5 * Math.sin(time * 1.3 + k * 2.4) * u, y = .5 * Math.sin(time * 1.1 + k * 4.1) * u; out.push([add(base, add(mul(T.fire.d, h), add(mul(T.e, x), mul(T.g, y)))), T.hour.dark * (1 - u) * (T.hour.when === 2 ? .5 : 1) * seen, 0]); }
   return out;
 }
 
@@ -13705,34 +13737,39 @@ function embersNow() {
 function layTown() {
   const T = town;
   if (!T.of || !T.ready || T.work) return;
-  const R = planet.R, t = time, hill = T.mid || (T.mid = mul(T.at, R + heightAt(T.at))), v = sub(hill, cam.pos), far = len(v), E = T.hour && mode !== 'title' ? T.hour : hourThere();
+  const R = planet.R, t = time, hill = T.mid || (T.mid = mul(T.at, R + heightAt(T.at))), v = sub(hill, cam.pos), close = 1 + .13 * me.wide, far = len(v) * close, E = T.hour && mode !== 'title' ? T.hour : hourThere();
   // (under the edge of the world)
   if (Math.acos(clamp(dot(T.at, norm(cam.pos)), -1, 1)) > Math.acos(R / Math.max(len(cam.pos), R)) + .42) return;
   if (far > 60 && dot(v, cam.fwd) < -40) return;
   lamps = []; T.wisps = []; T.halos = []; T.pooled = 0;
   const fire = mul(T.fire.d, R + heightAt(T.fire.d) + 1), sunny = smooth(-.05, .15, E.high), air = planet.atmo > 0;
-  if (far > 300) {
-    const n = T.huts.length, big = Math.max(.8, far * .0026);
-    if (E.dark > .05 && T.lit > .1) for (let k = 0; k < 1 + (n > 3) + (n > 6); k++) { const d = k ? T.huts[k * 3 - 1].d : T.fire.d, p = sub(mul(d, R + heightAt(d) + 2), cam.pos); piece(p, big * (k ? .7 : 1), p, big * (k ? .7 : 1), EMBER, 0, 0, (E.when === 2 ? .4 : .75) * E.dark * T.lit * (k ? .7 : 1), LAVA, T.at, -1e5); if (far < 1600) T.halos.push([p, far * (k ? .018 : .03), (E.when === 2 ? .6 : 1) * T.lit * (k ? .7 : 1)]); }
-    glows(E);
-    if (air && n && E.when === 0 && far < 900 && T.wet < .12) { const p = sub(fire, cam.pos); smokes(p, T.at, .55 * sunny, 0, false, 1, 0); piece(p, .01, p, .01, WARM, 0, 0, 0, ROCK, T.at, -1e5); }   // (something solid, or none of it is drawn)
-    return;
+  // (from 400 m off to 300 the one goes over into the other: the houses and who lives in them come up as the lights that stood for them go)
+  const comes = smooth(400, 300, far), goes = 1 - comes, whole = (m, i) => upAt(m, 355, i * .618 % 1);
+  if (goes) {
+    const n = T.huts.length, big = Math.max(.8, far * .0026) * goes;
+    if (E.dark > .05 && T.lit > .1) for (let k = 0; k < 1 + (n > 3) + (n > 6); k++) { const d = k ? T.huts[k * 3 - 1].d : T.fire.d, p = sub(mul(d, R + heightAt(d) + 2), cam.pos); piece(p, big * (k ? .7 : 1), p, big * (k ? .7 : 1), EMBER, 0, 0, (E.when === 2 ? .4 : .75) * E.dark * T.lit * (k ? .7 : 1), LAVA, T.at, -1e5); if (far < 1600) T.halos.push([p, far * (k ? .018 : .03), (E.when === 2 ? .6 : 1) * T.lit * (k ? .7 : 1) * goes * smooth(1600, 1300, far)]); }
+    if (!comes) glows(E);
+    if (air && n && E.when === 0 && far < 900 && T.wet < .12) { const p = sub(fire, cam.pos); smokes(p, T.at, .55 * sunny * goes * smooth(900, 750, far), 0, false, 1, 0); piece(p, .01, p, .01, WARM, 0, 0, 0, ROCK, T.at, -1e5); }   // (something solid, or none of it is drawn)
+    if (!comes) return;
   }
-  const seen = (d, m) => dot(sub(mul(d, R + heightAt(d)), cam.pos), cam.fwd) > -m, away = d => len(sub(mul(d, R + heightAt(d) + 1), cam.pos));
+  const seen = (d, m) => dot(sub(mul(d, R + heightAt(d)), cam.pos), cam.fwd) > -m, away = d => len(sub(mul(d, R + heightAt(d) + 1), cam.pos)) * close;
+  comesUp = comes;
   layYard(far, E);
   T.huts.forEach(h => {
     const m = away(h.d), c = nicety(m), g = stepped(h.glow, 24);
-    if (seen(h.d, 4)) still(h, `${c} ${g} ${stepped(h.lit, 16)} ${T.kind === 'airless' && m < 45 && Math.sin(t * 1.4 + h.i) > .6}`, () => layHut(h, 2 ** (c / 3), g));
-    if (g > .05) { const o = [0, 1, 2].map(i => h.d[i] * (R + heightAt(h.d) + .7) + h.f[i] * (h.wide + .5) - cam.pos[i]); lamps.push([o, 1.1 * g]); if (m > 60) T.halos.push([o, m * .02, .6 * g * smooth(60, 150, m)]); lightOn(h.out, heightAt(h.out), 3.6, .42 * g); }
+    comesUp = whole(m, h.i);
+    if (seen(h.d, 4)) still(h, `${c} ${g} ${stepped(comesUp, 30)} ${stepped(h.lit, 16)} ${T.kind === 'airless' && m < 45 && Math.sin(t * 1.4 + h.i) > .6}`, () => layHut(h, 2 ** (c / 3), g));
+    if (g > .05) { const o = [0, 1, 2].map(i => h.d[i] * (R + heightAt(h.d) + .7) + h.f[i] * (h.wide + .5) - cam.pos[i]); lamps.push([o, 1.1 * g]); if (m > 60) T.halos.push([o, m * .02, .6 * g * smooth(60, 150, m) * comesUp]); lightOn(h.out, heightAt(h.out), 3.6, .42 * g * comesUp); }
   });
-  T.folk.forEach(p => { if (p.off || p.in > .97) return; const m = away(p.d); if (m > .7 && (m < 6 || seen(p.d, 2))) layPerson(p, m); });
+  T.folk.forEach(p => { if (p.off || p.in > .97) return; const m = away(p.d); comesUp = whole(m, p.i); if (m > .7 && (m < 6 || seen(p.d, 2))) layPerson(p, m); });
+  comesUp = 1;
   // the lights nearest to you light what is near them (LIFE_LOOK), the rest only the ground
   lamps.sort((a, b) => len(a[0]) - 8 * a[1] - len(b[0]) + 8 * b[1]).slice(0, 6).forEach(([p, k], i) => T.lamps.set([...p, k], i * 4));
   glows(E);
   if (!air) return;
   const wood = (E.when === 2 ? .35 : E.when === 1 ? .8 : .45) + .5 * smooth(.05, .3, T.wet);
-  if (T.lit > .3) smokes(sub(fire, cam.pos), T.at, wood * T.lit * lerp(.6, 1, sunny), .1, far < 130, T.sun === undefined ? 1 : T.sun, E.dark * .5);
-  T.huts.slice(0, 5).forEach((h, i) => { if (i % 2 === 0 && seen(h.d, 9)) smokes(sub(mul(h.d, R + heightAt(h.d) + h.high * 1.15), cam.pos), h.d, (E.phi > Math.PI && E.when !== 2 || E.into > .85 ? .6 : .3), .37 * i + .2, far < 130, h.lit, 0); });
+  if (T.lit > .3) smokes(sub(fire, cam.pos), T.at, wood * T.lit * lerp(.6, 1, sunny) * comes, .1, far < 130, T.sun === undefined ? 1 : T.sun, E.dark * .5);
+  T.huts.slice(0, 5).forEach((h, i) => { if (i % 2 === 0 && seen(h.d, 9)) smokes(sub(mul(h.d, R + heightAt(h.d) + h.high * 1.15), cam.pos), h.d, (E.phi > Math.PI && E.when !== 2 || E.into > .85 ? .6 : .3) * comes, .37 * i + .2, far < 130, h.lit, 0); });
 }
 // (the light on the houses, one of them looked at each time; and in their windows)
 function townLight(E, dt) {
@@ -13910,7 +13947,7 @@ function slides() {
   if (!air) { v = sub(v, mul(n, dot(v, n))); v = mul(v, w / (len(v) || 1)); } else v = add(v, mul(up, m.vr));
   m.slide = begun(v, w > .1 ? norm(sub(v, mul(up, dot(v, up)))) : m.fwd, !air, n);
   m.seated = false; m.sit = 0; m.rest = null; m.lean = [0, 0, 0]; m.slid = null;
-  learns(1);
+  if (slideIn(up)) learns(1);
   return true;
 }
 // Up and running, with the speed you had: what is too fast for your legs they run off (runsOut())
@@ -14378,9 +14415,10 @@ function strikes(s, flat) {
 // been done (taught: what has been done, a bit for each, kept with what is set). 1: c, on a slope or running down one. 2: space,
 // up in the air, and in the light of a signal that has been read, for that carries you. 4: how one walks, to whoever stands there
 // and does not. 8: shift, to whoever has walked for a while. 16: no key at all, to whoever stands and looks at a herd.
-// 32: space once more, to whoever hangs on a giant and slips, or could leap.
-// 64: that the ship comes when it is called: drawPrompt()
-const first = { word: '', key: '', bit: 0, since: -1e9, run: 0, at: 0, stood: 0, went: 0, looked: -9, herd: false };
+// 32: space once more, to whoever hangs on a giant and slips, or could leap (until he has done it four times).
+// 64: that the ship comes when it is called: drawPrompt(). 256: that the light of a signal lifts you, until one has.
+// 512: where your arms rest, once they are tired
+const first = { word: '', key: '', bit: 0, since: -1e9, from: -1e9, run: 0, at: 0, stood: 0, went: 0, lunges: 0, worn: false, looked: -9, herd: false };
 function learns(bit) { if ((opts.taught & bit) !== bit) setTo('taught', opts.taught | bit); }
 function firstTime() {
   const F = first, m = me, dt = clamp(time - F.at, 0, .1), going = len(m.go), new_ = bit => !(opts.taught & bit), still = m.vr === 0 && !m.slide;
@@ -14390,27 +14428,35 @@ function firstTime() {
   F.stood = still && going < .3 ? F.stood + dt : 0; F.went += still && going > 2 ? dt : 0;
   let bit = 0, word = '', pad = '', key = '';
   // (high in the air, where there is any, that it carries; and in a light, once its colour has gone up it)
-  if (h) { if (new_(32) && (sleeper.kind.n === 7 ? !planet.atmo : skinAt(h.body, h.n).slides > .5)) [bit, key, pad, word] = [32, 'space', named('a'), sleeper.kind.n === 7 ? 'leap' : 'lunge']; }
+  if (h) { if (new_(512) && m.grip < .4) [bit, word] = [512, 'your arms are tired: rest on a ledge']; else if (new_(32) && (sleeper.kind.n === 7 ? !planet.atmo : skinAt(h.body, h.n).slides > .5)) [bit, key, pad, word] = [32, 'space', named('a'), sleeper.kind.n === 7 ? 'leap' : 'lunge']; }
   else if (new_(2) && planet.atmo && !kite.open && (m.slide ? !m.slide.on && m.slide.air : m.up || 0) > .5) [bit, key, pad, word] = [2, 'space', named('a'), 'hold, and glide'];
-  else if (new_(2) && !surveyed() && liftsHere()) [bit, key, pad, word] = [2, 'space', named('a'), 'hold, and rise'];
+  else if (new_(256) && !surveyed() && liftsHere()) [bit, key, pad, word] = [256, 'space', named('a'), 'hold, and rise'];
   else if (new_(4) && F.stood > 2.5) [bit, key, pad, word] = [4, 'w a s d', 'left stick', 'walk'];
   else if (new_(16) && F.stood > .8 && aHerdBefore()) [bit, word] = [16, 'keep still, and they come'];
   else if (new_(8) && still && going > 2 && F.went > 7) [bit, key, pad, word] = [8, 'shift', 'r2', 'run'];
   else if (new_(1) && still && slidable() && !(ship.down && Math.abs(time - ship.down.at) < 5)) {   // (but not in the first steps out of the ship)
     const down = gradeAt(m.dir);
-    if (len(down) > SLIDE.steep || going > SLIDE.run && dot(down, m.go) / going < -.12) [bit, key, pad, word] = [1, 'c', named('b'), 'slide'];
+    if ((len(down) > SLIDE.steep || going > SLIDE.run && dot(down, m.go) / going < -.12) && slideIn(m.dir)) [bit, key, pad, word] = [1, 'c', named('b'), 'slide'];
   }
   // (whoever does not care to run has been told)
   if (bit === 8 && F.went > 16) learns(8);
   F.run = bit ? F.run + dt : 0;
-  if (bit && (bit === F.bit || F.run > (h ? 1 : .25))) return Object.assign(F, { word, key: pad_.on ? pad : key, bit, since: time });
+  // (long enough to be read, before another takes its place)
+  if (!h && F.bit && bit !== F.bit && time - F.from < 2 && time >= F.from && new_(F.bit)) return F;
+  if (bit && (bit === F.bit || F.run > (h ? 1 : .25))) return Object.assign(F, { word, key: pad_.on ? pad : key, from: bit === F.bit ? F.from : time, bit, since: time });
   // (it stays a moment when you are past where there was a use for it)
   if (F.bit && time - F.since < 1.2 && time >= F.since && new_(F.bit)) return F;
   F.bit = 0;
   return null;
 }
-// whether you stand in the light of a signal that has been read, once its colour has gone up it: its air would carry you
-const liftsHere = () => !!planet.atmo && !foggy() && mode === 'walk' && me.vr === 0 && !me.slide && planet.beacons.some(b => b.got && !(time - b.read < 3) && gapTo(b.dir, me.dir) < 9);
+// whether you are in the light of a signal that has been read, or a few steps past it: its air would carry you
+const liftsHere = () => !!planet.atmo && !foggy() && mode === 'walk' && me.vr === 0 && !me.slide && planet.beacons.some(b => b.got && !(time - b.read < .7) && gapTo(b.dir, me.dir) < 9);
+// whether there is a slide in the ground at d: how far it falls in forty metres, down the way it falls, less what that ground takes of it
+function slideIn(d) {
+  let q = d, takes = 0;
+  for (let i = 0; i < 8; i++) { const g = gradeAt(q), l = len(g); if (l < .08) break; takes += 5 * (SLICK[matAt(q)] || .1); q = outFrom(q, mul(g, -1 / l), 5); }
+  return bedAt(d) - bedAt(q) - takes > 3;
+}
 // whether you have a herd in sight that does not know you yet, near enough to come over, and over ground it can walk on; looked for now and then
 function aHerdBefore() {
   const F = first;
@@ -14492,6 +14538,7 @@ function soars(s, h, a, r, f) {
   // In a beam, left to itself, it goes round and round and up; and out of it again as soon as you will
   const b = columnAt(p);
   if (r || s.swing > .5) s.free = time;
+  if (b && s.airs > 5) learns(256);
   if (b && time - s.free > 1.6 && (STILL.matches || Math.abs(a) < .6)) {
     const q = sub(p, add(b.base, mul(b.dir, dot(sub(p, b.base), b.dir)))), off = len(q), out = off > .1 ? mul(q, 1 / off) : side;
     s.round = s.round || (dot(cross(out, up), way) < 0 ? -1 : 1);
@@ -14503,8 +14550,9 @@ function soars(s, h, a, r, f) {
   s.turn = clamp(G * Math.tan(s.bank) / Math.max(V, 6), -2, 2);
   // Down where you look down, and up where you look up, as long as there is speed for it. It is trimmed for a speed, its best
   // where you look level and slower the higher you look; under that it puts its nose down by itself, so when the speed is
-  // spent it sinks, softly. (In a beam it keeps slow, whatever you look at)
-  const drags = V => { const q = V / K.best; return (q ** 1.7 + Math.min(1 / (q * q), 3)) / (2 * K.far); }, look = s.drawn ? .3 : m.pitch, trim = lerp(K.best, K.least, smooth(.02, .5, Math.max(look, .5 * f)));
+  // spent it sinks, softly. (In a beam it keeps slow, whatever you look at.) Level is anything from there down to the skyline: on so small a world
+  // that lies low, 38 degrees down from the top of a beam, and whoever looks where he is going looks there
+  const drags = V => { const q = V / K.best; return (q ** 1.7 + Math.min(1 / (q * q), 3)) / (2 * K.far); }, dips = Math.acos(planet.R / (planet.R + Math.max(high, 0))), look = s.drawn ? .3 : m.pitch > 0 ? m.pitch : Math.min(m.pitch + dips, 0), trim = lerp(K.best, K.least, smooth(.02, .5, Math.max(look, .5 * f)));
   const aim = Math.min(clamp(look * 1.05 - 1 / K.far, -K.down, K.up), .06 * (V - trim) - drags(trim)), load = 1 / Math.cos(s.bank);
   steep += clamp((aim - steep) * 3.4, -3 * G / V, 3 * G / V) * h;
   const q = V / K.best, drag = G * (drags(V) + Math.min(1 / (q * q), 3) * (load * load - 1) / (2 * K.far)) * lerp(.25, 1, kite.spread) * (1 + .7 * f);
@@ -15884,14 +15932,15 @@ function laidOut(at) {
   return S;
 }
 // every point of the maps of the land within r metres of d: its face, its place in it, and which way it lies
-function texelsNear(d, r, fn) {
+function texelsNear(d, r, fn, by = 1) {
   for (let f = 0; f < 6; f++) {
     const A = AXES[f], z = A[0] * d[0] + A[1] * d[1] + A[2] * d[2];
     if (z < .4) continue;
     const s = (A[3] * d[0] + A[4] * d[1] + A[5] * d[2]) / z, t = (A[6] * d[0] + A[7] * d[1] + A[8] * d[2]) / z, l = 1 + s * s + t * t, cell = 2 * planet.R / SIDE;
     const u = (s + 1) * .5 * SIDE - .5, v = (t + 1) * .5 * SIDE - .5, du = Math.ceil(r * l / (cell * Math.sqrt(1 + t * t))) + 1, dv = Math.ceil(r * l / (cell * Math.sqrt(1 + s * s))) + 1;
-    for (let j = Math.max(Math.floor(v) - dv, 0); j <= Math.min(Math.ceil(v) + dv, SIDE - 1); j++) for (let i = Math.max(Math.floor(u) - du, 0); i <= Math.min(Math.ceil(u) + du, SIDE - 1); i++) {
-      const q = faceDir(f, i, j);
+    const from = x => Math.floor(Math.max(x, 0) / by) * by, mid = (by - 1) / 2;   // (by: only every so many each way, and what is there is asked of the middle of them)
+    for (let j = from(Math.floor(v) - dv); j <= Math.min(Math.ceil(v) + dv, SIDE - 1); j += by) for (let i = from(Math.floor(u) - du); i <= Math.min(Math.ceil(u) + du, SIDE - 1); i += by) {
+      const q = faceDir(f, i + mid, j + mid);
       if (gapTo(q, d) <= r) fn(f, j * SIDE + i, q);
     }
   }
@@ -18633,7 +18682,7 @@ const FINDS_ROOM = {
 // What of it is near, looked up again as you go. does: what f would do now, and which of them with; solid: what of them nobody walks through, [where, how
 // wide, how high]; lamps: the lights they make this frame
 const yonder = { of: null, at: null, near: [], solid: [], does: null, asked: -1, lamps: [], hole: null, eye: null, shaft: new Float32Array(16), airs: [], steams: [], flares: [], bed: null, looks: null, on: null, flies: null, inEye: null, turn: null };
-const LEFT_OUT = 220;   // (further off than that nothing of them is laid, m)
+const LEFT_OUT = 300;   // (further off than that nothing of them is laid, m)
 function yonderStep(dt) {
   const Y = yonder, all = planet.left, here = norm(cam.pos), t = time;
   // (another world, or the title: off the swing, and the eye away from the telescope)
@@ -18741,7 +18790,9 @@ function layYonder() {
     if (!q.at && (far > LEFT_OUT || unseen(v, far))) continue;
     // (under the edge of the world)
     if (!q.at && Math.acos(clamp(dot(q.d, up), -1, 1)) > Math.acos(Math.min(planet.R / len(c), 1)) + Math.acos(planet.R / (planet.R + q.h + 6)) + .05) continue;
+    comesUp = q.at ? 1 : upAt(far * close, LEFT_OUT, q.i * .618 % 1);
     THINGS[q.what].lay(q, far * close);
+    comesUp = 1;
   }
   layFlares();
   layRound();
@@ -18973,7 +19024,7 @@ Object.assign(THINGS, {
       const lights = q.lights === undefined ? 0 : (time - q.lights < .5 ? smooth(0, .5, time - q.lights) : Math.exp(-(time - q.lights - .5) / 16)), p = at(stone ? .62 : .5, stone ? 2.3 : 2.16, .2);
       if (near) { rod(at(stone ? .7 : .7, 2.42, .1), .012, at(stone ? .62 : .5, 2.36, .2), .012, iron, 5); rod(add(p, mul(up, .1)), .055, add(p, mul(up, .14)), .02, iron, 5); }
       if (far < 60 || lights > .05) rod(add(p, mul(up, -.06)), .05 + .0012 * far * lights, add(p, mul(up, .06)), .045 + .0012 * far * lights, mix3([.1, .1, .09], FLARE, Math.min(lights * 3, 1)), 6, lights > .05 ? LAVA : SHIP, .95 * lights);
-      if (lights > .03) { yonder.lamps.push([p, 1.5 * lights]); yonder.airs.push([p, .5 + far * .03, [1.5, 1.2, .9], .8 * lights, 0, 1]); }
+      if (lights > .03) { yonder.lamps.push([p, 1.5 * lights]); yonder.airs.push([p, .5 + far * .03, [1.5, 1.2, .9], .8 * lights * comesUp, 0, 1]); }
     },
   },
 });
@@ -19027,6 +19078,7 @@ Object.assign(THINGS, {
       q.at.forEach((o, k) => {
         const v = sub(mul(o.d, planet.R + o.h + 1.5), cam.pos), away = len(v), far = away * (1 + .13 * me.wide), on = burns(q, k, dark);
         if (o.gone || away > LEFT_OUT || unseen(v, away) || dot(o.d, here) < .5) return;
+        comesUp = upAt(far, LEFT_OUT, k * .618 % 1);
         const { at, rod } = laidAt(o.d, o.h, o.f, far, o.shone ?? 1), near = far < 22, mid = far < 70, L = (x, y, z = 0) => at(x + y * o.lean, y, z + y * o.tip), T = LAMP.tall;
         // an iron post on a foot, a bar to lean the ladder on, and the lantern
         if (mid) rod(L(0, -.2), .1, L(0, .55), .085, iron, 0); rod(L(0, mid ? .5 : -.2), .05, L(0, T - .3), .038, iron, 0);
@@ -19039,9 +19091,10 @@ Object.assign(THINGS, {
         if (on > .03) {
           const p = L(0, T);
           yonder.lamps.push([p, 1.7 * on]);
-          yonder.airs.push([p, .75 + far * .034, [1.4, 1, .6], .8 * on * lerp(.45, 1, dark), 0, 1]);
-          if (far < 150) poolOn(o, 6.5, .62 * on * dark);
+          yonder.airs.push([p, .75 + far * .034, [1.4, 1, .6], .8 * on * lerp(.45, 1, dark) * comesUp, 0, 1]);
+          poolOn(o, 6.5, .62 * on * dark * smooth(150, 120, far));
         }
+        comesUp = 1;
       });
     },
   },
@@ -19776,7 +19829,7 @@ Object.assign(THINGS, {
       // the steam: near by it comes off the water all over, in wisps; from afar it is a pillar that stands over the place, and what one sees of it first
       if (planet.atmo) {
         const day = lerp(.6, 1, smooth(-.12, .2, dot(q.d, sunDir()))), shown = smooth(40, 28, far), wind = blowsAt(q.d), drift = Math.max(Math.sin(time * .55 - q.i), 0) ** 3;
-        if (far > 20) for (const [x, z, seed] of [[.7, .5, .15], [-.8, -.2, .55]]) yonder.steams.push([at(x, .1, z), (cold ? 1.3 : .9) * day * smooth(20, 36, far), seed + q.i * .37, false, q.shone ?? 1]);
+        if (far > 20) for (const [x, z, seed] of [[.7, .5, .15], [-.8, -.2, .55]]) yonder.steams.push([at(x, .1, z), (cold ? 1.3 : .9) * day * smooth(20, 36, far) * comesUp, seed + q.i * .37, false, q.shone ?? 1]);
         if (shown > 0) for (let k = 0; k < 14; k++) {
           const t = time * (.07 + .03 * h(k)) + k / 14, u = t % 1, n = k + 3 * (Math.floor(t) % 9), a = 6.28 * h(n + 5), r0 = 2.5 * Math.sqrt(h(n + 11)) * (1 - .4 * u);
           const p = add(at(r0 * Math.cos(a) + .4 * u * Math.sin(time * .5 + k), .15 + (cold ? 3.3 : 2.3) * u ** 1.1, r0 * Math.sin(a) + .4 * u * Math.cos(time * .43 + k)), mul(wind, (.4 + 2.2 * drift) * u * u));
@@ -20504,9 +20557,9 @@ function sleeperStep(dt) {
       S.still = true;
       plants.of = null;
       planet.hill = E.bed.d; keep();
-      S.says = time + 5;
+      S.says = time + (S.told ? 240 : 5);
       for (const [f, k, , h] of E.cells) planet.height[f][k] = Math.max(planet.height[f][k], h);
-      townFor(planet, time + 20);
+      townFor(planet, time + 10);
       if (me.hang) { const p = me.hang.body; me.hang = null; me.from = cam.pos; me.since = time; me.dir = norm(p); me.h = Math.max(len(p) - planet.R - EYE, heightAt(me.dir)); }
     }
   } else {
@@ -20911,9 +20964,9 @@ function hangOn(dt) {
   else if (!h.wall || time > h.wallAt) { h.wall = wayUp(p, up, m.fwd); h.wallAt = time + .3; }
   const goes = l * (1 - .7 * over), fore = norm(h.wall ? flatTo(h.wall) : add(mul(a, goes), mul(rise, (stands ? .001 : 1.15 - goes) * (1 - away)))), side = cross(fore, n);
   const asked = amount > .15 ? norm(add(mul(fore, f), mul(side, r))) : null;
-  if (held(' ') && !h.sprung && K.n === 7 && !planet.atmo && m.grip > .05) { h.sprung = true; learns(32); return leap(see, n, up); }
+  if (held(' ') && !h.sprung && K.n === 7 && !planet.atmo && m.grip > .05) { h.sprung = true; if (++first.lunges > 3) learns(32); return leap(see, n, up); }
   if (S.yours && stands && held(' ') && !h.sprung) return jumpsOff(p, dt, asked);
-  if (held(' ') && !h.sprung && h.lunge <= 0 && !stands && asked && m.grip > .05) { h.lunge = .34; h.way = asked; learns(32); m.grip -= skin.slides > .5 ? .06 : GRIP.lunge; if (soundsNow() && !play('hand', .45)) puff(300, .8, .1, .01, .16); }
+  if (held(' ') && !h.sprung && h.lunge <= 0 && !stands && asked && m.grip > .05) { h.lunge = .34; h.way = asked; if (++first.lunges > 3) learns(32); m.grip -= skin.slides > .5 ? .06 : GRIP.lunge; if (soundsNow() && !play('hand', .45)) puff(300, .8, .1, .01, .16); }
   if (planet.walks === 'quiet' && asked && f > 0) { const to = overTo(p, see, n, up); if (to) { h.over = { from: h.hold, at: time, takes: .5 + .07 * len(sub(placeOf(to), p)) }; h.hold = to; h.stands = false; h.wall = null; return crosses(dt); } }
   h.sprung = !!held(' ');
   const pace = h.lunge > 0 ? 10.5 : (stands ? GRIP.stroll : GRIP.pace * (1 - .4 * over)) * amount * (1 - .5 * wring) * (1 - .4 * swungAt(p, h.hold.i)) * skin.pace, go = h.lunge > 0 ? flatTo(h.way) : asked;
@@ -20946,15 +20999,21 @@ function hangOn(dt) {
   else m.grip -= dt * ((moves ? 1 / GRIP.climb : 1 / GRIP.still) * (1 + wring * (moves ? 2 : 1)) * skin.tires + .1 * smooth(.35, .8, skin.hot || 0));
   if (skin.sheds && (moves || skin.slides > 1) && Math.random() < dt * 5) shed(h, skin.sheds);
   m.grip = Math.min(m.grip, 1);
+  if (m.grip < .4) first.worn = true; else if (stands && first.worn && m.grip > .8) { first.worn = false; learns(512); }
   if (moves && (h.slid += pace * dt) > 1.5) { h.slid = 0; if (soundsNow() && !play(stands ? 'rock' : 'hand', .3, { rate: .92 + .16 * Math.random() })) puff(stands ? 420 : 1500, .7, .05, .006, .09); }
   h.body = p;
   eyeOn(dt, p, see, up, n, stands);
   murmurs();
   // your heart, as it goes
-  if (m.grip < .55 && time > h.beat) { h.beat = time + lerp(.42, .95, m.grip / .55); if (ac && ac.state === 'running' && document.hasFocus()) { const v = .3 * (1 - m.grip / .6); puff(52, 1.1, v, .01, .12, master); setTimeout(() => { if (me.hang && ac) puff(46, 1.1, v * .7, .01, .12, master); }, 150); } }
+  if (m.grip < .55 && time > h.beat) { h.beat = time + lerp(.42, .95, m.grip / .55); h.struck = time; if (ac && ac.state === 'running' && document.hasFocus()) { const v = .3 * (1 - m.grip / .6); puff(52, 1.1, v, .01, .12, master); setTimeout(() => { if (me.hang && ac) puff(46, 1.1, v * .7, .01, .12, master); }, 150); } }
   // off it: onto the ground, if that is where your feet are, or your grip is gone
   if (len(p) - planet.R - EYE < floorAt(up) + .1 && f < 0) { m.hang = null; m.h = floorAt(up); }
   else if (m.grip <= 0) { m.grip = 0; if (K.n === 7 && !planet.atmo) { m.grip = .12; h.air = { v: mul(n, 1.6), t: time, of: S.pose.pieces[1][0], down: true }; } else { m.lost = time; dropOff(); } if (soundsNow()) puff(700, .6, .12, .02, .3); }
+}
+// and how much of the picture's colour goes with each beat of it, the more the less strength you have left: nothing else shows that your hands are about to let go
+function faints() {
+  const h = me.hang, tired = 1 - me.grip / .5;
+  return mode !== 'walk' || !h || tired <= 0 ? 0 : tired * (.12 + .5 * (STILL.matches ? .3 : Math.exp(-4 * (time - (h.struck || -9)))));
 }
 // With hardly any weight, a leap: off the stone the way you look, up it if you look at it, and then you float, and steer, and
 // your arms rest; and take hold again where you come near it. It goes on walking meanwhile, and you go with it.
@@ -21224,8 +21283,9 @@ function dreams() {
   if (!dream.on) return dream.never ? undefined : build();
   const S = sleeper;
   if (S.woke !== null || S.wakes < time + 1e6) return;
-  const far = gapTo(S.d, norm(cam.pos));
-  if (dot(S.d, cam.pos) > 0 && (mode === 'walk' ? far < 74 : far < 90 && len(cam.pos) - p.R < heightAt(S.d) + 60 && len(ship.vel) < 45)) S.wakes = time + 1.4;
+  const far = gapTo(S.d, norm(cam.pos)), top = S.signal.base;
+  // (on foot, once you have the top of its hill before your eyes, or have come right up to it: from behind a rise it was missed)
+  if (dot(S.d, cam.pos) > 0 && (mode === 'walk' ? far < 34 || far < 74 && Math.abs(bearing(top)) < Math.atan(cam.fx) && !hidden(cam.pos, top) : far < 90 && len(cam.pos) - p.R < heightAt(S.d) + 60 && len(ship.vel) < 45)) S.wakes = time + 1.4;
 }
 
 // ---- before it
@@ -21628,7 +21688,12 @@ function filmed(dt) {
     if (far > 2 || !h.stands) { carries(() => placeOf(at), () => placeOf(to), Math.max(far / 2.4, .8), 0, wayAbout(S, h.body, placeOf(to))); R.to = to; }
   }
   if (R.to && h.borne && time - h.borne.since > h.borne.takes) { h.borne = null; h.hold = R.to; R.to = null; }
-  if (h.stands) { const up = norm(h.body); me.fwd = toward(up, add(up, mix3(me.fwd, P.f, 1 - Math.exp(-dt / 1.3)))); me.pitch *= Math.exp(-dt / 1.3); }
+  // (your own eye meanwhile comes round to the light it is making for, and a little down to it: you are back in it where it stops)
+  if (h.stands) {
+    const up = norm(h.body), b = S.yours.to && S.yours.to.b, to = b && b.base ? sub(b.base, h.body) : P.f, near = b && b.base ? smooth(240, 90, len(to)) : 0, k = 1 - Math.exp(-dt / 1.3);
+    me.fwd = toward(up, add(up, mix3(me.fwd, toward(up, add(up, to)), k)));
+    me.pitch += (.6 * near * Math.asin(clamp(dot(norm(to), up), -1, 0)) - me.pitch) * k;
+  }
   if (STILL.matches) return;
   let now = R.n >= 0 && t() < SHOTS[R.n % SHOTS.length].secs ? SHOTS[R.n % SHOTS.length].goes(P, H, R.base, t()) : null;
   for (let i = 0; !now && i < SHOTS.length; i++) {
@@ -21809,7 +21874,7 @@ function takesStep(S, dt) {
         if (n === 7) carries(() => placeOf(hold), () => at, 1.5, 0, overRim(S, at), true); else carries(() => Y.palm, () => at, .7, 1.2);
         W.at = d; next();
       }
-    } else if (t - W.since > me.hang.borne.takes) { const d = W.at; me.hang = null; Object.assign(me, { from: cam.pos, since: t, dir: d, h: floorAt(d), vr: 0, go: [0, 0, 0], drift: null, fwd: toward(d, add(d, me.fwd)) }); Y.low = true; ends(); }
+    } else if (t - W.since > me.hang.borne.takes) { const d = W.at; me.hang = null; Object.assign(me, { from: cam.pos, since: t, dir: d, h: floorAt(d), vr: 0, go: [0, 0, 0], drift: null, rest: 0, fwd: toward(d, add(d, me.fwd)) }); Y.low = true; ends(); }
   }
   if (Y.bowTo && S.bowAt) { const v = sub(Y.bowTo, S.bowAt), l = len(v); S.bowAt = l < .3 ? Y.bowTo : add(S.bowAt, mul(v, Math.min(1, 11 * dt / l))); if (l < .3) Y.bowTo = null; }
   // (up over the stone to its back, on hands and feet)
@@ -21981,13 +22046,14 @@ function looksAbout(S, dt) {
   const lies = Y.reach && Y.lend && !tusks ? smooth(0, 1, Y.lend) * (S.kind.n === 2 ? 1 : smooth(0, .35, Y.lift)) : 0;
   if (lies) { const on = toward(d, add(d, Y.reach)), e = clamp(Math.asin(clamp(dot(Y.reach, d), -1, 1)), -.8, .6); S.gaze = norm(mix3(S.gaze, add(mul(on, Math.cos(e)), mul(d, Math.sin(e))), lies)); }
 }
-// Where it lies down for good: where it stands, if there is room and the ground is even and dry; or the nearest such place about it, or on its way, and if there is none, where bedBy() has one
+// Where it lies down for good: where it stands, if there is room and the ground is even and dry; or the nearest such place about it, or on its way, and if there is none, where bedBy() has one.
+// Rather before your eyes than behind a hill
 function lairOf(S) {
   const Y = S.yours, p = planet, keep = [...p.beacons.filter(b => b !== S.signal).map(b => [b.dir, 9]), ...p.finds.map(f => [norm(f.pos), 5])], reach = S.kind.sleeps[0] / Math.min(S.kind.long, 1);
   const cost = d => { const h = [bedAt(d)], e = levelAt(d)[0]; for (const r of [10, 20, 30]) for (let i = 0; i < 9; i++) h.push(bedAt(outFrom(d, veer(e, d, i * .698), r))); const low = Math.min(...h); return Math.max(...h) - low + (p.sea && low < .6 ? 14 - 2 * Math.max(low, -6) : 0) + (keep.some(([q, m]) => gapTo(q, d) < reach + m) ? 40 : 0) + (ship.parked && gapTo(norm(ship.pos), d) < reach + 6 ? 40 : 0); };
   const about = [35, 70, 110, 160].flatMap(m => Array.from({ length: 10 }, (_, i) => outFrom(S.d, veer(S.f, S.d, i * .628), m))), on = [S.d, ...about, ...(Y.route || []).slice(Y.at).filter((_, i) => i % 2), ...(Y.to && Y.to.d ? [Y.to.d] : [])];
-  const best = on.map(d => [cost(d) + .06 * gapTo(d, S.d), d]).sort((a, b) => a[0] - b[0])[0];
-  if (best[0] < 30) return { dir: best[1] };
+  const sight = d => (mode === 'walk' && !me.hang && hidden(cam.pos, mul(d, planet.R + bedAt(d) + 14)) ? 12 : 0), best = on.map(d => [cost(d) + .06 * gapTo(d, S.d) + sight(d), d]).sort((a, b) => a[0] - b[0])[0];
+  if (best[0] - sight(best[1]) < 30) return { dir: best[1] };
   const bed = bedBy(p.beacons[p.order[p.order.length - 1]] || p.beacons[0]);
   return { dir: bed || best[1] };
 }
@@ -22252,6 +22318,7 @@ function layOld() {
   const shone = q => { let sum = 0; for (const l of O.lamps) if (l.on > .02) { const d = len(sub(l.pos, q.pos)); if (d < 16) sum += l.on * .10 / (1 + d * d / 22); } const S = sleeper; if (S && S.lamp && fog) { const v = sub(q.pos, S.lamp), s = dot(v, S.gaze); if (s > 0 && len(sub(v, mul(S.gaze, s))) < 1 + s * BEAM) sum += .2; } return sum; };
   const frame = (q, far) => {
     const side = cross(q.f, q.up), o = sub(q.pos, c), gw = dot(q.up, o), light = shone(q), thin = far * .0011;
+    comesUp = upAt(far, sees);
     const at = (x, y, z = 0) => add(o, add(add(mul(side, x), mul(q.up, y)), mul(q.f, z)));
     return { at, side, up: q.up, f: q.f, box: (a, b, w, t, ref, col, part, mat = SHIP, glow = 0) => slab(a, b, Math.max(w, thin), Math.max(t, thin), ref, col, part, sun, light + glow, mat, q.up, gw), rod: (a, ra, b, rb, col, part, mat = SHIP, glow = 0) => piece(a, Math.max(ra, thin), b, Math.max(rb, thin), col, part, sun, light + glow, mat, q.up, gw) };
   };
@@ -25011,7 +25078,7 @@ function onScreen({ p, u }, ink) {
   gl.uniform1i(u.uScene, 4); gl.uniform1i(u.uAtlas, 9); gl.uniform1i(u.uText, 13); gl.uniform1i(u.uInfo, 10);
   gl.uniform2f(u.uRes, gl.drawingBufferWidth, gl.drawingBufferHeight);
   gl.uniform2f(u.uTextCell, tgrid.cw, tgrid.ch);
-  gl.uniform1f(u.uVeil, menu.veil);
+  gl.uniform1f(u.uVeil, Math.max(menu.veil, faints()));
   gl.uniform3f(u.uHeld, brought.x, brought.y, brought.much);
   gl.uniform2f(u.uCell, view.cw, view.ch); gl.uniform2f(u.uSlip, view.ox, view.oy);
   gl.uniform2f(u.uGrid, view.across, view.down);
@@ -26399,6 +26466,7 @@ async function newPlanet(seed, at, wake) {
     planet.mark.got = stood === '1';
     const known = [...order].map(c => (c === '-' ? null : +c));
     planet.order = known.length === signals && known.every((i, k) => i === null || (planet.beacons[i] && planet.beacons[i].got && known.indexOf(i) === k)) ? known : Array(signals).fill(null);
+    plants.of = null;
     ship.parked = ship.aloft = false;
     ship.leaving = ship.coming = ship.down = me.rest = null;
     ui.until = 0; ui.held = null;
