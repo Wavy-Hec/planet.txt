@@ -1715,6 +1715,31 @@ uniform sampler2D uWoodFace, uWoodCoat, uWoodDeep;
 bool isDrawn = false;      // whether it is one that is seen here (surface())
 vec4 itsFace, itsCoat;     // which way it faces, and in w how far out on its bough this is; its colour, and in w which tree and tier it is
 float wall = 1e9;          // how far off it is: nothing past it is looked for
+// The one great thing of this world (drawWonder() in the script) comes in with the firs, and is told from them by its number. uWonder: its middle, and how far round that the
+// picture goes that the light has of it (0: there is none of it to be seen); the two ways across that picture; and the way to the light
+uniform vec4 uWonder[4];
+uniform sampler2D uWonderSun;
+float itsNumber = 0.;      // which stroke lies on the fir; or 16 and more: eight to each ground it can be of, and in those the stroke
+bool isWonder() { return isDrawn && itsNumber > 15.5; }
+// what comes through so many metres of ice: the blue of it
+vec3 thruIce(float m) { return exp(-m * vec3(.85, .26, .13)); }
+// how much of that light comes to p past it: through ice what that leaves of it, and through anything else nothing
+vec3 wonderShade(vec3 p, vec3 to) {
+  if (uWonder[0].w <= 0. || dot(to, uWonder[3].xyz) < .999) return vec3(1.);
+  vec3 q = p - uWonder[0].xyz;
+  vec2 at = vec2(dot(q, uWonder[1].xyz), dot(q, uWonder[2].xyz));
+  if (max(abs(at.x), abs(at.y)) > .985) return vec3(1.);
+  float deep = .5 - .5 * dot(q, uWonder[3].xyz) / uWonder[0].w;
+  vec2 c = (at * .5 + .5) * vec2(textureSize(uWonderSun, 0)) - .5, f = c - floor(c);
+  vec3 sum = vec3(0.);
+  for (int k = 0; k < 4; k++) {
+    ivec2 o = ivec2(k & 1, k >> 1);
+    vec4 s = texelFetch(uWonderSun, ivec2(floor(c)) + o, 0);
+    float past = (deep - s.r - s.g / 255.) * 2. * uWonder[0].w - .5, w = (o.x == 1 ? f.x : 1. - f.x) * (o.y == 1 ? f.y : 1. - f.y);
+    sum += w * mix(vec3(1.), s.b > .99 ? vec3(0.) : thruIce(1.5 * s.b * s.b * 12. + .3), smoothstep(0., .5, past));
+  }
+  return sum;
+}
 // (stretch: how long the ray is for a metre ahead. Where one ray stands for four samples it takes the nearest)
 void woodAt(float stretch) {
   vec2 c = (vUv * .5 + .5) * vec2(textureSize(uWoodDeep, 0));
@@ -1726,6 +1751,7 @@ void woodAt(float stretch) {
   }
   if (d >= 1.) return;
   itsFace = texelFetch(uWoodFace, best, 0); itsCoat = texelFetch(uWoodCoat, best, 0);
+  itsNumber = floor(itsFace.a * 255. + .5);
   vec2 q = itsFace.xy * 2. - 1.;
   float z = 1. - abs(q.x) - abs(q.y), out_ = itsFace.z;
   itsFace = vec4(normalize(vec3(z < 0. ? (1. - abs(q.yx)) * vec2(q.x < 0. ? -1. : 1., q.y < 0. ? -1. : 1.) : q, z)), out_);
@@ -2524,7 +2550,7 @@ vec3 moonOn(vec3 p, vec3 d, vec3 n) {
 #if SLEEPER
   v *= sleeperShade(p + n, md);
 #endif
-  return ml * standing(v, p, md);
+  return ml * standing(v, p, md) * wonderShade(p + n * .2, md);
 }
 // Where a ray ends, what is there says how much of the moon's light it gives back, where it is, which way is up there and
 // which way it faces, and whether the standing stones may shade it (not each other). main() lights it, once: the march
@@ -2943,16 +2969,16 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
   // the border would be drawn as a staircase. Close up the lookup wobbles by about a texel, which makes
   // the border ragged. Trees, crystals, rocks and lava keep their own outline: a wobble there puts their
   // material on the ground beside them, or the ground's on them.
-  mat = isDrawn ? whatDrawn() : floor(textureLod(uMat, d, 0.).r * 255. + .5);
-  if (!sea && F < 2.5 && !solid(mat)) {
+  mat = isWonder() ? floor(itsNumber / 8.) - 2. : isDrawn ? whatDrawn() : floor(textureLod(uMat, d, 0.).r * 255. + .5);
+  if (!sea && F < 2.5 && !solid(mat) && !isWonder()) {
     vec3 md = normalize(d + (vec3(n3(p * 1.7), n3(p * 1.7 + 13.), n3(p * 1.7 + 29.)) - .5) * (1.6 * uTexel / uR));
     float m1 = floor(textureLod(uMat, md, 0.).r * 255. + .5);
     if (!solid(m1)) mat = m1;
   }
   if (sea) mat = uSea.a > 1.5 ? ${LAVA}. : ${WATER}.;
-  else if (!solid(mat) && lod < 2.5) n = normalize(mix(n, textureLod(uNormal, d, lod + 1.8).xyz * 2. - 1., mix(.5, .85, smoothstep(.4, .7, min(al.r, min(al.g, al.b)))) * (1. - smoothstep(1.5, 2.5, lod))));   // (snow lies smooth over what is under it, and the rest nearly. By its colour and not by its kind, or there is an edge where one gives way to the other)
+  else if (!solid(mat) && lod < 2.5 && !isWonder()) n = normalize(mix(n, textureLod(uNormal, d, lod + 1.8).xyz * 2. - 1., mix(.5, .85, smoothstep(.4, .7, min(al.r, min(al.g, al.b)))) * (1. - smoothstep(1.5, 2.5, lod))));   // (snow lies smooth over what is under it, and the rest nearly. By its colour and not by its kind, or there is an edge where one gives way to the other)
   float side = 1. - smoothstep(.8, .97, dot(n, d)), tips = isDrawn ? itsFace.a : .6;
-  pid = isDrawn ? itsCoat.a : 0.;
+  pid = isWonder() ? 252. : isDrawn ? itsCoat.a : 0.;
 
   // Ground it has rained on for half a minute is wet, and dries over a minute or two; leaves and grass are the fresher for it
   float soak = 0.;
@@ -2984,6 +3010,7 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
     n = normalize(n - along * cos(w) * .26 * smoothstep(.34, .6, n3(p * .11 + 21.)) * smoothstep(.9, .97, dot(n, d)) * fine(F, 1.1));
   }
   float ndl = max(dot(n, uSun), 0.), vis = 1.;
+  bool clearIce = isWonder() && mat == ${ICE}.;   // (the light goes into it from behind, too)
   // (a crystal and a tower stand inside the cone that throws their shade: it is the shade of the others that is looked for. And a crystal has the sun in it from behind, too)
   bool inside = isDrawn && mat != ${TREE}., clear = isDrawn && mat == ${CRYSTAL}.;
 #if QUIET
@@ -2991,7 +3018,7 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
   if (thin < .01) vis = 0.;
   else {
 #endif
-  if (ndl > 0. || clear) vis = shadow(p + (clear ? uSun * 3.4 : inside ? n * 1.1 + uSun * 1.6 : n * .3), uSun);
+  if (ndl > 0. || clear || clearIce) vis = shadow(p + (clearIce && ndl <= 0. ? uSun * 1.5 : clear ? uSun * 3.4 : inside ? n * 1.1 + uSun * 1.6 : n * .3), uSun);
   if (ndl > 0. || clear || sea) vis *= skyShade(p) * stoneShade(p, uSun);   // a face turned from the sun has no use for it
 #if QUIET
   vis *= thin; }
@@ -3000,6 +3027,10 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
   if (ndl > 0. || clear || sea) vis *= sleeperShade(p, uSun);
 #endif
   vec3 sun = uSunCol * sunTint(mu, 1.5) * vis;
+  if (clearIce) amb += (sun * smoothstep(.2, -.5, dot(n, uSun)) * 1.1 + skyLit * .5 + dusky * .5) * thruIce(12. * itsFace.a * itsFace.a);
+  vec3 past = wonderShade(p + n * (isWonder() ? .3 + .9 * (1. - ndl) : .2), uSun);
+  sun *= past;
+  if (mat == ${ICE}. && !isWonder()) amb += skyLit * vec3(.05, .19, .34) * (1. - past.b);   // (in the shade of the ice the light is blue)
   // (what is in shade has the light of the whole sky over it, and what the sunlit land about it throws up: by day no hillside is black)
   if (!sea) amb += mix(skyLit, vec3(dot(skyLit, LUMA)), .4) * ((.24 + .12 * dot(n, d)) * (1. - smoothstep(.05, .5, dot(sun, LUMA) * ndl)) + .65 * (1. - smoothstep(.6, .95, dot(n, d))) * (1. - smoothstep(.1, 1., dot(sun, LUMA) * ndl)));   // (a steep one, that faces the bright low sky, the more)
   if (soak > 0.) amb += vec3(dot(skyLit, LUMA)) * (.25 + .3 * max(dot(n, d), 0.)) * soak;   // (the light under a rain cloud comes from everywhere)
@@ -4750,6 +4781,7 @@ void main() {
   info = vec4(mat / 255., clamp(glow, 0., 1.), 1. - exp(-seen / 120.), close ? pid / 255. : ringSeen);
   vec3 bytes = fract(tEnd / (tEnd + 60.) * vec3(1., 255., 65025.));
   deep = vec4(bytes - vec3(bytes.yz / 255., 0.), 1.);
+  if (abs(pid - 252.) < .5 && isWonder() && info.g < 7.5 / 255.) { info.g = mod(itsNumber, 8.) / 255.; deep.a = itsCoat.a / 255.; }   // (the stroke that lies on it, as on a sleeper's skin)
 #if SLEEPER
   // (the stroke on its skin, where nothing has come before it: in place of its light, where it has next to none)
   if (strokeOn == mat * 256. + pid && info.g < 7.5 / 255.) { info.g = stroke / 255.; deep.a = strokeAt; }
@@ -4921,7 +4953,7 @@ float outline(vec3 a, vec3 b, float crowd, bool down, out bool front, out bool r
     // a corner, it would turn to | / or \\ for a frame or two as it moves. And only some beds have a
     // line, as the cracks between layers of rock: a line under every one, evenly spaced, makes floors of a building.
     if (one && lo >= 7. && hi < 153.) p *= hi < 103. ? 0. : floor((lo - 103.) / 6.) != floor((hi - 103.) / 6.) ? 1. : down ? step(fract(lo * .618034), .5) : 0.;
-    if (lo == 0. && hi >= 153. && hi < 160.) p = 0.;   // (a crystal grows out of the ground: there is no line where it goes in)
+    if (lo == 0. && (hi >= 153. && hi < 160. || hi == 252.)) p = 0.;   // (a crystal grows out of the ground: there is no line where it goes in)
     rim = !one || w >= p;
     w = max(w, p);
   }
@@ -5183,6 +5215,7 @@ void main() {
     // (dark by day on its pale stone and its ice, as on the land's)
     float light = dot(avg, vec3(.299, .587, .114));
     onPale = m == ${ROCK} ? smoothstep(.24, .34, light) : m == ${SNOW} || m == ${ICE} ? smoothstep(.15, .21, light) : 0.;
+    if (m == ${ICE} && abs(centre.a - 252. / 255.) < .002) onPale = smoothstep(.42, .56, light);
     stroked = true;
   } else if (ground) {
     float far = dot(texelFetch(uDepth, ivec2(cell) * per + per / 2, 0).rgb, vec3(1., 1. / 255., 1. / 65025.)), one;
@@ -5559,6 +5592,7 @@ void main() {
     float k = mix(max(uGain[m], .14 / max(l, .01) + .55), .9, pale);
     // (the edges of a crystal catch the light, as glass does: brighter than its faces)
     if (m == ${CRYSTAL}) { k = 2.; pale = 0.; }
+    if ((m == ${ICE} || m == ${SNOW}) && abs(centre.a - 252. / 255.) < .002) { k = 1.5; pale = 0.; }
     vec3 ink = line * mix(mix(uGain[m], k, mine / (vw + hw)), 1., lost) * mix(1., 1.5, min(em * 3., 1.));
     fg = mix(fg, ink / max(1., max(ink.r, max(ink.g, ink.b))), strength);
     // Behind a line drawn lighter than the thing the colour drops, so the line shows. On a pale lit surface, where the
@@ -6117,8 +6151,8 @@ function programs() {
 function bigOnes() {
   dream.on = dream.want = dream.want || dream.on; dream.made = null;
   if (dream.on) dream.kind = planet.walks || kindFor(firstSeed);   // (of the world as it is now: what it was built for may be one left behind)
-  scene = program(QUAD, sceneWith(dream.on ? dream.kind : null)); level = program(QUAD, LEVEL); [sift, fill, deepen] = [SIFT, FILL, DEEPEN].map(p => program(QUAD, p)); life = program(LIFE_SHAPE, LIFE_LOOK); stream = program(STREAM_SHAPE, STREAM_LOOK); [craft.p, craft.q] = [CRAFT_LOOK, CRAFT_MARK].map(f => program(CRAFT_SHAPE, f)); craft.made = false; SORTS[TREE].p = program(WOOD_SHAPE, WOOD_LOOK); SORTS[CRYSTAL].p = program(GEM_SHAPE, GEM_LOOK); SORTS[SPIRE].p = program(TOWER_SHAPE, TOWER_LOOK);
-  owed = [scene, sift, fill, deepen, level, life, stream, ...Object.values(SORTS).map(q => q.p)];
+  scene = program(QUAD, sceneWith(dream.on ? dream.kind : null)); level = program(QUAD, LEVEL); wonderPic.p = program(WONDER_SHAPE, WONDER_LOOK); [sift, fill, deepen] = [SIFT, FILL, DEEPEN].map(p => program(QUAD, p)); life = program(LIFE_SHAPE, LIFE_LOOK); stream = program(STREAM_SHAPE, STREAM_LOOK); [craft.p, craft.q] = [CRAFT_LOOK, CRAFT_MARK].map(f => program(CRAFT_SHAPE, f)); craft.made = false; SORTS[TREE].p = program(WOOD_SHAPE, WOOD_LOOK); SORTS[CRYSTAL].p = program(GEM_SHAPE, GEM_LOOK); SORTS[SPIRE].p = program(TOWER_SHAPE, TOWER_LOOK);
+  owed = [scene, sift, fill, deepen, level, life, stream, ...Object.values(SORTS).map(q => q.p), wonderPic.p];
   bigAsked = true;
   setsFence();
 }
@@ -6214,6 +6248,7 @@ gl.bindVertexArray(streamShapes.vao);
 gl.bindBuffer(gl.ARRAY_BUFFER, streamShapes.points);
 [[3, 0], [4, 12], [2, 28]].forEach(([n, at], i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, STRIPE * 4, at); });
 woodGL();
+wonderGL();
 gl.bindVertexArray(lifeShapes.quad);
 }
 
@@ -6609,6 +6644,7 @@ function roofs(up) {
   w.under = roofed(cam.pos[0], cam.pos[1], cam.pos[2]);
 }
 function roofed(x, y, z) {
+  if (sheltered(x - cam.pos[0], y - cam.pos[1], z - cam.pos[2])) return true;
   for (const [p, u, wide, tall, pointed] of shower.roofs) {
     const a = x - p[0], b = y - p[1], c = z - p[2], h = a * u[0] + b * u[1] + c * u[2];
     if (h > tall || h < -2) continue;
@@ -6660,7 +6696,7 @@ function rainMarks(cols, rows, tex, up, day) {
     if (q < .9 || q2 < .6) continue;
     const x1 = upon(x, y, z, R) / q * kx + cols / 2, y1 = upon(x, y, z, up) / q * ky + rows / 2;
     if (x1 < -4 || x1 > cols + 4 || y1 < -20 || y1 > rows + 4) continue;
-    if (w.roofs.length && roofed(drops[i], drops[i + 1], drops[i + 2])) continue;
+    if ((w.roofs.length || dry.o) && roofed(drops[i], drops[i + 1], drops[i + 2])) continue;
     const x2 = upon(x - tx, y - ty, z - tz, R) / q2 * kx + cols / 2, y2 = upon(x - tx, y - ty, z - tz, up) / q2 * ky + rows / 2;
     const far = Math.sqrt(x * x + y * y + z * z), dx = x2 - x1, dy = y2 - y1, light = (.42 - .014 * far) * (dusk + lamp * .9 / (1 + far * far / 30));
     if (Math.abs(dy) < 1.2 && Math.abs(dx) < 1.2) { mark(x1, y1, far, y1 % 1 > .5 ? "'" : '.', light); continue; }
@@ -6674,7 +6710,7 @@ function rainMarks(cols, rows, tex, up, day) {
   for (let i = 0; i < 90 * w.now; i++) {
     const h = k => { const x = Math.sin(i * 71.3 + k * 37.7) * 43758.5453; return x - Math.floor(x); }, turn = time / (.8 + .5 * h(0)) + h(1), age = turn % 1, one = Math.floor(turn);
     const [e, g] = levelAt(eye), a = 6.2832 * h(2 + one % 977), m = 1.5 + 13 * h(5 + one % 977), d = outFrom(eye, add(mul(e, Math.cos(a)), mul(g, Math.sin(a))), m);
-    if (heightAt(d) > -.12 || w.roofs.length && roofed(...mul(d, planet.R + .1))) continue;
+    if (heightAt(d) > -.12 || (w.roofs.length || dry.o) && roofed(...mul(d, planet.R + .1))) continue;
     const o = sub(mul(d, planet.R), c), q = dot(o, F);
     if (q < 1) continue;
     const x = dot(o, R) / q * kx + cols / 2, y = dot(o, up) / q * ky + rows / 2, far = len(o), wide = (.06 + .42 * age) / q * kx, tall = wide / kx * ky * Math.abs(dot(o, eye)) / far, light = .5 * (1 - age) * (dusk + lamp / (1 + far * far / 30));
@@ -6898,7 +6934,7 @@ function smallLetters(sparks) {
   const c = cam.pos, F = cam.fwd, R = cam.right, U = cross(R, F), W = gl.drawingBufferWidth, H = gl.drawingBufferHeight;
   for (let i = 0; i < count; i++) {
     const rx = flakes[i * 3] - c[0], ry = flakes[i * 3 + 1] - c[1], rz = flakes[i * 3 + 2] - c[2], z = rx * F[0] + ry * F[1] + rz * F[2];
-    if (z < .3) continue;
+    if (z < .3 || dry.o && sheltered(rx, ry, rz)) continue;
     const d = Math.hypot(rx, ry, rz);
     // lit by the day, or at night a little by the sky and close by by the headlamp
     // (the moon's shadow takes the daylight; the headlamp goes by the sun's height alone, as it does in the picture)
@@ -6916,6 +6952,7 @@ function smallLetters(sparks) {
   for (const [at, light, signals] of sparks) set(at, light > .5 ? '*' : "'", light, signals ? own : FIREFLY);
   for (const [at, white] of sprayNow()) set(at, "'", clamp(white * (.16 + .84 * day * shows), .04, 1));
   yonderLetters(f);
+  fleckLetters(f, clamp(.25 + .75 * day * shows, .05, 1));
   smokeLetters(day);
   slideLetters(f);
   craftLetters(f);
@@ -7372,6 +7409,7 @@ function fly(dt) {
     const vr = dot(s.vel, d);
     if (vr * (r > was ? 1 : -1) < 0) s.vel = sub(s.vel, mul(d, vr));
   }
+  { const hit = outOf(s.pos, 2.3); if (hit) { const into = dot(s.vel, hit[1]); s.pos = hit[0]; if (into < 0) s.vel = sub(s.vel, mul(hit[1], into)); } }   // (nor through what hangs there)
   // flying into a beam does nothing, so say so, once
   if (!ui.told) for (const b of planet.beacons) {
     const v = sub(s.pos, b.base), along = dot(v, b.dir);
@@ -7380,7 +7418,7 @@ function fly(dt) {
   cam.pos = s.pos; cam.fwd = s.fwd; cam.up = s.up;
 }
 
-const floorAt = d => Math.max(heightAt(d), planet.sea ? -.9 : -1e9);
+const floorAt = d => Math.max(standsAt(d) ?? heightAt(d), planet.sea ? -.9 : -1e9);   // (or the top of what stands there: standsAt())
 // No ground to stand on: sea or lava more than a metre deep, and the lava of a volcano, in its crater and
 // running down from it. That is all the lava there is on the upper half of a planet's heights; the veins
 // lower down are narrow enough to step over.
@@ -7490,7 +7528,7 @@ function walk(dt) {
       const to = norm(add(here, mul(way, step)));
       // the slope is judged over a fixed 0.75 m so the limit is the same at any frame rate
       const next = norm(add(here, mul(way, .75))), rise = floorAt(next) - base, wall = Math.min(steepest(to), steepest(next));
-      if (rise >= .75 * wall) return null;
+      if (rise >= .75 * wall || lowAt(to, base)) return null;
       if (deep(to) && !deep(m.dir) && !(planet.sea === 1 && sleeper && sleeper.pose && sleeper.woke !== null && !sleeper.ending && gapTo(m.dir, sleeper.pose.d) < 80)) { wet = true; return null; }   // (whoever has fallen into deep water makes for the shore)
       // No step goes in under a tree or the ship. Someone already under one (set down there by the ship)
       // walks freely until they are out, or two trees close together would hold them where they stand.
@@ -7873,7 +7911,7 @@ function berth(d, fwd, shown = 0, lee = false, look = me.pitch) {
     const mid = mul(spot, R + centre), out = seen && (shown || lee) ? framed(eye, fwd, look, mid) : 0, hid = seen && hidden(eye, mid);
     const cut = seen && (shown || lee ? out > .94 : whole(eye, fwd, look, mid) < 0);
     // (whoever a link sets down sees the ship in the picture only where it can stand nowhere out of it)
-    const stands = !prop && !onThing && !housed(spot, 2.1) && !inPlace(spot) && m !== LAVA && !(planet.sea && bed < -.3) && hi - lo <= 2.5 && !hid && !(cut && !shown) && !(lee && seen && best);
+    const stands = !prop && !onThing && !housed(spot, 2.1) && !inPlace(spot) && !underWonder(spot) && m !== LAVA && !(planet.sea && bed < -.3) && hi - lo <= 2.5 && !hid && !(cut && !shown) && !(lee && seen && best);
     const score = (clear < 1.9 ? 2.9 - clear / 2.2 : 0) + (hi - lo > 1 ? 1 : 0) + (planet.sea && bed < 0 ? .5 - bed : 0)
       + (shown ? (seen ? (cut ? .4 * out : 0) : 1.5) : seen * .9) + (long ? 8 * shaded(mid) : 0);
     if (stands && (!best || score < best.score || (score === best.score && centre < best.centre))) best = { score, centre, spot, way, seen, stands, woods };
@@ -10097,7 +10135,7 @@ const gapTo = (a, b) => len(sub(a, b)) * planet.R;   // metres between two place
 const veer = (way, up, a) => add(mul(way, Math.cos(a)), mul(cross(way, up), Math.sin(a)));
 const toward = (d, to) => { const v = sub(to, mul(d, dot(to, d))), l = len(v); return l > 1e-9 ? mul(v, 1 / l) : levelAt(d)[0]; };
 // ground they can walk on, and ground they would stop to graze on, with room round it
-const walkable = d => { const m = matAt(d); return m !== TREE && m !== CRYSTAL && m !== SPIRE && m !== LAVA && (!planet.sea || heightAt(d) > .25) && slopeAt(d) < .85; };
+const walkable = d => { const m = matAt(d); return m !== TREE && m !== CRYSTAL && m !== SPIRE && m !== LAVA && (!planet.sea || heightAt(d) > .25) && slopeAt(d) < .85 && !keptBy(d); };
 const pasture = d => living.breed.on.includes(matAt(d)) && walkable(d) && heightAt(d) > (planet.sea ? 1 : -1e9) && slopeAt(d) < .5;
 function meadow(d, m) {
   if (!pasture(d) || planet.hill && gapTo(d, planet.hill) < 44) return false;
@@ -10929,6 +10967,7 @@ function woodRead(u) {
   gl.uniform1i(u.uWoodFace, 27); gl.uniform1i(u.uWoodCoat, 28); gl.uniform1i(u.uWoodDeep, 29);
   gl.uniform1i(u.uCast, uprights().length ? FIR_CAST : 0);
   if (sortHere() === CRYSTAL) { gl.uniform3fv(u.uTreeCol, linear(hex(planet.K.props[0].col))); gl.uniform1f(u.uTreeNight, -1); }   // (where there are crystals there are no trees: the colour is theirs, and the other says so)
+  wonderRead(u);
 }
 
 // ---- the crystals and the towers of rock
@@ -13786,6 +13825,8 @@ const SLICK = { [ICE]: .015, [SNOW]: .03, [SAND]: .07, [GRASS]: .06, [DRY]: .09,
 // round. The height at d, metres
 const spline = (w, x) => { const y = 1 - x, x3 = x * x * x; w[0] = y * y * y / 6; w[1] = (3 * x3 - 6 * x * x + 4) / 6; w[2] = (3 * (x * x + x - x3) + 1) / 6; w[3] = x3 / 6; }, wx = [0, 0, 0, 0], wy = [0, 0, 0, 0];
 function bedAt(d) {
+  const top = bearsAt(d);
+  if (top !== null) return top;
   const [f, u, v] = cubeUV(d), i = Math.floor(u), j = Math.floor(v), H = planet.height[f], M = planet.mat[f], inner = i > 0 && j > 0 && i < S - 2 && j < S - 2;
   let sum = 0, all = 0, low = 1e9;
   spline(wx, u - i); spline(wy, v - j);
@@ -13812,6 +13853,7 @@ const slopes = (w, x) => { const y = 1 - x; w[0] = -y * y / 2; w[1] = (3 * x * x
 function facesHere(d) {
   const [f, u, v] = cubeUV(d), i = Math.floor(u), j = Math.floor(v), H = planet.height[f], M = planet.mat[f];
   if (!(i > 0 && j > 0 && i < S - 2 && j < S - 2)) return bedFaces(d, .3);
+  if (bearsAt(d) !== null) return bedFaces(d, .4);
   let all = 0, au = 0, av = 0, sum = 0, su = 0, sv = 0;
   spline(wx, u - i); spline(wy, v - j); slopes(ux, u - i); slopes(uy, v - j);
   for (let b = 0; b < 4; b++) for (let a = 0; a < 4; a++) {
@@ -14026,6 +14068,7 @@ function slips(s, h, f, r) {
     s.air = 0; s.hopped = false;
   } else m.h = z;
   m.dir = d; s.v = v;
+  if (nearWonder(d)) meetsWonder(s);
 }
 // Water at that pace carries you: a stone's throw, a ring where you touched, and on, a little slower each time; and when it no
 // longer does, you are in it
@@ -14052,7 +14095,7 @@ function scalds(s, d, v) {
 }
 function slide(dt) {
   const m = me, s = m.slide, up0 = m.dir;
-  if (!(dt > 0)) return;
+  if (!(dt > 0) || rollsIn(dt)) return;
   m.sit = 0;
   // looking about, as on foot
   const swing = look.x * SENS + (held('arrowright') - held('arrowleft')) * dt * 1.6;
@@ -14061,7 +14104,7 @@ function slide(dt) {
   const f = clamp(held('w') - held('s') - stick.y, -1, 1), r = Math.abs(stick.x) < .12 ? held('d') - held('a') : clamp(held('d') - held('a') + stick.x, -1, 1), space = !!held(' ');
   if (space && !s.held) s.wants = time;
   s.held = space;
-  if (space && !kite.open && !s.on && s.air > KITE.after && planet.atmo) opensKite(); else if (kite.open && (!space || s.on)) kite.open = false;
+  if (space && !kite.open && !s.on && s.air > KITE.after && planet.atmo) opensKite(); else if (kite.open && (!space && !s.blown || s.on)) kite.open = false;
   if (kite.open) kite.spread = Math.min(kite.spread + dt / KITE.opens, 1); else folds(dt);
   s.pulls = Math.max(-f, 0);
   s.swing += (Math.abs(swing) / dt - s.swing) * (1 - Math.exp(-dt * 14)); s.heeds = lerp(.3, 1, smooth(4.2, 1.7, s.swing));   // (nor while the eye is thrown round to something)
@@ -14295,7 +14338,7 @@ function scraping() {
     scraped = { ac, a, b };
   }
   const { a, b } = scraped, t = ac.currentTime, on = s && document.hasFocus() && ac.state === 'running', lag = on && s.on ? .06 : .035;
-  const flat = s ? len(me.go) : 0, fast = smooth(.8, 24, flat), hard = s ? Math.max(Math.abs(s.roll) / SLIDE.roll, 1.5 * s.dig) : 0, [lo, hi, one, top, two] = SCRAPES[s ? s.under : SNOW] || SCRAPES[ROCK];
+  const flat = s ? len(me.go) : 0, fast = smooth(.8, 24, flat), hard = s ? Math.max(Math.min(Math.abs(s.roll) / SLIDE.roll, 1.2), 1.5 * s.dig) : 0, [lo, hi, one, top, two] = SCRAPES[s ? s.under : SNOW] || SCRAPES[ROCK];
   // (it lies the heavier on the ear the more of you lies on the ground: a hollow presses, a crest lets go)
   const loud = on && s.on ? SCRAPE * fast ** .7 * (.62 + .38 * hard) * clamp(1 + s.load / 40, .6, 1.4) : 0, no = planet.atmo ? 1 : 0;
   a.g.gain.setTargetAtTime(loud * one * (no || .5), t, lag); b.g.gain.setTargetAtTime(loud * two * no * (.5 + .5 * hard), t, lag);
@@ -14404,7 +14447,7 @@ function airRises(p, up, high) {
     w += clamp(rise * breeze() * .9, -1, 3) * Math.exp(-high / 26) + warm * Math.max(dot(up, sunDir()), 0) * sunShows(p) * smooth(90, 20, high);
   }
   w = Math.max(w, warmAir(p, up, high)) + offTheirWings(p);
-  return w - 1.3 * (rains() ? shower.now : 0);
+  return w + wonderAir(p) - 1.3 * (rains() ? shower.now : 0);
 }
 // It opens over whoever has been in the air for a moment and holds on
 function opensKite() {
@@ -15355,7 +15398,7 @@ function stoodOn() {
   for (const b of p.beacons) marks(b.dir, 2);
   if (typeof town !== 'undefined') for (const [d, r] of town.solid) marks(d, r + 2);
   if (p.left) for (const q of p.left) for (const o of q.at || [q]) marks(o.d, 4);   // (and what else stands about)
-  return d => { const [f, u, v] = cubeUV(d); return all[(f * SQ + clamp(Math.floor(v / 4), 0, SQ - 1)) * SQ + clamp(Math.floor(u / 4), 0, SQ - 1)]; };
+  return d => { if (keptBy(d)) return 2; const [f, u, v] = cubeUV(d); return all[(f * SQ + clamp(Math.floor(v / 4), 0, SQ - 1)) * SQ + clamp(Math.floor(u / 4), 0, SQ - 1)]; };
 }
 // Places to start from: of many tried, by the numbers r gives, those the land falls away from furthest and longest, no two
 // within apart metres. near: only within so many metres of a place, or else anywhere. (It falls away: how far down it is sixty
@@ -15583,6 +15626,7 @@ function* seekLines() {
   const picks = f => { if (all.length < STRUNG.many && !all.includes(f)) { all.push(f); if (f.next) picks(f.next); } };
   const worthy = f => f.good + (f.next ? 45 : 0);
   found.sort((a, b) => b.first - a.first || b.must - a.must || worthy(b) - worthy(a)).forEach(picks);
+  { const w = wonderLine(); if (w) { all.unshift(w); all.length = Math.min(all.length, STRUNG.many); } }
   yield;
   // (They are the world's own, whenever somebody comes to it. But whoever comes at another hour is brought down somewhere else, and
   // there one begins too)
@@ -15780,7 +15824,7 @@ function runsDown(from, keep) {
       const a = k * Math.PI / 8, w = veer(e, d, a), to = outFrom(d, w, RUN), m = matAt(to);
       let cost = heightAt(to) + .6 * heightAt(outFrom(d, w, RUN * 2.6)) + .1 * Math.abs(a) + (m === TREE ? 3 : m === SPIRE || m === CRYSTAL ? 30 : 0);
       if (best && cost > best.cost) continue;
-      if (keep.some(q => gapTo(q, to) < 12)) cost += 60;
+      if (keep.some(q => gapTo(q, to) < 12) || keptBy(to, 6)) cost += 60;
       for (let j = 0; j < i - 3; j++) if (gapTo(at[j], to) < 7) { cost += 60; break; }
       if (!best || cost < best.cost) best = { cost, w, to };
     }
@@ -16073,6 +16117,1291 @@ function rumble(t, vol, pan) {
   s.start(t); s.stop(at + 4);
 }
 
+// ---- one great thing
+//
+// On every world stands one thing that is seen from afar and that you want to go to before anybody has told you anything: in the ice a sea that froze as it
+// broke, in the ocean an arch that the water has worn, in the lava a stand of pipes that breathe. Each is for one thing that your body does, and nowhere
+// is it done as well as there.
+//
+// What bears you is land: heights cut into the finished maps, as the bed of a stream is, so whatever walks, climbs, slides, lands, snows and throws a shade
+// there does it by itself. What hangs over you is a mesh, and comes in by the firs' door (drawWood()): it is drawn before the scene into the same three textures,
+// which way it faces, its colour and how deep it lies, and the scene lights it as it does the land. Nobody goes through it: it is kept as a lid too, for
+// every square of the land from how high to how high there is something solid over it (lidsAt()). And it is drawn once more as the sun sees it, for its own shade
+// (wonderShade()), which through ice is blue.
+//
+// WONDERS has what stands on each kind of world. Such a one is made of the numbers `span` gives it, which go by the world's seed, and says of itself:
+//   what, sign: what it is, and its sign and name on the chart; high, r: how high it is about, and how far from its middle it changes anything, m; near: how far from its signal
+//   ways, faces: how many ways round it is tried in a place, and from which side it is best seen, radians round from its x to its y
+//   fit(at, way, q, most): how ill a place suits it (at(x, y): the height of the land x metres along it and y across from there; way: on which side the signal lies; most: of anything
+//     worse than that it need not be told)
+//   settle(at, Q, wob): what it takes from the place it has got (wob(m, x, y, k): noise so many metres wide, -1 to 1, the k-th of its kind)
+//   land(x, y, h), coat(x, y, z, h, ink): the height it gives a point of the land whose own is h; and its colour, its ground and how it glows. within(x, y): where it asks at all
+//   build(M, Q): what hangs over you (builder()); open(x, y): where the ground under that is free, if its sides leave a doubt
+//   keeps(x, y, m): whether that is its own, and m metres round it: nothing else is put there
+// and, if there is anything to it: air(p), how fast the air rises there; step(dt, p, Q), what it does with whoever is near; voice(out) and sounds(V, p, Q, t), what is heard; flecks(t),
+// small things that fly about it, and puffs(steam, glow, Q), steam and the light under it; run(Q), the way the lights hang through it; inside(x, y, z), a hollow one slides round in (rollsIn())
+// The place: x metres along it and y across from its middle, as a direction; and where a place p of the world lies on it, with its height over the datum
+const placeOn = (Q, x, y) => { const R = planet.R, a = Math.cos(x / R), b = Math.sin(x / R), c = Math.cos(y / R), s = Math.sin(y / R), { d, e, g } = Q; return [(d[0] * a + e[0] * b) * c + g[0] * s, (d[1] * a + e[1] * b) * c + g[1] * s, (d[2] * a + e[2] * b) * c + g[2] * s]; };
+const liesOn = (Q, p) => { const l = len(p); return [Math.atan2(dot(p, Q.e), dot(p, Q.d)) * planet.R, Math.asin(clamp(dot(p, Q.g) / l, -1, 1)) * planet.R, l - planet.R]; };
+// every point of the maps of the land within m metres of its middle: its face, its place in it, and where it lies
+function texelsOn(Q, m, fn) {
+  const { d, e, g } = Q, R = planet.R, cos = Math.cos(m / R), q = [0, 0, 0], cell = 2 * R / SIDE;
+  for (let f = 0; f < 6; f++) {
+    const A = AXES[f], z = A[0] * d[0] + A[1] * d[1] + A[2] * d[2];
+    if (z < .35) continue;
+    const s = (A[3] * d[0] + A[4] * d[1] + A[5] * d[2]) / z, t = (A[6] * d[0] + A[7] * d[1] + A[8] * d[2]) / z, l = 1 + s * s + t * t, far = R * Math.tan(m / R) * 1.12;
+    const u = (s + 1) * .5 * SIDE - .5, v = (t + 1) * .5 * SIDE - .5, du = Math.ceil(far * l / (cell * Math.sqrt(1 + t * t))) + 1, dv = Math.ceil(far * l / (cell * Math.sqrt(1 + s * s))) + 1;
+    for (let j = Math.max(Math.floor(v) - dv, 0); j <= Math.min(Math.ceil(v) + dv, SIDE - 1); j++) for (let i = Math.max(Math.floor(u) - du, 0); i <= Math.min(Math.ceil(u) + du, SIDE - 1); i++) {
+      faceDir(f, i, j, q);
+      const ahead = q[0] * d[0] + q[1] * d[1] + q[2] * d[2];
+      if (ahead < cos) continue;
+      fn(f, j * SIDE + i, Math.atan2(q[0] * e[0] + q[1] * e[1] + q[2] * e[2], ahead) * R, Math.asin(q[0] * g[0] + q[1] * g[1] + q[2] * g[2]) * R, q);
+    }
+  }
+}
+// how high the land is about there, by the nearest point of its map: quicker than heightAt() by half
+function roughAt(Q, x, y) { const [f, u, v] = cubeUV(placeOn(Q, x, y)); return planet.height[f][clamp(Math.round(v), 0, SIDE - 1) * SIDE + clamp(Math.round(u), 0, SIDE - 1)]; }
+// a line through some points [x, y], smooth and never past them, level beyond its ends; and the same read off a row of numbers a metre apart, which is a good deal quicker
+function lineOf(pts) {
+  const n = pts.length, d = pts.slice(1).map((q, i) => (q[1] - pts[i][1]) / (q[0] - pts[i][0])), m = pts.map((q, i) => (i === 0 ? d[0] : i === n - 1 ? d[n - 2] : d[i - 1] * d[i] <= 0 ? 0 : 2 * d[i - 1] * d[i] / (d[i - 1] + d[i])));
+  return x => {
+    if (x <= pts[0][0]) return pts[0][1];
+    if (x >= pts[n - 1][0]) return pts[n - 1][1];
+    let i = 0;
+    while (x > pts[i + 1][0]) i++;
+    const h = pts[i + 1][0] - pts[i][0], t = (x - pts[i][0]) / h, t2 = t * t, t3 = t2 * t;
+    return pts[i][1] * (2 * t3 - 3 * t2 + 1) + m[i] * h * (t3 - 2 * t2 + t) + pts[i + 1][1] * (3 * t2 - 2 * t3) + m[i + 1] * h * (t3 - t2);
+  };
+}
+function rowOf(f, a, b) {
+  const n = Math.ceil(b - a), T = Float64Array.from({ length: n + 2 }, (_, i) => f(a + i));
+  return x => { const y = clamp(x - a, 0, n), i = Math.floor(y); return T[i] + (T[i + 1] - T[i]) * (y - i); };
+}
+
+const WONDERS = {};
+function* layWonder() {
+  const p = planet, make = WONDERS[p.K.label];
+  p.wonder = null;
+  if (!make || p.quiet || !p.beacons.length) return;
+  const R = p.R, r = mulberry(hashStr(p.seed + ' wonder')), span = (a, b) => a + (b - a) * r(), T = make(span);
+  // Where it stands: 120 to 260 m from a signal, in sight of it, clear of all the others and of what else there is to find; rather by the first of them that anybody
+  // comes to, and out of the way of the ship as it comes down there
+  const [first, ...rest] = firstDown(6), firsts = [first, ...rest].filter(Boolean).map(d => p.beacons.reduce((a, b) => (gapTo(b.dir, d) < gapTo(a.dir, d) ? b : a)));
+  const all = [];
+  for (const [i, b] of p.beacons.entries()) {
+    const [e, g] = levelAt(b.dir), late = firsts.includes(b) ? 0 : 12;
+    for (let k = 0; k < 44; k++) {
+      if (k % 11 === 10) yield;
+      const a = span(0, 6.2832), d = outFar(b.dir, add(mul(e, Math.cos(a)), mul(g, Math.sin(a))), span(T.near[0], T.near[1]));
+      if (p.beacons.some(o => o !== b && gapTo(o.dir, d) < T.r + 45) || p.finds.some(f => gapTo(norm(f.pos), d) < T.r + 14) || p.mark && gapTo(p.mark.d, d) < Math.min(p.mark.r, 160) + T.r) continue;
+      // (turned the way it is best looked at first, and then further and further from that: most of the others need not be tried to the end)
+      const to = toward(d, b.dir);
+      let best = null;
+      for (let n = 0; n < T.ways; n++) {
+        const way = T.faces + (n % 2 ? 1 : -1) * Math.ceil(n / 2) / T.ways * 6.2832, q = { d, e: veer(to, d, way) };
+        q.g = cross(q.d, q.e);
+        const c = late + T.fit((x, y) => roughAt(q, x, y), Math.atan2(dot(to, q.g), dot(to, q.e)), q, (best ? best.c : 1e6) - late);
+        if (c < 1e6 && (!best || c < best.c)) best = { c, q, b: i };
+      }
+      if (best) all.push(best);
+    }
+  }
+  yield;
+  // (how much of it is to be seen from its signal, over whatever lies between: of three heights, how many are hidden)
+  const hidden = ({ q: { d }, b }) => {
+    const from = p.beacons[b].dir, eye = mul(from, R + groundAt(from) + EYE), n = Math.ceil(gapTo(from, d) / 6);
+    let many = 0;
+    for (const high of [.3, .55, .8]) { const top = mul(d, R + heightAt(d) + T.high * high); for (let k = 1; k < n * .75; k++) { const o = mix3(eye, top, k / n); if (len(o) < R + groundAt(norm(o))) { many++; break; } } }
+    return many;
+  };
+  let best = null;
+  for (const o of all.sort((a, b) => a.c - b.c)) { if (best && o.c >= best.c) break; o.c += [0, 4, 11, 24][hidden(o)]; if (!best || o.c < best.c) best = o; }
+  if (!best) return;
+  const Q = p.wonder = { ...best.q, what: T.what, T, by: best.b, c: best.c, r: T.r, been: false, base: heightAt(best.q.d), lid: null, mesh: null, cos: Math.cos((T.r + 14) / R) };
+  T.settle((x, y) => heightAt(placeOn(Q, x, y)), Q, (m, x, y, k = 0) => noise(x / m + 31.7 + k, y / m + 11.3, k * 1.7 + 5.1));
+  yield;
+  // what grows and stands there goes, the ground takes its shape, and what hangs over it is built
+  const cut = new Map(), gone = t => { const [x, y] = liesOn(Q, t.pos); return Math.hypot(x, y) < T.r + 6 && T.keeps(x, y, 2.5 + t.r); };
+  p.trees = p.trees.filter(t => { if (!gone(t)) return true; fell(t, cut); return false; });
+  p.spikes = p.spikes.filter(t => { if (!gone(t)) return true; uproot(t); return false; });
+  yield;
+  const ids = [], ink = [0, 0, 0, 0, 0], room = Math.ceil(9 * T.r * T.r * (SIDE / R / 2) ** 2) + 4000, which = new Int32Array(room), X = new Float32Array(room), Y = new Float32Array(room);
+  let top = 0, many = 0;
+  texelsOn(Q, T.r, (f, k, x, y) => { if (many < room && (!T.within || T.within(x, y))) { which[many] = f * SIDE * SIDE + k; X[many] = x; Y[many++] = y; } });
+  for (let i = 0; i < many; i++) {
+    if (i % 12000 === 0) yield;
+    const id = which[i], x = X[i], y = Y[i], f = id / (SIDE * SIDE) | 0, k = id % (SIDE * SIDE), H = p.height[f], h = H[k], z = T.land(x, y, h);
+    if (Math.abs(z - h) < .02) continue;
+    H[k] = z; ids.push(id);
+    if (z > top) top = z;
+    if (T.coat(x, y, z, h, ink)) { const C = p.albedo[f]; for (let c = 0; c < 3; c++) C[k * 4 + c] = clamp(ink[c], 0, 1) * 255; C[k * 4 + 3] = ink[4] * 255; p.mat[f][k] = ink[3]; wet[id] = 128; }
+  }
+  yield;
+  reliefOf(ids);
+  p.top = Math.max(p.top, top + 3);
+  yield;
+  const M = builder(Q);
+  T.build(M, Q);
+  yield;
+  M.done();
+  Q.lid = lidOf(M);
+}
+// a crystal or a tower of rock that stood there, with the ground under it as it is round about
+function uproot(t) {
+  const d = norm(t.pos), base = len(t.pos) - planet.R, coat = coatOf(d), ink = coat.slice(0, 3).map(v => 255 * v ** (1 / 2.2));
+  texelsNear(d, t.r * 1.5 + 1.6, (f, k) => {
+    if (!UPRIGHT.has(planet.mat[f][k]) && !planet.albedo[f][k * 4 + 3]) return;
+    planet.height[f][k] = Math.min(planet.height[f][k], base + .05);
+    planet.mat[f][k] = coat[3];
+    for (let c = 0; c < 3; c++) planet.albedo[f][k * 4 + c] = ink[c];
+    planet.albedo[f][k * 4 + 3] = 0;
+  });
+}
+// the slopes of the land where its heights have been changed at so many points (relief() does the same, a good deal slower)
+function reliefOf(ids) {
+  const p = planet, R = p.R, N = SIDE * SIDE, todo = new Uint8Array(6 * N), ds = 2 / SIDE, low = p.sea ? 0 : -1e9, slow = new Map();
+  for (const id of ids) { const i = id % SIDE, j = (id % N) / SIDE | 0; todo[id] = 1; if (i) todo[id - 1] = 1; if (i < SIDE - 1) todo[id + 1] = 1; if (j) todo[id - SIDE] = 1; if (j < SIDE - 1) todo[id + SIDE] = 1; }
+  for (let f = 0; f < 6; f++) {
+    const H = p.height[f], C = p.normal[f], A = AXES[f];
+    for (let k = todo.indexOf(1, f * N); k >= 0 && k < (f + 1) * N; k = todo.indexOf(1, k + 1)) {
+      const q = k - f * N, x = q % SIDE, y = q / SIDE | 0;
+      if (!x || !y || x === SIDE - 1 || y === SIDE - 1) { slow.set(k, null); continue; }
+      const s = (2 * x + 1) / SIDE - 1, t = (2 * y + 1) / SIDE - 1, s2 = 1 + s * s, t2 = t * t;
+      const r1 = (R + Math.max(H[q + 1], low)) / Math.sqrt(1 + (s + ds) * (s + ds) + t2), r2 = (R + Math.max(H[q - 1], low)) / Math.sqrt(1 + (s - ds) * (s - ds) + t2);
+      const r3 = (R + Math.max(H[q + SIDE], low)) / Math.sqrt(s2 + (t + ds) * (t + ds)), r4 = (R + Math.max(H[q - SIDE], low)) / Math.sqrt(s2 + (t - ds) * (t - ds));
+      const ax = (s + ds) * r1 - (s - ds) * r2, ay = t * (r1 - r2), az = r1 - r2, bx = s * (r3 - r4), by = (t + ds) * r3 - (t - ds) * r4, bz = r3 - r4;
+      const nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx, nl = Math.sqrt(nx * nx + ny * ny + nz * nz), up = (nx * s + ny * t + nz) / Math.sqrt(s2 + t2) / nl, sc = (up < 0 ? -127.5 : 127.5) / nl;
+      for (let c = 0; c < 3; c++) C[q * 4 + c] = (A[c] * nz + A[3 + c] * nx + A[6 + c] * ny) * sc + 127.5;
+      const rise = Math.sqrt(Math.max(0, 1 - up * up)) / Math.max(Math.abs(up), .001), b = (y / TB | 0) * SB + (x / TB | 0);
+      if (rise > steep[f][b]) steep[f][b] = rise;
+    }
+  }
+  if (slow.size) relief(slow);
+}
+
+// ---- how it is built
+//
+// Points, each with its place on the wonder, its colour, what it is of, how much of it there is behind it (m, for the light that comes through ice), and two
+// lengths along it that its grain goes by; and between them sheets and round things. Which way it faces is worked out from how they lie.
+const POINT = 14;   // numbers to a point: where it is from the middle, which way it faces, its colour and what it is of; how thick, along, round, and which grain it has
+function builder(Q) {
+  const P = [], tri = [], loose = [], mid = mul(Q.d, planet.R + Q.base);
+  const M = {
+    mid, at: P, tri, loose,
+    // one point of it. ink: [r, g, b] in light; o: { of, thick, along, round, grain }
+    point(x, y, z, ink, o = {}) {
+      const w = sub(mul(placeOn(Q, x, y), planet.R + z), mid);
+      P.push({ x, y, z, w, n: [0, 0, 0], ink, of: o.of ?? ICE, thick: o.thick ?? 99, along: o.along ?? x, round: o.round ?? y, grain: o.grain ?? 0 });
+      return P.length - 1;
+    },
+    // (loose: of no weight, which nobody stands on or runs into)
+    face(a, b, c, light = false) { if (a === b || b === c || a === c) return; if (light) loose.push(tri.length); tri.push(a, b, c); },
+    // rows of points as a sheet; back: the other side of it is the outside; closed: each row goes round to its beginning
+    sheet(rows, { back = false, closed = false, light = false } = {}) {
+      for (let i = 1; i < rows.length; i++) { const a = rows[i - 1], b = rows[i], n = a.length; for (let k = 0; k < (closed ? n : n - 1); k++) { const l = (k + 1) % n; if (back) { M.face(a[k], b[l], b[k], light); M.face(a[k], a[l], b[l], light); } else { M.face(a[k], b[k], b[l], light); M.face(a[k], b[l], a[l], light); } } }
+    },
+    // which way each point faces, from the sides that meet there; and all of it in plain numbers
+    done() {
+      const n = [0, 0, 0];
+      for (let t = 0; t < tri.length; t += 3) {
+        const a = P[tri[t]], b = P[tri[t + 1]], c = P[tri[t + 2]], ux = b.w[0] - a.w[0], uy = b.w[1] - a.w[1], uz = b.w[2] - a.w[2], vx = c.w[0] - a.w[0], vy = c.w[1] - a.w[1], vz = c.w[2] - a.w[2];
+        n[0] = uy * vz - uz * vy; n[1] = uz * vx - ux * vz; n[2] = ux * vy - uy * vx;
+        for (const q of [a, b, c]) { q.n[0] += n[0]; q.n[1] += n[1]; q.n[2] += n[2]; }
+      }
+      const at = new Float32Array(P.length * POINT);
+      let far = 0;
+      P.forEach((q, i) => {
+        const m = len(q.n) || 1, k = i * POINT;
+        for (let c = 0; c < 3; c++) { at[k + c] = q.w[c]; at[k + 3 + c] = q.n[c] / m; at[k + 6 + c] = q.ink[c]; }
+        at[k + 9] = q.of; at[k + 10] = q.thick; at[k + 11] = q.along; at[k + 12] = q.round; at[k + 13] = q.grain;
+        far = Math.max(far, len(q.w));
+      });
+      Q.mesh = { mid, far, at, tri: P.length < 65536 ? Uint16Array.from(tri) : Uint32Array.from(tri), n: tri.length };
+    },
+  };
+  return M;
+}
+// The lid: on squares of so many metres, from how high to how high there is something solid, two such stretches at the most, each over the datum. Every upright line
+// meets the mesh going in and coming out; where it only comes out, it is solid from the ground up
+const LID = .8;
+function lidOf(M) {
+  const P = M.at, T = M.tri, light = new Set(M.loose), W = planet.wonder.T;
+  let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9, top = -1e9, sum = 0;
+  for (const q of P) { x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y); top = Math.max(top, q.z); }
+  const nx = Math.ceil((x1 - x0) / LID) + 2, ny = Math.ceil((y1 - y0) / LID) + 2, MOST = 8, meets = new Float32Array(nx * ny * MOST), looks = new Uint8Array(nx * ny * MOST), many = new Uint8Array(nx * ny), L = { x0, y0, nx, ny, top, lo: new Float32Array(nx * ny * 3).fill(1e9), hi: new Float32Array(nx * ny * 3).fill(-1e9) };
+  for (let t = 0; t < T.length; t += 3) {
+    if (light.has(t)) continue;
+    const a = P[T[t]], b = P[T[t + 1]], c = P[T[t + 2]], D = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
+    if (Math.abs(D) < 1e-9) continue;
+    sum += D * (a.z + b.z + c.z);
+    const i0 = Math.max(Math.ceil((Math.min(a.x, b.x, c.x) - x0) / LID), 0), i1 = Math.min(Math.floor((Math.max(a.x, b.x, c.x) - x0) / LID), nx - 1), j0 = Math.max(Math.ceil((Math.min(a.y, b.y, c.y) - y0) / LID), 0), j1 = Math.min(Math.floor((Math.max(a.y, b.y, c.y) - y0) / LID), ny - 1);
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const px = x0 + i * LID - a.x + 1.7e-5, py = y0 + j * LID - a.y + 2.3e-5, u = (px * (c.y - a.y) - (c.x - a.x) * py) / D, v = ((b.x - a.x) * py - px * (b.y - a.y)) / D;
+      if (u < 0 || v < 0 || u + v > 1) continue;
+      const k = j * nx + i;
+      if (many[k] === MOST) continue;
+      // (kept in their order, and whether that side looks up)
+      const h = a.z + u * (b.z - a.z) + v * (c.z - a.z);
+      let o = k * MOST + many[k]++;
+      for (; o > k * MOST && meets[o - 1] > h; o--) { meets[o] = meets[o - 1]; looks[o] = looks[o - 1]; }
+      meets[o] = h; looks[o] = D > 0 ? 1 : 0;
+    }
+  }
+  for (let k = 0; k < many.length; k++) {
+    if (!many[k]) continue;
+    // (which of them look up goes by how all its sides are turned. Where one is missing, at a ragged edge, only what has both a floor and a roof counts)
+    const o = k * MOST, z = [], up = i => looks[o + i] === (sum > 0 ? 1 : 0);
+    if (many[k] % 2 && !up(0)) { for (let i = 1, a = 0; i < many[k]; i++) if (up(i)) { z.push(meets[o + a], meets[o + i]); a = ++i; } }
+    else { const free = many[k] % 2 && W.open && W.open(x0 + k % nx * LID, y0 + (k / nx | 0) * LID) ? 1 : 0; if (many[k] % 2 && !free) z.push(-1e3); for (let i = free; i < many[k]; i++) z.push(meets[o + i]); }
+    const land = heightAt(placeOn(planet.wonder, x0 + k % nx * LID, y0 + (k / nx | 0) * LID));
+    // (what is solid from the ground up has a row of its own, the third)
+    let n = 0;
+    for (let i = 0; i < z.length && n < 2; i += 2) if (z[i + 1] > land + .35) { const a = k * 3 + (z[i] < -900 ? 2 : n++); L.lo[a] = z[i]; L.hi[a] = z[i + 1]; }
+  }
+  return L;
+}
+// What is solid over (or under) the place x, y of it: [from, to] and perhaps others. Between four points that all have it the mean of them by how near they are, and at
+// its edge what the nearest has
+const lidGot = [];
+function lidsAt(x, y) {
+  const L = planet.wonder && planet.wonder.lid;
+  lidGot.length = 0;
+  if (!L) return lidGot;
+  const u = (x - L.x0) / LID, v = (y - L.y0) / LID, i = Math.floor(u), j = Math.floor(v);
+  if (i < 0 || j < 0 || i >= L.nx - 1 || j >= L.ny - 1) return lidGot;
+  const fx = u - i, fy = v - j, a = (j * L.nx + i) * 3, near = ((fy < .5 ? j : j + 1) * L.nx + (fx < .5 ? i : i + 1)) * 3, w = L.nx * 3, { lo, hi } = L;
+  for (let n = 0; n < 3; n++) {
+    const p = a + n, q = p + 3, r = p + w, t = r + 3, high = Math.max(hi[p], hi[q], hi[r], hi[t]), low = Math.min(hi[p], hi[q], hi[r], hi[t]), of = A => lerp(lerp(A[p], A[q], fx), lerp(A[r], A[t], fx), fy);
+    if (low > -1e8 && high - low < 5 && (n === 2 || Math.max(lo[p], lo[q], lo[r], lo[t]) - Math.min(lo[p], lo[q], lo[r], lo[t]) < 5)) lidGot.push([n === 2 ? -1e3 : of(lo), of(hi)]);
+    else if (hi[near + n] > -1e8) lidGot.push([lo[near + n], hi[near + n]]);
+  }
+  return lidGot;
+}
+
+// ---- the wave
+//
+// A sea was breaking there when it froze. It goes by two numbers: u, how far along its crest, from the end where it still rises to the end where it has come down,
+// and v, how far forward of the middle of its hollow. The crest is bent like a bow, with the hollow on the inside, so that whoever slides along that is carried up
+// the wall. In the cut across it the hollow is a circle leaned forward: up its back goes the wall, over you hangs the lip, and how far round that has come is
+// what makes it a wave: at the near end it is only a steep hill of water, then it throws itself forward, and from the middle on it has come down before you and
+// there is a tube, narrower and narrower and downhill all the way, and out of its far end one flies.
+//
+// The floor and the lower half of the wall are land, and so are the back and the heaps of froth it ends in; the rest of the wall and the lip are the mesh.
+const RAD = Math.PI / 180, WAVE = {
+  // along it: how much of its fall the floor has behind it; how wide the hollow is; how far round the lip has come, degrees from straight down; how high the crest
+  // stands over the floor; and how far the circle leans
+  floor: [[-112, -.05], [-74, 0], [-52, .05], [-34, .16], [0, .46], [34, .76], [64, .97], [82, 1]],
+  wide: [[-112, 34], [-86, 27], [-71, 21], [-57, 17.8], [-43, 15.6], [-29, 12.8], [-13, 10], [6, 8.1], [28, 6.7], [64, 6], [110, 9]],
+  tip: [[-104, 18], [-86, 44], [-75, 72], [-67, 104], [-58, 160], [-48, 199], [-35, 221], [-21, 241], [-7, 262], [6, 284], [17, 297], [70, 300]],
+  crest: [[-106, 0], [-94, 5], [-81, 15.5], [-70, 28], [-59, 36.5], [-48, 39.5], [-37, 37], [-23, 30.5], [-7, 25], [14, 20.5], [40, 17.6], [60, 15], [74, 10], [90, 4], [104, 0]],
+  lean: [[-82, .5], [-42, .42], [0, .23], [30, .17]],
+  tall: 1.04, from: -82, to: 65,   // (how much higher than wide the circle is; and from where to where there is a lip)
+};
+WONDERS.frozen = span => {
+  const hand = span(0, 1) < .5 ? -1 : 1, size = span(.93, 1.05), bend = span(108, 128), stirred = [0, 0, 0, 0].map(() => span(-1, 1)), hole = [span(27, 39), span(196, 226) * RAD, span(3.6, 4.7)];
+  const own = (keys, k = 1, more = () => 0) => rowOf(lineOf(keys.map(([u, v], i) => [u, v * k * (1 + more(i))])), -135, 135);
+  const R = own(WAVE.wide, size, i => .035 * Math.sin(i * 2.1 + stirred[0] * 3)), C = own(WAVE.crest, size, i => .03 * Math.sin(i * 1.7 + stirred[1] * 3)), K = own(WAVE.lean), tipOf = own(WAVE.tip.map(([u, v]) => [u + 2.5 * stirred[2], v]), RAD), fallen = own(WAVE.floor);
+  // what is asked of it at every point of the land, worked out beforehand a metre apart
+  const crest = u => { const t = tipOf(u), r = R(u), k = K(u); return lerp(r * (k * (1 - Math.cos(t)) - Math.sin(t)) - 1.2, r * (1.1 * k - .36) - 1.5, smooth(1.5, 2.85, t)); }, row = f => rowOf(f, -135, 135);
+  const crestAt = row(crest), root = row(u => Math.hypot(1, K(u))), behind = row(u => R(u) * (K(u) - Math.hypot(1, K(u)))), side = (q, i) => row(u => { const c = 1 - Math.cos(q); return i ? R(u) * WAVE.tall * c : R(u) * (K(u) * c - Math.sin(q)); }), foot = side(.62, 0), lean = [side(.8, 0), side(.8, 1)];
+  let F, base = 0, wob = () => 0, drop = 12, ramp = 20;
+  const T = {
+    what: 'wave', sign: 'S the wave', high: 38, r: 132, ways: 9, near: [150, 255], hand, faces: Math.atan2(.84, -.55 * hand),
+    // along and across, from metres on the ground, and back
+    uv(x, y) { const a = bend - y; return [Math.atan2(hand * x, a) * bend, bend - Math.sqrt(x * x + a * a)]; },
+    xy(u, v) { const a = u / bend, q = bend - v; return [hand * q * Math.sin(a), bend - q * Math.cos(a)]; },
+    // Rather down a hillside, by as much as it is to fall; level across; nothing higher close behind it to lean on; and with its high end to the signal, where the lip
+    // is seen against the sky
+    fit(at, way, q, most) {
+      // (from the signal one is to look into it, past its high end: there it is a wave and nothing else)
+      const side = 13 * (1 + .55 * hand * Math.cos(way) - .84 * Math.sin(way));
+      if (side >= most) return side;
+      const h = (u, v) => at(...T.xy(u, v)), along = [-85, -60, -35, -10, 15, 40, 65, 90, 112].map(u => (h(u, -7) + h(u, 6)) / 2), a = (along[0] + along[1] + along[2]) / 3, b = (along[7] + along[8]) / 2;
+      let c = side + 1.5 * Math.abs(clamp(a - b, -20, 14) - 14), rough = 0;
+      along.forEach((z, i) => { rough += Math.max(z - lerp(a, b, i / 8) - 1, 0) * 1.4 + .3 * Math.max(lerp(a, b, i / 8) - z - 2, 0); });
+      if (matAt(q.d) === LAVA || Math.max(...along) + 41 > planet.cloudAlt + 4) c += 9;
+      if (c + rough >= most) return c + rough;
+      for (const u of [-70, -30, 10, 50]) { const z = h(u, 0); rough += .5 * Math.max(Math.abs(h(u, 26) - z) - 3, 0) + .6 * Math.max(h(u, -42) - z - 5, 0) + .8 * Math.max(h(u, -72) - z - 8, 0); }
+      return c + rough;
+    },
+    settle(at, Q, w) {
+      const h = (u, v) => at(...T.xy(u, v)), few = L => mean(L.flatMap(u => [-8, 0, 8].map(v => h(u, v))));
+      // (it ends a little over the land there, so that whoever comes out of it flies; and where the land does not fall as far as it does it stands on a rise)
+      const a = few([-84, -70, -55, -40]), b = few([84, 98, 112]);
+      drop = clamp(a - b - .5, 12, 17); base = Math.max(a + 1, b + 1.5 + drop); ramp = 20 + 1.5 * (base - a); Q.base = base; wob = w;
+      F = row(u => base - drop * fallen(u) + .026 * Math.max(Math.min(u, 107) - 96, 0) ** 2);   // (and at its end is a jump)
+      Object.assign(T, { base, drop, F, R, K, tip: tipOf, crestAt });
+    },
+    // the wall of the hollow, q radians round from the middle of its floor by the back: how far forward it is there and how high
+    wall(u, q) { const r = R(u), c = 1 - Math.cos(q); return [r * (K(u) * c - Math.sin(q)), F(u) + r * WAVE.tall * c]; },
+    // its back: how high that is so far across, from the crest to the ground behind, which has the height h
+    back(u, v, h) { const H = C(u), L = 2.05 * H + 12, s = clamp((crestAt(u) - v) / L, 0, 1); return lerp(lerp(F(u) + H, base - drop * fallen(u) - 1, s * s * (3 - 2 * s)), h, smooth(.45, 1, s)); },
+    // how high the floor and the wall are, as far up as they are land; Infinity behind the wall
+    hollow(u, v) {
+      const r = R(u), k = K(u), w = root(u), s = (k - v / r) / w;
+      return s >= 1 ? Infinity : F(u) + r * WAVE.tall * (1 - (Math.sqrt(1 - s * s) + Math.max(s, -1) * k) / w);
+    },
+    // how much of the hollow's curve there is on the side it falls to: all of it where it has come down, and before that a bank that sends back whoever slides, so low at the
+    // mouth of it that one steps over it
+    bank: u => lerp(.45, 1, smooth(-52, -8, u)), edge: u => lerp(.62, .87, smooth(-32, -2, u)),
+    within: (x, y) => Math.abs(x) < (bend - y) * 2.3 && (bend - y) ** 2 + x * x > (bend - 40 - ramp) ** 2,
+    land(x, y, h) {
+      const a = bend - y, v = bend - Math.sqrt(x * x + a * a), u = Math.atan2(hand * x, a) * bend;
+      if (u < -92 - ramp || u > 121 || v > 40 + ramp || v < -100) return h;
+      const r = R(u), vb = behind(u), open = smooth(20, 0, u), ends = smooth(58, 72, u), floor = F(u);
+      let z, edge = 0;
+      if (v >= 0) {
+        edge = r * T.edge(u);
+        const run = lerp(13, 22, open) + .8 * (ramp - 20), much = T.bank(u);
+        z = floor + (T.hollow(u, Math.min(v, edge)) - floor) * much;
+        if (v > edge) z = lerp(z + .4 * (v - edge) * (1 - open) * smooth(4, 0, v - edge), h, smooth(edge, edge + run, v));
+      } else {
+        // (where the wall is too steep for the maps the lip stands before it, and the land draws back behind that; at the near end it is all land, and wall and back meet in
+        // a crest; and at the far end the wall is a heap that has slid down to the floor)
+        if (v < vb - 1.7 && crestAt(u) - v > 2.05 * C(u) + 12 && u < 52) return h;   // (behind it all)
+        const back = T.back(u, v, h), hill = smooth(-68, -78, u), up = v > vb + .03 ? T.hollow(u, v) : Infinity;
+        let wall = v > vb + .03 ? up - 1.1 * smooth(foot(u), lerp(foot(u), vb, .55), v) : v > vb - 1.7 && u < 66 ? floor + lean[1](u) - 1 : Infinity;
+        if (hill > 0) wall = lerp(Math.min(wall, 200), v > lean[0](u) ? up : floor + lean[1](u) + (lean[0](u) - v) * 1.5, hill);
+        if (ends > 0) { const slid = -r * .72; wall = lerp(Math.min(wall, 200), v > slid ? up : T.hollow(u, slid) + (slid - v) * 1.15, ends); }
+        const near = clamp(.5 + .5 * (back - wall) / 3.4, 0, 1);
+        z = wall === Infinity ? back : lerp(Math.min(wall, back), lerp(back, wall, near) - 3.4 * near * (1 - near), hill > 0 ? hill : ends);
+      }
+      // the froth it ends in, in lumps, and more of it lying before the place where the lip has come down
+      const froth = smooth(52, 66, u) * smooth(112, 88, u) * smooth(r * .7, r * 1.25, Math.abs(v)) + (v > 0 ? smooth(-4, 14, u) * smooth(84, 60, u) * smooth(edge, edge + 3, v) * smooth(edge + 15, edge + 6, v) : 0);
+      if (froth > 0) z += froth * (3.1 * (1 - Math.abs(wob(7.5, u, v))) ** 2 + 1.5 * (1 - Math.abs(wob(3.1, u, v, 1))) ** 2 - 1.5);
+      return lerp(z, h, Math.max(smooth(-92, -92 - ramp, u), smooth(40, 40 + ramp, v), smooth(-74, -100, v), smooth(107, 121, u)));
+    },
+    // snow on its back, and ice where the water was drawn thin; in the hollow the ice is bluer the further in
+    coat(x, y, z, h, ink) {
+      const [u, v] = T.uv(x, y), r = R(u), into = smooth(-r * 1.4, -r * .8, v) * smooth(r * 1.7, r * .75, v) * smooth(-100, -78, u) * smooth(114, 104, u);
+      const c = into > 0 && v > behind(u) - 1.7 ? iceInk(into * smooth(-86, -40, u), ribs(u, r * Math.asin(clamp(-v / r, -1, 1)), wob)) : null, white = [.86, .925, .97];
+      if (!c && Math.abs(z - h) < .5) return false;
+      const on = c ? into : 0;
+      for (let i = 0; i < 3; i++) ink[i] = lerp(white[i], c ? c[i] ** (1 / 2.2) : white[i], on);
+      ink[3] = on > .35 ? ICE : SNOW; ink[4] = 0;
+      return true;
+    },
+    // Where somebody is in the hollow who is at x, y and so high: how far from its wall (gap, less than 0 beyond it), which way that faces and which way the hollow leads (as
+    // much along x, along y and up), how far round he is (q) and how far along (u); null where there is no wall of it
+    inside(x, y, z) {
+      const [u, v] = T.uv(x, y);
+      if (u < WAVE.from + 6 || u > WAVE.to) return null;
+      const r = R(u), much = T.bank(u);
+      if (v > r * lerp(T.edge(u), 1.6, smooth(6, 20, u)) || z > F(u) + 2.2 * r) return null;
+      // (1 at the wall, 0 in the middle of the circle; before you, where the floor is flat, the circle is as flat)
+      const far = (u, v, z) => { const r = R(u), k = K(u), up = (z - F(u)) / (r * WAVE.tall), low = up / much; let a = v / r - k * low, b = low; if (!(a > 0 && low < 1)) { a = v / r - k * up; b = up; } return [Math.hypot(a, b - 1), Math.atan2(-a, 1 - b)]; };
+      let [m, q] = far(u, v, z);
+      const e = .05, du = (far(u + e, v, z)[0] - far(u - e, v, z)[0]) / (2 * e), dv = (far(u, v + e, z)[0] - far(u, v - e, z)[0]) / (2 * e), dz = (far(u, v, z + e)[0] - far(u, v, z - e)[0]) / (2 * e), l = Math.hypot(du, dv, dz) || 1e-6;
+      if (q < -.95) q += 2 * Math.PI;
+      if (q > tipOf(u) + .02 && q < 2 * Math.PI - .95) return m < 1 ? { gap: 9, n: [0, 0, 1], on: [1, 0, 0], q, u } : null;   // (past the edge of the lip there is nothing to hold you)
+      if (T.holed(u, q)) return { gap: 9, n: [0, 0, 1], on: [1, 0, 0], q, u };
+      const a = u / bend, c = Math.cos(a), s = Math.sin(a), to = (du, dv, dz) => [hand * (du * c - dv * s), du * s + dv * c, dz], w = (F(u + 1) - F(u - 1)) / 2;
+      return { gap: (1 - m) / l, n: to(-du / l, -dv / l, -dz / l), on: to(1, 0, w), q, u };
+    },
+    // What is heard of it: the wind over its mouth, low, as over a bottle's, and in it higher the narrower it gets; every sound comes back off the walls; and now and then the ice
+    // sings, as it does on a lake
+    voice(out) { const near = ac.createGain(), E = pipeEcho(near, .052, .52, 1700); near.connect(hull); return { bands: [1, 2, 3.02].map(k => bandOf('wind', out, { hz: 90 * k, q: 13 })), air: bandOf('wind', out, { type: 'lowpass', hz: 500, q: 0 }), E, near, sings: time + 6 + 10 * Math.random(), gone: E.gone }; },
+    sounds(V, [x, y, z], Q, t) {
+      const [u, v] = T.uv(x, y), r = R(u), speed = me.slide ? len(me.slide.v) : 0, over = Math.hypot(...[x, y].map((a, i) => a - T.xy(-52, 0)[i]));
+      const inn = smooth(-62, 12, u) * smooth(74, 64, u) * smooth(r * 1.6, r * .95, Math.abs(v)) * (z < F(u) + 2.2 * r ? 1 : 0), gust = planet.atmo ? .55 + .45 * Math.sin(time * .43) * Math.sin(time * .19 + 1) : 0, hz = note(1) / 4 * clamp(9 / r, .5, 1.6) ** .6, loud = gust * (.14 * smooth(110, 15, over) + inn * (.24 + .85 * smooth(6, 24, speed)));
+      V.bands.forEach((b, i) => b.set(loud * [1, .5, .3][i] * 4, hz * [1, 2, 3.02][i], t));
+      V.air.set(inn * .5 * smooth(6, 26, speed), 300 + 60 * speed, t);
+      V.E.tap.gain.setTargetAtTime(.75 * inn, t, .15); V.E.d.delayTime.setTargetAtTime(clamp(.0052 * r, .02, .12), t, .3);
+      if (time > V.sings) { V.sings = time + 9 + 30 * Math.random(); if (Q.far < 130 && planet.atmo) play('lake', .1 + .16 * inn, { rate: .8 + .7 * Math.random(), side: Math.random() - .5 }); }
+      if (inn && me.slide && me.slide.landed && me.slide.landed.into > 3) play('lake', .22, { rate: 1.5 + .4 * Math.random() });
+    },
+    // The wind that goes through it comes out at its far end and goes up; and it blows up its back and over the crest. So whoever flies out of it under a kite is carried
+    // up over it, and can sail back along the crest and go down again
+    air([x, y, z]) {
+      const [u, v] = T.uv(x, y), h = z - F(107);
+      if (h < -4 || h > 80) return 0;
+      const rises = 11 * smooth(82, 97, u) * smooth(172, 140, u) * smooth(20, 9, Math.abs(v)) * smooth(66, 48, h), c = crestAt(u), top = F(u) + C(u);
+      return Math.max(rises, 4 * smooth(-96, -80, u) * smooth(112, 96, u) * smooth(c - 2.05 * C(u) - 14, c - 12, v) * smooth(c + 16, c + 6, v) * smooth(top + 26, top + 12, z) * smooth(top - 26, top - 8, z));
+    },
+    // snow, blown off its crest and out over the hollow, and what the wind takes with it out of the far end and up: where, and how much of it there is to be seen
+    flecks(t) {
+      const out = [];
+      for (let i = 0; i < 150; i++) {
+        const a = i * .618034 % 1, b = i * .754878 % 1, c = i * .569840 % 1, secs = 2.4 + 1.8 * b, at = (t / secs + c) % 1, s = at * secs, n = Math.floor(t / secs + c), k = (a + n * .381966) % 1, white = Math.min(at * 7, 1) * smooth(1, .55, at) * (.55 + .45 * c);
+        if (i < 110) { const u = lerp(-84, 58, k), wave = Math.sin(t * .8 + u * .11), go = 5.5 + 3 * b; out.push([...T.xy(u + 1.5 * s, crestAt(u) + 1.5 + go * s), F(u) + C(u) + .4 + (.5 + .9 * wave + b) * s - .55 * s * s, white * (.6 + .4 * wave)]); }
+        else out.push([...T.xy(102 + (9 + 4 * b) * s, (k - .5) * (9 + 5 * s) + Math.sin(s * 2 + i)), F(107) + .4 + 2.5 * k + (1 + 2 * c) * s + 1.5 * s * s, white * .9]);
+      }
+      return out;
+    },
+    // The way the lights go through it: the way of somebody who comes in slanting to the wall, and is carried up it and down and up the other side as he goes along, and flies
+    run(Q) {
+      const run = [], h = 1 / 60, along = (F(-70) - F(-76)) / 6, G = 11.9;
+      let [x, y] = T.xy(-74, 5), z = F(-74) + .3, t = 0, w = T.inside(x, y, z), v = null;
+      if (!w) return run;
+      const a = T.xy(-74, 5), b = T.xy(-70, 1.6), l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      v = [(b[0] - a[0]) / l * 9, (b[1] - a[1]) / l * 9, along];
+      for (let i = 0; i < 1500; i++, t += h) {
+        if (i % 6 === 0) run.push({ d: placeOn(Q, x, y), h: z, t });
+        const [u, across] = T.uv(x, y);
+        if (u > 121) break;
+        const speed = Math.hypot(...v), push = 3.4 * (1 - (speed / 15.5) ** 2), d = .00435 * (speed - HOLLOW.wind) * Math.abs(speed - HOLLOW.wind) / (speed || 1);
+        v = v.map(c => c + c * (push / (speed || 1) - d) * h); v[2] -= G * h;
+        x += v[0] * h; y += v[1] * h; z += v[2] * h;
+        w = u < WAVE.to ? T.inside(x, y, z) : null;
+        if (w && w.gap < 3) { const n = w.n, into = n[0] * v[0] + n[1] * v[1] + n[2] * v[2]; if (w.gap <= .01 || into < 0 && w.gap < .3 || true) { x -= n[0] * w.gap; y -= n[1] * w.gap; z -= n[2] * w.gap; v = v.map((c, i) => c - n[i] * into); const l = Math.hypot(...v) || 1; v = v.map(c => c * speed / l); } }
+        else if (u < 107) { const [e, c] = [T.xy(u + 1, across * .97), T.xy(u, across)], k = Math.hypot(e[0] - c[0], e[1] - c[1]), slope = (F(u + 1) - F(u)) / k, s = Math.hypot(...v) / Math.hypot(1, slope); v = [(e[0] - c[0]) / k * s, (e[1] - c[1]) / k * s, slope * s]; z = F(u) + .03 * across * across; }
+      }
+      return run;
+    },
+    // (in the hollow the ground is free, whatever is broken over it: lidOf())
+    open(x, y) { const [u, v] = T.uv(x, y); return v > T.wall(u, .66)[0]; },
+    // nothing stands in it, before it or on its back
+    keeps(x, y, m) { const [u, v] = T.uv(x, y), r = R(u); return u > -104 - m && u < 128 + m && v < Math.max(r * 1.5, 16) + 12 + m && v > crestAt(u) - 2.05 * C(u) - m; },
+    // where its roof has fallen in, a ragged window: whether there is none at u, q radians round; more: that much further out, m
+    holed(u, q, more = 0) { const x = u - hole[0], y = (q - hole[1]) * R(u); return x * x + y * y < 40 && Math.hypot(x, y * 1.15) < hole[2] * (1 + .42 * wob(2.1, u, y, 9)) + more; },
+    build(M) {
+      const inner = 25, over = 6, outer = 15, lines = [];
+      // the lip, a metre at a time: up the wall and over, its inside; and from behind the crest forward over it, its outside
+      const n = WAVE.to - WAVE.from;
+      for (let i = 0; i <= n; i++) {
+        const u = WAVE.from + i, t = tipOf(u) + .05 * wob(4.5, u, 0, 3) + .03 * wob(1.9, u, 0, 4), r = R(u), k = K(u), q0 = .92 * (Math.atan(1 / (WAVE.tall + k)) + .1), inn = [], out_ = [];
+        for (let j = 0; j <= inner; j++) { const q = lerp(Math.min(q0, t - .1), t, j / inner), at = T.wall(u, q); inn.push([at[0] - (j ? 0 : .25), at[1] - (j ? 0 : .3), r * q]); }
+        const vb = r * (k - Math.sqrt(1 + k * k)), top = [crestAt(u), F(u) + C(u)], end = inn[inner], just = T.wall(u, t - .01), way = norm([end[0] - just[0], end[1] - just[1], 0]), far = Math.hypot(end[0] - top[0], end[1] - top[1]), foot = smooth(4.55, 4.95, t);
+        const p3 = [end[0] + .2 + 1.9 * foot, end[1] - .1], p1 = [top[0] + far * .44, top[1]], p2 = [p3[0] - way[0] * far * .34, p3[1] - way[1] * far * .34];
+        for (let j = 0; j <= over; j++) { const v = lerp(vb - 4.2, top[0], j / over); out_.push([v, T.back(u, v, 0) - .25 * smooth(2, 0, j)]); }
+        for (let j = 1; j <= outer; j++) { const s = j / outer, a = (1 - s) ** 3, b = 3 * s * (1 - s) ** 2, c = 3 * s * s * (1 - s), d = s ** 3; out_.push([0, 1].map(c_ => a * top[c_] + b * p1[c_] + c * p2[c_] + d * p3[c_])); }
+        // (at the near end both its sides lie in the hill, and come out of it little by little)
+        const sunk = 3.2 * smooth(-70, -80, u);
+        if (sunk) for (const L of [inn, out_]) for (const q of L) { q[0] -= .5 * sunk; q[1] -= sunk; }
+        // (its outside is not smooth: it hangs in folds, as the water ran down over it)
+        const lump = (j, u) => .55 * wob(5.2, u, j * 2.2, 5) + .22 * wob(2.1, u, j * 1.6, 6);
+        out_.forEach((q, j) => { if (j < 3 || j === out_.length - 1) return; const a = out_[j - 1], b = out_[j + 1], x = b[1] - a[1], y = a[0] - b[0], l = Math.hypot(x, y) || 1, m = lump(j, u) * smooth(2, 6, j) * smooth(out_.length - 1, out_.length - 5, j); q[2] = [x / l * -m, y / l * -m]; });
+        out_.forEach(q => { if (q[2]) { q[0] += q[2][0]; q[1] += q[2][1]; } });
+        lines.push({ u, inn, out: out_, t, r });
+      }
+      // how much ice there is between the two, at each point of either (k: where along the other it is about as far on)
+      const near = (p, L, k) => { let m = 1e9; for (let i = Math.max(Math.round(k * (L.length - 1)) - 5, 1); i <= Math.min(Math.round(k * (L.length - 1)) + 6, L.length - 1); i++) { const a = L[i - 1], x = L[i][0] - a[0], y = L[i][1] - a[1], s = clamp(((p[0] - a[0]) * x + (p[1] - a[1]) * y) / (x * x + y * y + 1e-9), 0, 1); m = Math.min(m, Math.hypot(p[0] - a[0] - x * s, p[1] - a[1] - y * s)); } return m; };
+      // (its far end is broken off aslant, the roof further back than the walls, and ragged)
+      const torn = (u, q) => u - smooth(WAVE.to - 15, WAVE.to, u) * (7.5 * smooth(.9, 3.6, q) * smooth(5.9, 4.4, q) + 1.6 * (1 + wob(1.3, q * 5, 3, 8)));
+      const last = over + outer, round = (L, [v, z]) => { const up = (z - F(L.u)) / (L.r * WAVE.tall), q = Math.atan2(K(L.u) * up - v / L.r, 1 - up); return q < -.95 ? q + 2 * Math.PI : q; };
+      for (const L of lines) {
+        const { u, inn, out: o } = L, deep = smooth(-66, 10, u);
+        L.a = inn.map((p, j) => M.point(...T.xy(torn(u, p[2] / L.r), p[0]), p[1], iceInk(.55 + .45 * deep, ribs(u, p[2], wob)), { of: ICE, thick: near(p, o, j / inner), along: u, round: p[2], grain: 1 }));
+        L.b = o.map((p, j) => { const m = near(p, inn, j / last), bare = smooth(3.2, 1, m) * smooth(6, 12, j); return M.point(...T.xy(torn(u, u > WAVE.to - 16 ? round(L, p) : 0), p[0]), p[1], mix3([.72, .84, .93], iceInk(.35, .5), bare), { of: bare > .5 ? ICE : SNOW, thick: m, along: u, round: j * 2, grain: 2 }); });
+        L.q = Math.abs(u - hole[0]) < 8 ? o.map(p => round(L, p)) : null;
+      }
+      const gone = (i, j) => i > 0 && i <= n && j >= 0 && j < inner && T.holed(lines[i].u - .5, (lines[i].inn[j][2] + lines[i].inn[j + 1][2]) / 2 / lines[i].r);
+      for (let i = 1; i <= n; i++) {
+        const A = lines[i - 1], B = lines[i];
+        for (let j = 0; j < inner; j++) if (!gone(i, j)) { M.face(A.a[j], B.a[j], B.a[j + 1]); M.face(A.a[j], B.a[j + 1], A.a[j + 1]); }
+        for (let j = 0; j < last; j++) if (!B.q || j < over || !T.holed(B.u - .5, (B.q[j] + B.q[j + 1]) / 2, -.55)) { M.face(A.b[j], B.b[j + 1], B.b[j]); M.face(A.b[j], A.b[j + 1], B.b[j + 1]); }
+        M.face(A.a[inner], B.a[inner], B.b[last]); M.face(A.a[inner], B.b[last], A.b[last]);
+      }
+      // (the window in its roof: how thick the ice is there is to be seen all round it, with a crust of snow over its edge)
+      const rim = new Map(), through = (i, j) => { const k = i * 100 + j; if (!rim.has(k)) { const L = lines[i], q = L.inn[j][2] / L.r; let a = over; while (a < last - 1 && L.q[a + 1] < q) a++; const s = clamp((q - L.q[a]) / (L.q[a + 1] - L.q[a] || 1), 0, 1), p = [0, 1].map(c => lerp(L.out[a][c], L.out[a + 1][c], s)); rim.set(k, M.point(...T.xy(L.u, p[0]), p[1], iceInk(.12, .6), { of: ICE, thick: .5, along: L.u, round: q * L.r, grain: 2 })); } return rim.get(k); };
+      const edge = (i, a, k, b) => { const p = lines[i].a[a], q = lines[k].a[b], x = through(k, b), y = through(i, a); M.face(p, q, x); M.face(p, x, y); };
+      for (let i = 1; i <= n; i++) if (Math.abs(lines[i].u - hole[0]) < 7) for (let j = 0; j < inner; j++) if (gone(i, j)) {
+        if (!gone(i, j - 1)) edge(i - 1, j, i, j);
+        if (!gone(i, j + 1)) edge(i, j + 1, i - 1, j + 1);
+        if (!gone(i - 1, j)) edge(i - 1, j + 1, i - 1, j);
+        if (!gone(i + 1, j)) edge(i, j, i, j + 1);
+      }
+      // its two ends, broken off
+      for (const [L, way] of [[lines[0], 0], [lines[n], 1]]) for (let j = 0; j < inner; j++) { const x = Math.round(j / inner * last), y = Math.round((j + 1) / inner * last); if (way) { M.face(L.a[j], L.b[x], L.b[y]); M.face(L.a[j], L.b[y], L.a[j + 1]); } else { M.face(L.a[j], L.b[y], L.b[x]); M.face(L.a[j], L.a[j + 1], L.b[y]); } }
+      claws(M, T, lines, span, wob);
+    },
+  };
+  return T;
+};
+// The colour of the ice, so far in (0 where it is thin and open to the day, 1 in the depth of it), and how light its grain is there, 0 to 1
+const ICE_INKS = ['#c4e6f1', '#7cc3da', '#3d93b8', '#1c668f', '#0e4468'].map(c => linear(hex(c)));
+function iceInk(deep, grain) { const x = clamp(deep * 3.1 + (.5 - grain) * 1.3, 0, 3.999), i = Math.floor(x); return mix3(ICE_INKS[i], ICE_INKS[i + 1], x - i); }
+// The grain itself: the water was drawn up the wall and over in cords, that lean a little along it
+function ribs(u, s, wob) { const w = u + .34 * s; return clamp(.5 + .55 * wob(5.5, w, s * .22, 11) + .4 * wob(2.2, w, s * .16, 12), 0, 1); }
+// The edge of the lip is torn: fingers of ice hang from it, crooked the way it was falling, some of them in two; where it has come down they stand on the ground like bars
+function claws(M, T, lines, span, wob) {
+  const n = lines.length - 1;
+  for (let u = 3; u < n * .74;) {
+    const i = Math.floor(u), L = lines[i], q = L.t, big = span(0, 1), long = (1.1 + 4.4 * big * big) * smooth(0, 9, u) * smooth(n * .78, n * .5, u), wide = .16 + .1 * long, uu = L.u;
+    if (long > .5) for (const twin of big > .62 ? [0, 1] : [0]) {
+      let [v, z] = T.wall(uu, q - .02), a = Math.atan2(...(([x, y], [x0, y0]) => [y - y0, x - x0])(T.wall(uu, q), T.wall(uu, q - .02))), along = uu + twin * .7;
+      const steps = 6, rows = [], bent = span(.12, .34) * (twin ? 1.6 : 1), side = span(-.12, .12) + twin * .22;
+      v += .1; z += .12;
+      for (let k = 0; k <= steps; k++) {
+        const w = wide * (1 - k / steps) ** .8 + .012, row = [];
+        for (let c = 0; c < 4; c++) { const b = c * 1.5708 + .6, x = Math.cos(b) * w, y = Math.sin(b) * w; row.push(M.point(...T.xy(along + x, v - y * Math.sin(a)), z + y * Math.cos(a), iceInk(.05 + .25 * k / steps, .6), { of: ICE, thick: w * 1.4, along: uu, round: k * .5, grain: 2 })); }
+        rows.push(row);
+        const step = long * (twin ? .62 : 1) / steps;
+        v += Math.cos(a) * step; z += Math.sin(a) * step; along += side * step;
+        a -= bent * (1.2 - .1 * k); a = Math.max(a, -1.75);   // (over and down)
+      }
+      M.sheet(rows, { closed: true, light: true });
+    }
+    u += span(.9, 2.6);
+  }
+}
+
+// ---- how it is drawn
+//
+// Into what the firs are drawn into, and after them (drawWood()): which way it faces, its colour, how deep it lies. The scene tells it from a fir by the number of its
+// stroke, which is 16 and more: eight to each ground it can be of, and in those the stroke that lies there (none, - / | \). In place of the number of a tree and
+// a tier it has where in its cell the stroke stands, and in place of how far out on a bough how much ice there is behind it.
+const WONDER_SHAPE = `#version 300 es
+precision highp float;
+layout(location = 0) in vec3 aAt;      // from its middle
+layout(location = 1) in vec3 aFace;
+layout(location = 2) in vec4 aInk;     // its colour, and what ground it is of
+layout(location = 3) in vec4 aOwn;     // how much of it there is behind this, two lengths along it, m, and which grain it has
+uniform vec3 uFrom, uFwd, uRight, uUp; // its middle from the eye, and how the eye looks
+uniform vec2 uFov;
+uniform vec3 uCast[3];                 // or, for its shade: the two ways across the light, over half the width of that picture, and toward the light, over half its depth
+uniform int uPass;
+out vec3 vAt, vFace;
+out vec4 vInk, vOwn;
+void main() {
+  vAt = uFrom + aAt; vFace = aFace; vInk = aInk; vOwn = aOwn;
+  float z = dot(vAt, uFwd);
+  gl_Position = uPass == 1 ? vec4(dot(aAt, uCast[0]), dot(aAt, uCast[1]), -dot(aAt, uCast[2]), 1.) : vec4(dot(vAt, uRight) / uFov.x, dot(vAt, uUp) / uFov.y, z - .24, z);
+}`;
+const WONDER_LOOK = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp sampler3D;
+uniform sampler3D uNoise;
+uniform float uPix;
+uniform int uPass;
+uniform vec3 uMid, uFrom;              // where its middle is, and that from the eye
+uniform vec4 uGate;                    // seen through a door: nothing is drawn on this side of that plane
+uniform float uClock;                  // for what runs down it
+uniform float uBeat[5];                // how far each of the pipes has begun to glow
+in vec3 vAt, vFace;
+in vec4 vInk, vOwn;
+layout(location = 0) out vec4 oFace;   // which way it faces, folded into two numbers; how much of it there is behind this; what it is of and which stroke lies there
+layout(location = 1) out vec4 oCoat;   // its colour (the root of it); and where in its cell the stroke stands
+float n3(vec3 p) { vec3 i = floor(p), f = p - i; f *= f * (3. - 2. * f); return textureLod(uNoise, (i + f + .5) / 32., 0.).r; }
+float fine(float F, float lambda) { return 1. - smoothstep(lambda, 2.5 * lambda, F); }
+uint ih(uint x) { x ^= x >> 16; x *= 0x7feb352dU; x ^= x >> 15; x *= 0x846ca68bU; x ^= x >> 16; return x; }
+uint lot(ivec2 q, int l) { return ih(uint(q.x) * 1973U ^ uint(q.y) * 9277U ^ uint(l + 64) * 26699U); }
+// The strokes that lie along it: each has its own place there, so it goes by as you do, and there are as many to a cell of the picture from near as from far (strokes()
+// in the scene has it so for what a sleeper wears). uv: where this is, m, across the lines and along them; much: how many there are. One sample of a cell looks for the
+// stroke that stands in that cell; x: which it is, y: where in the cell it stands
+ const int THIN = -4;
+vec2 strokeAt(vec2 uv, float much) {
+  vec2 du = dFdx(uv), dv = dFdy(uv), per = vec2(4., 6.), here = gl_FragCoord.xy / per, cell = floor(here);
+  if (ivec2(gl_FragCoord.xy) % ivec2(4, 6) != ivec2(2, 3)) return vec2(0.);
+  float J = du.x * dv.y - du.y * dv.x;
+  if (abs(J) < 1e-9) return vec2(0.);
+  // how many cells one metre of either is, and the stretch this cell shows
+  vec2 ca = vec2(dv.y, -du.y) / J / per, cb = vec2(-dv.x, du.x) / J / per, to = cell + .5 - here;
+  float D = ca.x * cb.y - ca.y * cb.x;
+  const float K = 3.;   // (they stand closer along a line than the lines do)
+  vec2 mid = (uv + vec2(cb.y * to.x - cb.x * to.y, ca.x * to.y - ca.y * to.x) / D) * vec2(1., K), wide = .5 * vec2(abs(cb.y) + abs(cb.x), abs(ca.x) + abs(ca.y)) / abs(D) * vec2(1., K);
+  float size = clamp(.5 * log2(1.2 * K / abs(D)), float(THIN), 6.), s = exp2(floor(size)), most = 0.;
+  ivec2 lo = ivec2(floor((mid - wide) / s)), hi = min(ivec2(floor((mid + wide) / s)), lo + 3);
+  int big = int(floor(size));
+  vec2 at = vec2(0.);
+  for (int k = 0; k < 16; k++) {
+    ivec2 sq = lo + ivec2(k & 3, k >> 2);
+    if (sq.x > hi.x || sq.y > hi.y) continue;
+    float shows = (sq.x & 1) == 0 && int(lot(sq >> 1, big + 1) & 1U) == (sq.y & 1) ? 1. : 1. - fract(size);
+    for (int l = big; l > THIN; l--) sq = ivec2(sq.x * 2, sq.y * 2 + int(lot(sq, l) & 1U));
+    uint its = lot(sq, 99);
+    if (float(its >> 20) / 4096. > shows * much) continue;
+    vec2 p = (vec2(sq) + vec2(.5 + .5 * (float(its & 1023U) / 1024. - .5), float(its >> 10 & 1023U) / 1024.)) * exp2(float(THIN)) / vec2(1., K) - uv, g = here + ca * p.x + cb * p.y - cell;
+    if (shows > most && floor(g) == vec2(0.)) { most = shows; at = g; }
+  }
+  if (most <= 0.) return vec2(0.);
+  vec2 runs = cb * vec2(1., 1.6);
+  float up = abs(runs.y) / max(abs(runs.x), 1e-6);
+  return vec2(up < .55 ? 1. : up > 5. ? 3. : runs.x * runs.y > 0. ? 2. : 4., floor(at.x * 16.) * 16. + min(floor(16. - at.y * 16.), 15.));
+}
+void main() {
+  bool runs = abs(vOwn.w - 5.) < .5;   // (water that falls)
+  if (uPass == 1) {
+    if (runs) discard;
+    // (for its shade: how deep it lies to the light, in two bytes, and how much of it the light has to go through)
+    float z = gl_FragCoord.z * 255.;
+    oFace = vec4(floor(z) / 255., fract(z), sqrt(clamp(vOwn.x / 12., 0., 1.)), 1.); oCoat = vec4(0.);
+    return;
+  }
+  if (uGate != vec4(0.) && dot(uGate.xyz, uMid - uFrom + vAt) < uGate.w) discard;
+  float t = length(vAt), px = t * uPix, F = px * 8., grain = vOwn.w;
+  vec3 rd = vAt / t, n = normalize(vFace), up = normalize(uMid - uFrom + vAt), p = uMid - uFrom + vAt, alb = vInk.rgb;
+  if (dot(n, rd) > 0.) n = -n;
+  int of = int(vInk.a + .5);
+  vec2 lies = vec2(vOwn.y + .34 * vOwn.z, vOwn.z), uv = lies;   // (along the cords that the ice is drawn in)
+  float much = .45, vOwnX = sqrt(clamp(vOwn.x / 12., 0., 1.));
+  if (of == ${ICE}) {
+    // cords in it, broad ones and fine ones among them, and between them it is clear and darker
+    float wind = 1.6 * n3(vec3(lies * vec2(.11, .16), 3.)), a = n3(vec3(lies.x * .9 + wind, lies.y * .07, 7.)), b = n3(vec3(lies.x * 2.7 + wind * 2., lies.y * .16, 17.));
+    float cords = mix(.5, a, fine(F, 1.1)) * .62 + mix(.5, b, fine(F, .37)) * .38;
+    alb *= mix(vec3(.62, .74, .84), vec3(1.42, 1.26, 1.16), smoothstep(.25, .75, cords));
+    vec3 along = normalize(dFdx(vAt) * dFdy(lies.x) - dFdy(vAt) * dFdx(lies.x) + 1e-6);
+    n = normalize(n + (vec3(n3(p * .9), n3(p * .9 + 13.), n3(p * .9 + 29.)) - .5) * .5 * fine(F, 1.1) + (vec3(n3(p * 3.1), n3(p * 3.1 + 13.), n3(p * 3.1 + 29.)) - .5) * .3 * fine(F, .32));
+    much = .16 + .5 * smoothstep(.45, .75, cords);
+  } else if (runs) {
+    // it comes apart as it goes, and is gone in places
+    float down = vOwn.z - uClock * 13., shred = .65 * n3(vec3(vOwn.y * 1.9, down * .19, 3.)) + .35 * n3(vec3(vOwn.y * 5.3, down * .55, 9.));
+    if (shred < mix(.3, .56, smoothstep(0., 34., vOwn.z))) discard;
+    alb *= .75 + .7 * shred; uv = vec2(vOwn.y * 2., down); much = .7;
+  } else if (of == ${SNOW}) {
+    n = normalize(n + (vec3(n3(p * .7), n3(p * .7 + 13.), n3(p * .7 + 29.)) - .5) * .5 * fine(F, 1.4));
+    alb *= mix(1., .82 + .36 * n3(p * .33), fine(F, 3.));
+    much = .28;
+  } else if (of == ${SPIRE}) {
+    // a column is cracked across, every so often, and each piece sits a little otherwise on the one below it
+    float at = vOwn.z / 1.75 + n3(vec3(floor(vOwn.y * .5) * 3.1, 7., 1.)) * 9., k = floor(at), f = at - k, one = float(lot(ivec2(int(k), int(floor(vOwn.y * .5))), 5) >> 8) / 16777216.;
+    alb *= mix(1., (.8 + .4 * one) * (1. - .6 * smoothstep(.07, .02, f) * step(.001, abs(vOwn.z))), fine(F, 1.2));
+    alb *= mix(1., .7 + .6 * n3(p * vec3(1.3)), .7 * fine(F, .8));
+    n = normalize(n + (vec3(n3(p * 1.7), n3(p * 1.7 + 13.), n3(p * 1.7 + 29.)) - .5) * .35 * fine(F, .6));
+    uv = vec2(vOwn.y, vOwn.z); much = .2;
+  } else if (of == ${LAVA}) {
+    int k = clamp(int(vOwn.w - 5.5), 0, 4);
+    float hot = uBeat[k];
+    much = 0.;
+    float crust = n3(p * 1.7 + vec3(0., uClock * .15, 0.));
+    alb = mix(vec3(.05, .02, .012), alb, smoothstep(.75 - .7 * hot, 1. - .6 * hot, crust + .35));
+    vOwnX = .12 + .85 * hot;
+  } else {
+    // rock: in beds, that stand out one over the other and are eaten back between, each of its own tone, and cracked across; and it is stained where water comes down over it
+    float high = vOwn.z + 2.2 * (n3(p * .07) - .5) + .5 * (n3(p * .5) - .5), bed = high / 2.3, k = floor(bed), f = bed - k, near_ = fine(F, 1.6), own = float(lot(ivec2(int(k), 3), 7) >> 8) / 16777216.;
+    float back = smoothstep(.16, 0., f) + .7 * smoothstep(.9, 1., f), crack = smoothstep(.055, 0., abs(n3(vec3(vOwn.y * .32 + k * 7.3, k * 3.1, 5.)) - .5)) * step(.45, n3(vec3(vOwn.y * .11, k * 1.7, 9.)));
+    n = normalize(n + up * (f - .45) * .75 * near_ + (vec3(n3(p * .8), n3(p * .8 + 13.), n3(p * .8 + 29.)) - .5) * .9 * fine(F, 1.2) + (vec3(n3(p * 2.9), n3(p * 2.9 + 13.), n3(p * 2.9 + 29.)) - .5) * .5 * fine(F, .35));
+    if (of == ${ROCK}) alb *= mix(1., (.78 + .44 * own) * (1. - .55 * back) * (1. - .5 * crack), near_) * mix(1., .74 + .52 * n3(vec3(p.xz * .9, vOwn.z * .12)), .6 * fine(F, 1.2));
+    alb *= mix(1., .72 + .56 * n3(p * 1.1), .8 * fine(F, .9));
+    much = of == ${ROCK} ? .4 : .3; uv = vec2(vOwn.z * 1.4, vOwn.y);
+  }
+  vec2 mark = strokeAt(uv, much);
+  n /= abs(n.x) + abs(n.y) + abs(n.z);
+  oFace = vec4((n.z < 0. ? (1. - abs(n.yx)) * vec2(n.x < 0. ? -1. : 1., n.y < 0. ? -1. : 1.) : n.xy) * .5 + .5, vOwnX, (16. + 8. * float(of) + mark.x) / 255.);
+  oCoat = vec4(sqrt(clamp(alb, 0., 1.)), mark.y / 255.);
+}`;
+// what there is of it on the graphics card, made anew for each world: its points and sides, and the picture the sun has of it
+const WONDER_UNIT = 31, WONDER_SUN = 512;
+const wonderPic = { p: null, vao: null, at: null, tri: null, of: null, kind: 0, sun: null, tex: null, lit: null, near: false };
+function wonderGL() {
+  const W = wonderPic;
+  Object.assign(W, { of: null, lit: null, vao: gl.createVertexArray(), at: gl.createBuffer(), tri: gl.createBuffer(), sun: gl.createFramebuffer(), tex: texture(WONDER_UNIT, gl.TEXTURE_2D, gl.NEAREST) });
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, WONDER_SUN, WONDER_SUN, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  const deep = gl.createRenderbuffer();
+  gl.bindRenderbuffer(gl.RENDERBUFFER, deep); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, WONDER_SUN, WONDER_SUN);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, W.sun);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, W.tex, 0);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, deep);
+  gl.bindRenderbuffer(gl.RENDERBUFFER, lifeShapes.depth);
+  gl.bindVertexArray(W.vao); gl.bindBuffer(gl.ARRAY_BUFFER, W.at); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, W.tri);
+  [[3, 0], [3, 12], [4, 24], [4, 40]].forEach(([n, at], i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, POINT * 4, at); });
+}
+// Whether any of it is to be seen by an eye there: not from behind the edge of the world
+function wonderSeen(eye) {
+  const Q = planet.wonder, M = Q && Q.mesh;
+  if (!M) return false;
+  const r = len(eye), a = Math.acos(clamp(dot(eye, Q.d) / r, -1, 1)), low = planet.R;
+  return a < Math.acos(Math.min(low / r, 1)) + Math.acos(low / (low + Q.lid.top)) + Q.r / low;
+}
+// It is drawn for an eye as the firs are (drawWood()), after them
+function drawWonder(eye, fwd, right, up, box = null, gate = [0, 0, 0, 0]) {
+  const W = wonderPic, Q = planet.wonder, w = view.across * 4, h = view.down * 6;
+  W.near = mode !== 'loading' && wonderSeen(eye);
+  if (!W.near) return;
+  const M = Q.mesh, from = sub(M.mid, eye);
+  if (W.of !== M) {
+    W.of = M; W.lit = null; W.kind = M.tri instanceof Uint16Array ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT;
+    gl.bindVertexArray(W.vao); gl.bindBuffer(gl.ARRAY_BUFFER, W.at); gl.bufferData(gl.ARRAY_BUFFER, M.at, gl.STATIC_DRAW); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, M.tri, gl.STATIC_DRAW);
+  }
+  // (not where it lies behind the eye, or beside the picture)
+  const z = dot(from, fwd), off = Math.hypot(dot(from, right), dot(from, up));
+  const wide = Math.hypot(cam.fx, cam.fy), out = z < -M.far || off > Math.max(z, 0) * wide + M.far * Math.hypot(1, wide);
+  wonderSun();
+  if (out) { if (!box) gl.bindVertexArray(lifeShapes.quad); return; }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, wood.fbo); gl.viewport(0, 0, w, h);
+  gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); gl.depthMask(true);
+  if (box) { gl.enable(gl.SCISSOR_TEST); gl.scissor(Math.floor(box[0] * w) - 4, Math.floor(box[1] * h) - 4, Math.ceil((box[2] - box[0]) * w) + 10, Math.ceil((box[3] - box[1]) * h) + 10); }
+  const u = W.p.u;
+  gl.useProgram(W.p.p);
+  gl.uniform1i(u.uNoise, 3); gl.uniform1i(u.uPass, 0);
+  gl.uniform3fv(u.uMid, M.mid); gl.uniform3fv(u.uFrom, from); gl.uniform3fv(u.uFwd, fwd); gl.uniform3fv(u.uRight, right); gl.uniform3fv(u.uUp, up); gl.uniform2f(u.uFov, cam.fx, cam.fy);
+  gl.uniform1f(u.uPix, 2 * cam.fy / (view.down * 6)); gl.uniform4fv(u.uGate, gate); gl.uniform1f(u.uClock, time % 4096);
+  gl.uniform1fv(u.uBeat, Q.T.breath ? [0, 1, 2, 3, 4].map(k => Q.T.breath(k).warm) : new Float32Array(5));
+  gl.bindVertexArray(W.vao);
+  gl.drawElements(gl.TRIANGLES, M.n, W.kind, 0);
+  wood.clear = false;
+  gl.bindVertexArray(lifeShapes.quad);
+  gl.disable(gl.DEPTH_TEST); gl.disable(gl.SCISSOR_TEST);
+}
+// The light its shade is thrown by: the sun as long as that is up there, and then the moon. (It goes by the clock, eight times a second, and by nothing that was before: a
+// link opens on the same picture)
+function wonderLight() {
+  const Q = planet.wonder, t = Math.floor(skyTime() * 8) / 8, s = sunDir(t);
+  return dot(s, Q.d) > -.12 || !planet.moon ? s : norm(sub(moonPos(t), Q.mesh.mid));
+}
+function wonderSun() {
+  const W = wonderPic, M = planet.wonder.mesh, to = wonderLight();
+  if (W.lit && W.lit.every((v, i) => v === to[i])) return;
+  W.lit = to;
+  const a = norm(cross(to, Math.abs(to[1]) < .9 ? [0, 1, 0] : [1, 0, 0])), b = cross(to, a), k = 1 / M.far;
+  W.across = [mul(a, k), mul(b, k), mul(to, k)];
+  gl.bindFramebuffer(gl.FRAMEBUFFER, W.sun); gl.viewport(0, 0, WONDER_SUN, WONDER_SUN);
+  gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); gl.depthMask(true);
+  gl.clearColor(1, 1, 1, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.useProgram(W.p.p); gl.uniform1i(W.p.u.uNoise, 3); gl.uniform1i(W.p.u.uPass, 1); gl.uniform3fv(W.p.u.uCast, W.across.flat());
+  gl.bindVertexArray(W.vao); gl.drawElements(gl.TRIANGLES, M.n, W.kind, 0);
+  gl.disable(gl.DEPTH_TEST);
+}
+// and the scene is told of it: where its middle is, and how far round that its shade is drawn, 0 where there is none to be seen; and the light that is thrown by
+function wonderRead(u) {
+  const W = wonderPic, on = W.near && planet.wonder && W.lit, M = on && planet.wonder.mesh;
+  gl.activeTexture(gl.TEXTURE0 + WONDER_UNIT); gl.bindTexture(gl.TEXTURE_2D, W.tex);
+  gl.uniform1i(u.uWonderSun, WONDER_UNIT);
+  gl.uniform4fv(u.uWonder, on ? [...M.mid, M.far, ...W.across[0], 0, ...W.across[1], 0, ...W.lit, 0] : new Float32Array(16));
+}
+
+// ---- the arch
+//
+// What is left of a headland that the sea has worked at from both sides until it went through. Its thick end is land, with grass on top that comes down to a strip of sand at the
+// far end, so one can go up there on foot; from there the span goes over the water and comes down on one thin leg. The next arch of the row has fallen, and its leg stands by
+// itself further out. x goes along it, from the grass to the needle, and one flies through along y. It is for that: low over the water and through. It hums as you pass,
+// the harder you go the louder, and up its weather side the wind goes, so that you can come round again.
+WONDERS.ocean = span => {
+  const hand = span(0, 1) < .5 ? -1 : 1, size = span(.94, 1.06), sway = span(-3, 3), falls = span(-15, -11), any = [0, 0, 0, 0].map(() => span(-1, 1));
+  let wob = () => 0;
+  // the line it goes along: where its middle is (x, y, z), and how thick it is up and down and how deep from front to back
+  const way = [[-37, 0, -14, 13, 17], [-36, 0, 2, 12.5, 16], [-33, .5, 15, 11.5, 14.5], [-25, 0, 26.5, 9, 12.5], [-13, -.6 + sway * .2, 32.6, 6.6, 10.6], [0, sway * .5, 34.4, 5.2, 9.2], [11, sway * .8, 31.8, 4.9, 8.4], [19, sway, 25, 5, 7.6], [23.4, sway * 1.1, 14, 4.7, 7], [25.4, sway * 1.2, 2, 4.9, 7.3], [27, sway * 1.2, -14, 6.6, 9]].map(q => q.map(v => v * size));
+  const T = {
+    what: 'arch', sign: 'M the arch', high: 38, r: 112, ways: 8, near: [130, 250], hand, size,
+    // the sea all round it, deep enough to be blue and no deeper than the maps go; and seen through, from the signal
+    faces: Math.PI / 2,
+    fit(at, to, q, most) {
+      const side = 9 * (1 - Math.abs(Math.sin(to)));
+      if (side >= most) return side;
+      const deep = [[-60, 0], [-36, 12], [-36, -12], [0, 0], [0, 24], [0, -24], [26, 0], [44, 0], [58, 8], [-14, 40], [-14, -40], [14, 60], [14, -60], [-80, 0]].map(([x, y]) => at(hand * x, y));
+      const wet = deep.filter(h => h < -.8).length, out = Math.max(...deep.slice(1, 9));
+      if (wet < 11 || out > -.5) return 1e7;
+      return 3 * (deep.length - wet) + .7 * Math.abs(mean(deep.slice(2, 8)) + 5) + side;
+    },
+    settle(at, Q, w) { wob = w; Q.base = 0; },
+    // the thick end: how high it is on top at x, and how far out its sides are there
+    top: rowOf(lineOf([[-86, -1], [-78, 1.6], [-66, 7], [-54, 17], [-44, 28], [-35, 35.6], [-26, 37.6], [-18, 38]].map(q => q.map(v => v * size))), -100, 100),
+    side: rowOf(lineOf([[-88, 3], [-78, 9], [-64, 14], [-50, 17], [-38, 16.5], [-28, 13.5], [-24, 11]].map(q => q.map(v => v * size))), -100, 100),
+    // as much of the round it stands in as it changes
+    within: (x0, y) => { const X = hand * x0 / size; return X > -92 && X < 64 && Math.abs(y) < 34; },
+    land(x0, y, h) {
+      const x = hand * x0, X = x / size, r = Math.hypot(X - 26, y / 1.3 - sway), needle = Math.hypot(X - 49, y + 5 - any[0] * 3);
+      let z = h;
+      if (X > -92 && X < -22 && Math.abs(y) < 34) {
+        // its sides go down in ledges, steeper on the side the weather comes from
+        const w = T.side(x) * (1 + .16 * wob(13, x, y, 1)) + 1.6 * wob(5, x, y, 2), t = Math.abs(y) - w, end = smooth(-23, -28, X), up = T.top(x) + 1.2 * wob(11, x, y, 3) - .012 * y * y, low = Math.min(up, 1.4 + .9 * wob(6, x, y, 4)) - Math.max(t - 4, 0) * .5;
+        const step = q => { const s = q / 2.7, f = Math.floor(s); return (f + smooth(.25, .75, s - f)) * 2.7; };
+        const side = t < 0 ? up : Math.max(up - step(t * lerp(2.2, 5.5, smooth(6, 16, up))), low);
+        z = Math.max(h, lerp(h, Math.max(side, -6), end));
+      }
+      // (a shoal round each of its feet, for the sea to break on)
+      if (r < 17) z = Math.max(z, Math.min(1.2, lerp(1.2, -3.4, smooth(3.5, 13, r + 2 * wob(5, x, y, 5)))));
+      if (needle < 15) z = Math.max(z, Math.min(1, lerp(1, -3.4, smooth(2.5, 11, needle + 2 * wob(5, x, y, 6)))));
+      return z;
+    },
+    coat(x0, y, z, h, ink) {
+      const x = hand * x0, K = planet.K, steep_ = Math.abs(T.land(x0 + .7, y, h) - T.land(x0 - .7, y, h)) + Math.abs(T.land(x0, y + .7, h) - T.land(x0, y - .7, h));
+      if (z < .3) return false;
+      const on = z > 1.6 && steep_ < 2, q = (clamp(z / 26, .1, .5) * 255 | 0) * 3, rock = archRock(z, wob(9, x, y, 7)).map(v => v ** (1 / 2.2)), sand = hex(K.ramp[0][1]);
+      for (let i = 0; i < 3; i++) ink[i] = z < 1.6 && steep_ < 1.6 ? sand[i] : on ? lerp(planet.lush[q + i], planet.dry[q + i], .25 + .25 * wob(17, x, y, 8)) : rock[i];
+      ink[3] = z < 1.6 && steep_ < 1.6 ? SAND : on ? GRASS : ROCK; ink[4] = 0;
+      return true;
+    },
+    keeps(x0, y, m) { const X = hand * x0 / size; return X > -92 - m && X < 62 + m && Math.abs(y) < 30 + m; },
+    build(M) {
+      const rock = (x, y, z) => ({ of: ROCK, thick: 99, along: Math.atan2(y, x) * 9, round: z, grain: 3 });
+      // a ring of points round a place of its line, broad and flat rather than round, with the beds of the stone standing out of it and in, eaten away where the waves come
+      const ring = (c, on, up, a, b, n, more = 1) => Array.from({ length: n }, (_, k) => {
+        const g = k / n * 6.2832, C = Math.cos(g), S_ = Math.sin(g), e = (Math.abs(C) ** 3.2 + Math.abs(S_) ** 3.2) ** (-1 / 3.2), p = [c[0] + up[0] * a * C * e, c[1] + b * S_ * e, c[2] + up[1] * a * C * e];
+        const layer = Math.floor(p[2] / 2.3 + .7 * wob(16, p[0], p[1], 9)), set = .55 * (lot(layer + 400, 7) - .5), rough = more * (2.5 * wob(10, p[0] + p[2], p[1] - p[2] * .6, 10) + 1.15 * wob(3.8, p[0] - p[2], p[1] + p[2], 11) + 1.5 * set), sea = 1.5 * Math.exp(-(((p[2] - .8) / 2.2) ** 2));
+        const out = [up[0] * C, S_, up[1] * C], l = Math.hypot(...out) || 1, m = rough - sea;
+        const q = p.map((v, i) => v + out[i] / l * m);
+        // (flat on top, where the grass is)
+        const lid = T.top(-18 * size) + .4 * wob(7, q[0], q[1], 12) - .02 * q[1] * q[1] - .0085 * Math.max(q[0] + 5, 0) ** 2;
+        if (more === 1 && q[2] > lid) q[2] = lid;
+        const green = more === 1 && C * up[1] > .35 && q[2] > lid - 1.3 && p[2] > 26 ? 1 : 0, w = (clamp(q[2] / 26, .1, .5) * 255 | 0) * 3;
+        const ink = green ? [0, 1, 2].map(i => lerp(planet.lush[w + i], planet.dry[w + i], .3) ** 2.2) : archRock(q[2], wob(9, q[0], q[1], 7));
+        return M.point(hand * q[0], q[1], q[2], ink, { ...rock(q[0], q[1], q[2]), of: green ? GRASS : ROCK });
+      });
+      const path = [];
+      for (let i = 1; i < way.length; i++) for (let k = i === 1 ? 0 : 1; k <= 5; k++) path.push(curveAt(way, i - 1, k / 5));
+      const rows = path.map((q, i) => { const a = path[Math.max(i - 1, 0)], b = path[Math.min(i + 1, path.length - 1)], dx = b[0] - a[0], dz = b[2] - a[2], l = Math.hypot(dx, dz) || 1; return ring(q, null, [-dz / l, dx / l], q[3], q[4], 26); });
+      M.sheet(rows, { closed: true, back: hand > 0 });
+      // the needle, and the stump of what stood beyond it
+      for (const [x, y, high, a, lean, n] of [[49, -5 + any[0] * 3, 25 + 4 * any[1], 6.4, .06 * any[2], 16], [63, 1 + 4 * any[3], 5.5, 4.6, .1, 12]]) {
+        const up = Array.from({ length: 13 }, (_, k) => { const s = k / 12, z = lerp(-12, high, s), w = a * (1 - .5 * smooth(.35, 1, s)) * (s > .95 ? .72 : 1); return ring([x * size + lean * z, y + lean * z * .5, z], null, [-1, .001], w, w * 1.15, n, .42); });
+        M.sheet(up, { closed: true, back: hand < 0 });
+        const tip = M.point(hand * (x * size + lean * high), y + lean * high * .5, high + .5, archRock(high, 0), rock(0, 0, high)), last = up[up.length - 1];
+        for (let k = 0; k < n; k++) M.face(last[k], last[(k + 1) % n], tip);
+      }
+      // what the rain leaves on top runs off beside the way through, and falls: two thin sheets of it, in shreds before it is down
+      const fx = falls * size, fy = 11.2 * size, brim = y => T.top(-18 * size) - .02 * y * y + .1, sheet = w => Array.from({ length: 17 }, (_, k) => {
+        const s = Math.max(k - 2, 0) / 14, y = k < 2 ? lerp(5, fy, k / 2) : fy + 1.7 * Math.sqrt(s) + w, z = k < 2 ? brim(y) : lerp(brim(fy), -.3, s);
+        return [-1, -.33, .33, 1].map(j => M.point(hand * (fx + j * (1.1 + .8 * s) + .5 * wob(3, w, z, 13)), y + .3 * wob(2, j, z, 14), z, [.72, .84, .9], { of: SNOW, thick: 0, along: j * 1.6 + w * 7, round: k < 2 ? 0 : s * 34 + w * 3, grain: 5 }));
+      });
+      for (const w of [0, .5]) M.sheet(sheet(w), { light: true });
+    },
+    // Whoever goes through it hears it: one note, deep, the next of the world's tune each time, the faster he goes the louder
+    step(dt, [x0, y, z], Q) {
+      const x = hand * x0 / size, was = T.was, fast = was ? Math.hypot(x0 - was[0], y - was[1], z - was[2]) / dt : 0;
+      if (was && was[1] * y < 0 && Math.abs(y - was[1]) < 12 && x > -26 && x < 26 && z < 33 && fast > 3) { T.passed = { t: time, much: smooth(4, 34, fast) * smooth(-2, 6, 34 - z), n: ((T.passed || { n: -1 }).n + 1) % 8, fresh: true }; T.birds = time; }
+      T.was = [x0, y, z];
+    },
+    voice(out) { return { bands: [1, 2.01, 3.03].map(k => bandOf('wind', out, { hz: 80 * k, q: 16 })), fall: bandOf('fall', out, { type: 'lowpass', hz: 2600, q: 0, slow: 1.1 }) }; },
+    sounds(V, [x0, y, z], Q, t) {
+      const q = T.passed, since = q ? time - q.t : 1e9, much = since >= 0 && since < 6 ? q.much * Math.min(since / .12, 1) * Math.exp(-since / 1.7) : 0, near = smooth(75, 14, Math.hypot(hand * x0 - 0, y, Math.max(z - 14, 0) * .7)), gust = planet.atmo ? .5 + .5 * Math.sin(time * .31) * Math.sin(time * .17 + 2) : 0;
+      if (tune.of !== planet.seed) { compose(); tune.next = time + 9; }
+      const hz = note(q ? tune.bars[q.n][0] : 1) / 4;
+      V.bands.forEach((b, i) => b.set((near * gust * .22 + much * 1.6) * [1, .45, .22][i] * 4, hz * [1, 2.01, 3.03][i], t, much > .05 ? .05 : .25));
+      if (q && q.fresh) { q.fresh = false; if (q.much > .08) for (const [k, part] of [[1, 1], [2, .4], [.5, .7]]) { const o = ac.createOscillator(); o.type = 'sine'; o.frequency.value = hz * k; o.connect(swell(.16 * q.much * part, .16, 4.2)).connect(V.out); o.start(); o.stop(t + 4.2); } }
+      const far = Math.hypot(hand * x0 - falls * size, y - 13, Math.max(z - 4, 0) * .6);
+      V.fall.set(.55 / (1 + (far / 17) ** 2) * smooth(130, 60, far), 900 + 2600 * smooth(60, 8, far), t);
+    },
+    // gulls, that sail round over it and off when somebody comes through; and what the falling water throws up
+    flecks(t) {
+      const out = [], off = T.birds === undefined ? 0 : smooth(0, 1.4, t - T.birds) * smooth(16, 7, t - T.birds);
+      for (let i = 0; i < 9; i++) {
+        const a = i * .618034 % 1, b = i * .754878 % 1, way = i % 3 ? 1 : -1, g = t * (.16 + .1 * a) * way + i * 2.4 + 1.6 * off, r = (12 + 17 * b + 5 * Math.sin(t * .21 + i)) * (1 + 1.3 * off), flap = (t * (.5 + .3 * b) + a * 7) % 5;
+        out.push([hand * (4 + r * 1.5 * Math.cos(g)) * size, r * Math.sin(g), (41 + 9 * a + 3 * Math.sin(t * .33 + i * 2)) * size + 9 * off, 1, flap < 1.1 + 3 * off ? '^-v-'[Math.floor(t * 9 + i) % 4] : '-']);
+      }
+      for (let i = 0; i < 46; i++) {
+        const a = i * .618034 % 1, b = i * .754878 % 1, secs = .5 + .45 * b, at = (t / secs + a * 5) % 1, s = at * secs, g = (i * 2.4 + Math.floor(t / secs + a * 5) * 1.7), v = 1 + 2.6 * a;
+        out.push([hand * (falls * size + Math.cos(g) * (.6 + v * s)), 13.4 * size + Math.sin(g) * (.6 + v * s), .3 + (2.5 + 2.6 * b) * s - 4.5 * s * s, 1 - at, at < .3 ? '*' : "'"]);
+      }
+      return out;
+    },
+    // the air goes up its weather side, and through it
+    air([x0, y, z]) {
+      const x = hand * x0 / size, side = smooth(26, 12, Math.abs(y - 21)) * smooth(-66, -52, x) * smooth(34, 22, x) * smooth(62, 40, z);
+      return 5.4 * side;
+    },
+  };
+  return T;
+};
+// a place on a line of places, k of the way from the i-th to the next, bending as it goes through them
+function curveAt(P, i, k) { const a = P[Math.max(i - 1, 0)], b = P[i], c = P[i + 1], d = P[Math.min(i + 2, P.length - 1)], k2 = k * k, k3 = k2 * k; return b.map((v, j) => .5 * (2 * v + (c[j] - a[j]) * k + (2 * a[j] - 5 * v + 4 * c[j] - d[j]) * k2 + (3 * v - a[j] - 3 * c[j] + d[j]) * k3)); }
+// the stone of it, light and dark in beds, with weed where the tide has been
+function archRock(z, wobble) {
+  const k = Math.floor(z / 2.3 + 1.6 * wobble), tone = .72 + .5 * lot(k + 400, 3), warm = lot(k + 400, 4), c = linear(mix3(hex('#a08f72'), hex('#8a8376'), warm));
+  return mix3(c.map(v => v * tone), linear(hex('#3d4a30')), .75 * smooth(2.6, .6, z + wobble));
+}
+
+// ---- the pipes
+//
+// Lava that cooled slowly and cracked into columns, six-sided, some hundred of them side by side, stepped like an organ. Five stand open at the top, and breathe: hot air from
+// below, one after another, each on its own of the world's five notes, in the order and the time of its tune; the longest has the lowest. Whoever stands in the mouth
+// of one as its turn comes is thrown up, higher than the highest of them, and there the kite opens; and over each the air rises for as long as it sounds. In front
+// they are low and one walks up them like stairs.
+const PIPE = { wide: 3.3, throws: 25, breath: 1.5, warns: 1.1, lifts: 21, tall: 85 };   // (how far from one column to the next, m; how hard they throw, m/s; how long one breathes, and how long before that its throat begins to glow, s; and how fast the air rises over it then, and how high)
+WONDERS.molten = span => {
+  const hand = span(0, 1) < .5 ? -1 : 1, tallest = span(33, 37), any = Array.from({ length: 12 }, () => span(-1, 1)), side = PIPE.wide, back = side * .8660254;
+  let base = 0, wob = () => 0, seed = Math.floor(span(0, 1e6));
+  // the five that breathe, by their note: where the middle of each is (as columns: along, back) and how high its mouth
+  const mouths = [[-3, 3, 1], [3, 2, .74], [-7, 1, .52], [1, -1, .3], [-3, -4, .085]].map(([i, j, h], k) => ({ k, i, j, h: tallest * h * (1 + .05 * any[k]), x: side * (i + j / 2), y: back * j }));
+  const cols = [];
+  const T = {
+    what: 'pipes', sign: 'H the pipes', high: 36, r: 66, ways: 10, near: [120, 200], hand, mouths,
+    // on level ground, with its low side to the signal, a little over the land round about, and not in the lava
+    faces: -Math.PI / 2,
+    fit(at, to, q, most) {
+      const side = 5 * (1 + Math.sin(to));
+      if (side >= most) return side;
+      const hs = []; let lava = 0;
+      for (const m of [0, 14, 28, 44]) for (let k = 0; k < (m ? 9 : 1); k++) { const x = m * Math.cos(k * .698), y = m * Math.sin(k * .698), z = at(x, y); hs.push(z); if (z < .6 || matAt(placeOn(q, x, y)) === LAVA) lava++; }
+      const mid = mean(hs);
+      if (hs[0] < 1.2 || lava > 6) return 1e7;
+      return 1.1 * (Math.max(...hs) - Math.min(...hs)) + 1.6 * lava - .5 * clamp(mid, 0, 16) + side + (mid + tallest + 2 > planet.cloudAlt ? 6 : 0);
+    },
+    settle(at, Q, w) {
+      wob = w; base = mean([[0, 0], [12, 0], [-12, 0], [0, 9], [0, -9], [-20, -6], [20, -6]].map(([x, y]) => at(x, y))) + .4; Q.base = base;
+      // every column of it: where, how high, and what it belongs to
+      cols.length = 0;
+      const wide = u => lineOf([[-31, .1], [-24, .16], [-17, .45], [-10, .86], [-6, 1], [0, .8], [6, .62], [11, .74], [16, .42], [23, .16], [30, .07]])(u);
+      for (let j = -7; j <= 7; j++) for (let i = -14; i <= 14; i++) {
+        const x = side * (i + j / 2), y = back * j, m = mouths.find(m => Math.max(Math.abs(i - m.i), Math.abs(j - m.j), Math.abs(i - m.i + j - m.j)) <= 1), r = Math.hypot(x / 30, y / 19) + .13 * wob(7, x, y, 1);
+        if (!m && r > 1) continue;
+        const own = lot(seed + i * 57 + j * 911, 1), up = smooth(-17, 12, y);
+        const it = m && i === m.i && j === m.j;
+        // (the pipe itself stands out over those about it: before it they are a step to it, behind it lower, each otherwise)
+        let h = it ? m.h : m ? m.h - .45 - .2 * own - (y > m.y - .1 ? 1.6 + 5 * own : .8 + .7 * own) * smooth(2, 14, m.h) : tallest * wide(x) * (.05 + .95 * up ** 1.5) * (.72 + .52 * own) + 1.1 * own - .6 * smooth(.75, 1, r);
+        if (!m && j < -2) h = Math.min(h, .5 + .62 * (j + 7) + .16 * (own - .5));   // (the stairs)
+        cols.push({ x, y, h: Math.max(h, .25), m, open: it, own, lean: .1 * clamp((Math.abs(x) - 17) / 12, 0, 1) * Math.sign(x) });
+      }
+      Object.assign(T, { base, cols });
+    },
+    // it stands on a low rise of its own rubble, cracked, with the glow of what is under it in the cracks behind
+    land(x0, y, h) { const x = hand * x0, r = Math.hypot(x / 34, y / 23) + .1 * wob(9, x, y, 2); return r > 1.7 ? h : lerp(lerp(base - .3, h, smooth(.95, 1.7, r)), h, smooth(1.2, 1.7, r)) + .5 * smooth(1.6, 1, r) * smooth(.5, .9, r) * (1 - Math.abs(wob(2.6, x, y, 3))); },
+    coat(x0, y, z, h, ink) {
+      const x = hand * x0, r = Math.hypot(x / 34, y / 23) + .1 * wob(9, x, y, 2), rock = basalt(.5 + .5 * wob(3, x, y, 4)).map(v => v ** (1 / 2.2)), crack = smooth(.09, .03, Math.abs(wob(6.5, x, y, 5))) * smooth(1.5, 1.15, r) * smooth(-4, 6, y + 6 * wob(9, x, y, 6)), hot = hex(planet.K.veins);
+      if (r > 1.45) return false;
+      for (let i = 0; i < 3; i++) ink[i] = lerp(rock[i], hot[i], crack);
+      ink[3] = crack > .5 ? LAVA : ROCK; ink[4] = crack > .02 ? Math.max(.012, crack * .86) : 0;
+      return true;
+    },
+    keeps(x0, y, m) { return Math.hypot(hand * x0 / 34, y / 23) < 1.25 + m / 28; },
+    build(M) {
+      const R = side / Math.sqrt(3) * 1.002, corner = k => [Math.cos(k * 1.0471976 + .5235988), Math.sin(k * 1.0471976 + .5235988)];
+      const flat = (pts, ink, o) => { const p = pts.map((q, i) => M.point(hand * q[0], q[1], q[2], ink, { of: SPIRE, thick: 0, grain: 4, along: o.a ? o.a[i] : q[0], round: o.r ? o.r[i] : q[2], ...o.o })); for (let i = 1; i + 1 < p.length; i++) if (hand > 0) M.face(p[0], p[i], p[i + 1]); else M.face(p[0], p[i + 1], p[i]); };
+      for (const c of cols) {
+        const foot = -3, tone = basalt(c.own), at = (k, z, w = 1) => { const [a, b] = corner(k); return [c.x + a * R * w + c.lean * (z + 3), c.y + b * R * w, base + z]; };
+        // (its top is broken off a little askew)
+        const skew = (k, z) => z + (c.open ? 0 : c.m ? .2 * (lot(seed + 5, Math.floor(c.own * 99)) - .5) * corner(k)[1] : .3 * (c.own - .5) * corner(k)[0] + .26 * (lot(seed + 5, Math.floor(c.own * 99)) - .5) * corner(k)[1]);
+        const next = cols.filter(o => o !== c && Math.hypot(o.x - c.x, o.y - c.y) < side * 1.1);
+        for (let k = 0; k < 6; k++) {
+          // (a side that another column stands against is not to be seen but above that)
+          const a = (k + .5) * 1.0471976 + .5235988, by = next.find(o => Math.abs(Math.atan2(Math.sin(Math.atan2(o.y - c.y, o.x - c.x) - a), Math.cos(Math.atan2(o.y - c.y, o.x - c.x) - a))) < .3), from = by && !c.lean ? Math.min(by.h - 1.2, c.h - .1) : foot;
+          if (by && by.h > c.h + .6 && !c.lean) continue;
+          const l = (k + 1) % 6, z0 = Math.max(from, foot), p = [at(k, z0), at(l, z0), at(l, skew(l, c.h)), at(k, skew(k, c.h))], shade = .82 + .3 * lot(seed + k, Math.floor(c.own * 997));
+          flat(p, tone.map(v => v * shade), { a: [0, 1.9, 1.9, 0].map(v => v + c.own * 40 + k * 2), r: p.map(q => q[2] - base) });
+        }
+        if (c.open) {
+          // it is hollow: its brim, and down inside it what glows
+          const w = .84, deep = c.h - .5;
+          for (let k = 0; k < 6; k++) {
+            const l = (k + 1) % 6;
+            flat([at(k, c.h), at(l, c.h), at(l, c.h, w), at(k, c.h, w)], tone.map((v, i) => v * [1.9, 1.75, 1.6][i] + .02), { o: { round: 0 } });
+            flat([at(l, deep, w), at(k, deep, w), at(k, c.h, w), at(l, c.h, w)], tone.map(v => v * .8), { o: { round: 0 } });
+          }
+          flat([0, 1, 2, 3, 4, 5].map(k => at(k, deep, w)), linear(hex(planet.K.veins)), { o: { of: LAVA, thick: 0, grain: 6 + c.m.k } });
+        } else flat([0, 1, 2, 3, 4, 5].map(k => at(k, skew(k, c.h))), tone.map((v, i) => v * [1.9, 1.75, 1.6][i] + .02), { o: { round: 0 } });
+      }
+      // one of them has come down, and lies there in three pieces
+      let u = 0;
+      const a = -2.2 + .3 * any[6], dir = [Math.cos(a), Math.sin(a)], from = [14 + 3 * any[7], -19];
+      for (const long of [5.2, 3.1, 4.2]) {
+        const bent = .12 * lot(seed, 30 + long | 0), w = [dir[0] - dir[1] * bent, dir[1] + dir[0] * bent], p = s => { const x = from[0] + dir[0] * u + w[0] * s, y = from[1] + dir[1] * u + w[1] * s; return [x, y, T.land(hand * x, y, base) + R * .72]; }, s0 = p(0), s1 = p(long), ring = (q, s) => [0, 1, 2, 3, 4, 5].map(k => { const [c, d] = corner(k + .5); return [q[0] - w[1] * c * R, q[1] + w[0] * c * R, q[2] + d * R]; }), A = ring(s0), B = ring(s1), tone = basalt(.4);
+        for (let k = 0; k < 6; k++) { const l = (k + 1) % 6; flat([A[k], A[l], B[l], B[k]], tone, { a: [0, 1.9, 1.9, 0], r: [0, 0, long, long] }); }
+        flat(A, tone.map(v => v * 1.5), {}); flat([...B].reverse(), tone.map(v => v * 1.5), {});
+        u += long + .8;
+      }
+    },
+    // The turns they take: the world's tune, and a rest. Which breathes at the time t and how far through its breath it is, -1 to 0 while its throat only glows
+    turns() { if (tune.of !== planet.seed) { compose(); if (tune.of) tune.next = time + 9; } const beat = .92; let t = 1.4; const all = tune.bars.map(([k, n]) => { const q = [k, t]; t += Math.max(n, .9) * beat; return q; }); return { all, long: t + 3.4 }; },
+    breath(k, t = time) {
+      const { all, long } = T.now || (T.now = T.turns()), at = (t % long + long) % long;
+      let much = 0, warm = 0, since = 1e9;
+      for (const [i, from] of all) if (i === k) { const s = at - from; if (s >= 0 && s < PIPE.breath) { much = Math.max(much, Math.min(s / .08, 1) * smooth(PIPE.breath, PIPE.breath * .45, s)); since = Math.min(since, s); } if (s > -PIPE.warns && s < PIPE.breath) warm = Math.max(warm, s < 0 ? smooth(-PIPE.warns, 0, s) : 1 - .5 * s / PIPE.breath); }
+      return { much, warm, since };
+    },
+    // Whoever stands in the mouth of one, or on its edge, as it begins, goes up with it; and as the throw is spent the kite opens over him by itself, and stays open till he takes
+    // it in hand
+    step(dt, at, Q) {
+      if (mode !== 'walk' || me.hang || me.mount || yonder.on || !planet.atmo) return;
+      const up = T.threw, rises = me.slide ? dot(me.slide.v, me.dir) : me.vr;
+      if (up && !up.done && time - up.t > .5 && (rises < 9 || time < up.t)) { up.done = true; if (rises > -4 && me.h > floorAt(me.dir) + 5 && !kite.open) { opensKite(); me.slide.blown = true; } }
+      if (me.slide && me.slide.blown && held(' ')) me.slide.blown = false;
+      const [x0, y, z] = liesOn(Q, mul(me.dir, planet.R + me.h)), x = hand * x0, s = me.slide;
+      for (const m of mouths) {
+        const r = Math.hypot(x - m.x, y - m.y), b = T.breath(m.k);
+        if (r > side * 1.35 || Math.abs(z - base - m.h + .4) > 1.3 || b.much < .3 || b.since > .7 || time - (m.threw || -9) < 2) continue;
+        m.threw = time;
+        const up = me.dir, throws = PIPE.throws * (1 + .03 * m.k);
+        me.seated = false; me.sit = 0; me.spent = false; me.up = 0; me.h = Math.max(me.h, base + m.h) + .3; me.go = mul(me.go, .5);
+        if (s) { s.v = add(mul(sub(s.v, mul(up, dot(s.v, up))), .6), mul(up, throws)); s.on = false; s.air = 0; s.hopped = true; } else me.vr = throws;
+        if (!STILL.matches) { me.dipV -= 3; me.wide = Math.max(me.wide, .7); }
+        T.threw = { t: time, k: m.k };
+      }
+    },
+    // each on its note, two octaves down: a pipe, and the steam it goes with
+    voice(out) { const to = way(out, .4); return { to, was: null }; },
+    sounds(V, [x0, y, z], Q, t) {
+      const { all, long } = T.now || (T.now = T.turns()), at = (time % long + long) % long, was = V.was;
+      V.was = at;
+      if (was === null || at < was || at - was > .5) return;
+      for (const [k, from] of all) if (was < from && at >= from) {
+        const m = mouths[k], far = Math.hypot(hand * x0 - m.x, y - m.y, z - base - m.h), vol = .5 / (1 + (far / 26) ** 2) + .05 * smooth(380, 120, far), hz = note(k) / 4, secs = PIPE.breath * 1.15;
+        for (const [n, part, type] of [[1, 1, 'triangle'], [2, .42, 'sine'], [3, .3, 'sine'], [4.02, .1, 'sine'], [.5, .35, 'sine']]) { const o = ac.createOscillator(), g = swell(vol * part * .3, .07, secs, t); o.type = type; o.frequency.setValueAtTime(hz * n * .985, t); o.frequency.linearRampToValueAtTime(hz * n, t + .12); o.connect(g).connect(V.to); o.start(t); o.stop(t + secs); }
+        play('steam', vol * 1.6, { rate: 1.15 + .12 * k, hz: 5200, to: V.to });
+      }
+    },
+    // What they breathe out: steam, that goes up as fast as whoever is thrown and spreads, and the light of what is under it on the first of it. (steam(a, how wide there, b, how
+    // wide there, how much, how it glows), glow(where, how wide, how much): from the eye)
+    puffs(steam, glow, Q) {
+      const { all, long } = T.now || (T.now = T.turns()), at = (time % long + long) % long, day = smooth(-.12, .2, dot(Q.d, sunDir())), up = Q.d, wind = norm(sub([-.6, 0, -.4], mul(up, dot([-.6, 0, -.4], up)))), side = cross(wind, up), life = 5.5, N = 9;
+      for (const [i, [k, from]] of all.entries()) {
+        const m = mouths[k], since = ((at - from) % long + long) % long, w = T.breath(k).warm;
+        if (since > life + PIPE.breath && w < .03) continue;
+        const p = sub(mul(placeOn(Q, hand * m.x, m.y), planet.R + base + m.h), cam.pos), far = len(p);
+        // (where that is which left it a seconds ago)
+        const went = (a, j) => { const u = a / life; return add(p, add(mul(up, 46 * (1 - Math.exp(-a * .62)) * (.86 + .22 * lot(j, k))), add(mul(wind, 5 * u + 6 * u * u + 1.2 * Math.sin(j * 2.1 + a) * u), mul(side, (lot(j + 9, k) - .5) * 6 * u)))); };
+        for (let j = 0; j < N; j++) {
+          const a = since - j * PIPE.breath / N, u = a / life, wide = u => Math.max(1 + 5.6 * u, far * .004);
+          if (a < 0 || u > 1) continue;
+          steam(went(a, j), wide(u), went(a + .24, j), wide(u + .05), (.26 + .14 * day) * smooth(0, .04, u) * (1 - u) ** 1.3, smooth(.34, 0, u) * (1 - .75 * day));
+        }
+        if (w > .03 && all.findIndex(q => q[0] === k) === i) glow(add(p, mul(up, .6)), Math.max(3.4, far * .02), (.75 - .35 * day) * w);
+      }
+    },
+    // and sparks
+    flecks(t) {
+      const { all, long } = T.now || (T.now = T.turns()), at = (t % long + long) % long, out = [];
+      for (const [k, from] of all) for (let j = 0; j < 16; j++) {
+        const a = ((at - from - j * .08) % long + long) % long, m = mouths[k], b = lot(j, k + 40), g = j * 2.4 + k;
+        if (a < 2.6) out.push([hand * (m.x + Math.cos(g) * (.6 + 2.6 * a * b)), m.y + Math.sin(g) * (.6 + 2.6 * a * b), base + m.h + (15 + 9 * b) * a - 4.2 * a * a, smooth(2.6, 1, a), a < 1 ? '*' : "'", [1, .62, .2]]);
+      }
+      return out;
+    },
+    // the air over them
+    air([x0, y, z]) {
+      const x = hand * x0, h = z - base;
+      let w = 0;
+      for (const m of mouths) { const r = Math.hypot(x - m.x, y - m.y); if (r < 9 && h > m.h - 1 && h < m.h + PIPE.tall) w = Math.max(w, (2.2 + PIPE.lifts * T.breath(m.k).much) * smooth(9, 3.5, r) * smooth(m.h + PIPE.tall, m.h + PIPE.tall * .6, h)); }
+      return w;
+    },
+  };
+  return T;
+};
+const basalt = k => mix3(linear(hex('#4e4d52')), linear(hex('#3a3536')), k);
+
+// ---- what it does with whoever is near
+//
+// Nobody goes through it: not on foot, not sliding, not under the kite nor in the ship, and the eye does not either. Whoever is over what hangs there has the top of
+// it for a floor, and whoever is under it a roof.
+const nearWonder = d => { const Q = planet.wonder; return !!Q && !!Q.lid && d[0] * Q.d[0] + d[1] * Q.d[1] + d[2] * Q.d[2] > Q.cos; };
+// how high the top of it is over d, for somebody whose feet are at h: null where it does not bear him
+function bearsAt(d, h = me.h) {
+  if (!nearWonder(d)) return null;
+  const Q = planet.wonder, R = planet.R, x = Math.atan2(dot(d, Q.e), dot(d, Q.d)) * R, y = Math.asin(clamp(dot(d, Q.g), -1, 1)) * R;
+  let best = null;
+  for (const [, hi] of lidsAt(x, y)) if (hi <= h + .8 && (best === null || hi > best)) best = hi;
+  return best;
+}
+// and for whoever stands there: what is solid from the ground up has him on top of it, wherever he was before (a link puts one down there)
+function standsAt(d) {
+  let on = bearsAt(d);
+  if (nearWonder(d)) { const [x, y] = liesOn(planet.wonder, d); for (const [lo, hi] of lidsAt(x, y)) if (lo < -900 && (on === null || hi > on)) on = hi; }
+  return on;
+}
+// whether there is no room to stand up at d, for somebody whose feet are at h
+function lowAt(d, h) {
+  if (!nearWonder(d)) return false;
+  const Q = planet.wonder, R = planet.R, x = Math.atan2(dot(d, Q.e), dot(d, Q.d)) * R, y = Math.asin(clamp(dot(d, Q.g), -1, 1)) * R;
+  return lidsAt(x, y).some(([lo, hi]) => hi > h + .8 && lo < h + 2);
+}
+// whether anything of it is over the land at d: the ship does not set down there
+const underWonder = d => nearWonder(d) && (([x, y]) => lidsAt(x, y).length > 0)(liesOn(planet.wonder, d));
+// Out of it again: p is a place from the middle of the planet, r how much room is wanted round it and tall how much over it. The nearest place that is clear, and which way
+// that lies; null where it is clear already. flat: only to one side
+function outOf(p, r, tall = 0, flat = false) {
+  if (!nearWonder(norm(p))) return null;
+  const Q = planet.wonder, [x, y, z] = liesOn(Q, p), full = (x, y) => lidsAt(x, y).find(([lo, hi]) => z + tall + r > lo && z - r < hi), hit = full(x, y);
+  if (!hit) return null;
+  let best = flat ? [6, 0, 0, 0] : [hit[1] + r - z, 0, 0, 1];
+  if (!flat && hit[0] > -900 && z + tall + r - hit[0] < best[0]) best = [z + tall + r - hit[0], 0, 0, -1];
+  for (let m = .4; m < best[0]; m += .4) for (let k = 0; k < 12; k++) { const a = k * .5236, c = Math.cos(a), s = Math.sin(a); if (m < best[0] && !full(x + c * m, y + s * m)) best = [m, c, s, 0]; }
+  if (flat && best[0] === 6) return null;
+  const [m, a, b, c] = best, up = norm(p), ex = toward(up, add(up, Q.e)), ey = cross(up, ex), way = add(add(mul(ex, a), mul(ey, b)), mul(up, c));
+  return [add(p, mul(way, m + .01)), way];
+}
+// whoever slides, or flies under the kite, and has met it. (On the ground he has it before him, not under his feet: he is turned aside)
+function meetsWonder(s) {
+  const m = me, R = planet.R, hit = s.on ? outOf(mul(m.dir, R + m.h + .9), .3, .3, true) : outOf(mul(m.dir, R + m.h), .3, 1.5);
+  if (!hit) return;
+  const [q, way] = hit, into = -dot(s.v, way);
+  m.dir = norm(q); m.h = s.on ? bedAt(m.dir) : len(q) - R;
+  if (into > 0) { s.v = add(s.v, mul(way, into * 1.1)); if (into > 3 && time - (s.struck || -9) > .3) { s.struck = time; s.knock = into; } }
+}
+
+// ---- in the hollow of the wave
+//
+// There whoever slides is not on a height over the land but on the wall itself, all the way round: fast enough, one goes up it and over and down the other side. inside() of
+// the wave says how far one is from the wall and which way that faces; and what the ground does with somebody anywhere else (slips()) it does here, with that for the
+// ground. The wind goes through with you. The eye rolls with the wall, but for whoever wants no such thing (STILL), and what it looks at stays ahead as the tube bends.
+const HOLLOW = { wind: 9, grip: 9, turn: 2.1 };
+// The way to the light and all: x, y, z of the wonder as directions at p
+function axesAt(Q, x, y) {
+  const R = planet.R, a = x / R, b = y / R, up = placeOn(Q, x, y), { d, e, g } = Q, ex = add(mul(d, -Math.sin(a)), mul(e, Math.cos(a)));
+  return [ex, sub(mul(g, Math.cos(b)), mul(add(mul(d, Math.cos(a)), mul(e, Math.sin(a))), Math.sin(b))), up];
+}
+// where somebody is in it: how far from the wall (gap), which way that faces (n), which way it leads (on), how far round (q) and along (u); null outside it
+function inHollow(p) {
+  const Q = planet.wonder, T = Q.T, [x, y, z] = liesOn(Q, p), w = T.inside(x, y, z);
+  if (!w) return null;
+  const [ex, ey, up] = axesAt(Q, x, y), to = ([a, b, c]) => add(add(mul(ex, a), mul(ey, b)), mul(up, c));
+  return { ...w, n: norm(to(w.n)), on: norm(to(w.on)) };
+}
+function rollsIn(dt) {
+  const m = me, s = m.slide, Q = planet.wonder;
+  if (!Q || !Q.T.inside || !nearWonder(m.dir)) { if (s.rolls) s.rolls = null; return false; }
+  let p = s.rolls ? s.rolls.p : mul(m.dir, planet.R + m.h), w = inHollow(p);
+  if (!w || !s.rolls && (w.gap > .6 && !(s.v && dot(s.v, w.n) < 0 && w.gap < 2) || kite.open || s.feet)) { if (s.rolls) leavesHollow(s); return false; }
+  const calm = STILL.matches, G = (planet.K.g || 7) * SLIDE.pull;
+  if (!s.rolls) s.rolls = { p, up: m.dir, eye: cam.pos.slice(), off: sub(cam.pos, p), yaw: angleOf(m.fwd, w.on, m.dir), pitch: m.pitch + s.tilt, at: time, still: 0, over: 0, turned: 0, was: w.q };
+  const o = s.rolls;
+  m.sit = 0;
+  // looking about; and left alone, the eye comes back to where the tube leads
+  const swing = look.x * SENS + (held('arrowright') - held('arrowleft')) * dt * 1.6;
+  o.yaw = clamp(o.yaw + swing, -2.6, 2.6);
+  o.pitch = clamp(o.pitch - look.y * SENS + (held('arrowup') - held('arrowdown')) * dt * 1.2, -1.2, 1.2);
+  o.still = Math.abs(swing) > 1e-4 || Math.abs(look.y) > 0 ? 0 : o.still + dt;
+  const f = clamp(held('w') - held('s') - stick.y, -1, 1), r = Math.abs(stick.x) < .12 ? held('d') - held('a') : clamp(held('d') - held('a') + stick.x, -1, 1), space = !!held(' ');
+  if (space && !s.held) s.wants = time;
+  s.held = space; s.pulls = 0;
+  s.landed = null; s.hops = s.pushes = s.burnt = false; s.splash = s.knock = 0; s.under = ICE;
+  const from = m.dir, tuck = f > .15 ? 1 - f / 3 : 1;
+  for (let i = 0, n = Math.max(1, Math.ceil(dt * 120 - .01)); i < n; i++) {
+    const h = dt / n, up = norm(p);
+    let v = s.v;
+    const level = sub(v, mul(w.n, dot(v, w.n))), speed = len(v), way = len(level) > .3 ? norm(level) : w.on, side = cross(way, w.n), ahead = veer(norm(sub(w.on, mul(w.n, dot(w.on, w.n)))), w.n, o.yaw);
+    // where you look, there you carve; a and d lean you over
+    const a = Math.atan2(dot(ahead, side), dot(ahead, way)), most = lerp(SLIDE.turn[0], 1.25, smooth(5, 26, speed)), want = clamp((clamp(a, -1, 1) * .8 + r * 1.2) * 2.6, -most, most) * (s.on ? 1 : .3);
+    s.turn += (want - s.turn) * (1 - Math.exp(-h * HOLLOW.grip));
+    if (time - s.wants < .14 && s.on) { v = add(v, mul(w.n, SLIDE.hop * .8)); s.wants = -9; s.hopped = true; s.on = false; s.air = 0; s.hops = true; }
+    // the air goes the same way, and holds you back only as much as you are faster
+    const wind = sub(v, mul(w.on, HOLLOW.wind)), drag = planet.atmo ? SLIDE.drag * tuck * len(wind) : 0;
+    v = sub(v, mul(wind, drag * h));
+    if (s.on) {
+      const g = sub(mul(up, -G), mul(w.n, -G * dot(up, w.n)));
+      v = add(v, mul(g, h));
+      let l = len(v);
+      s.dig += ((f < -.15 ? -f : 0) - s.dig) * (1 - Math.exp(-h * 12));
+      const less = SLICK[ICE] * G * clamp(1 + s.load / G, 0, 3) + s.dig * SLIDE.brake * .5 + .06 * l * most * (s.turn / most) ** 2;
+      v = mul(v, l > .001 ? Math.max(l - less * h, 0) / l : 0); l = len(v);
+      if (f > .15 && l < SLIDE.rink) { s.kick += h / 1.05; const q = s.kick % 1; if (q < .55) v = add(v, mul(l > .5 ? mul(v, 1 / l) : w.on, 9 * (1 - (l / (SLIDE.rink + .6)) ** 2) * f * Math.sin(Math.PI * q / .55) ** 2 * h)); if (q < h / 1.05) { s.foot = -(s.foot || 1); s.pushes = true; } } else s.kick = .1;
+      v = veer(v, w.n, s.turn * h);
+    } else { v = add(v, mul(up, -G * h)); s.air += h; }
+    const q = add(p, mul(v, h)), next = inHollow(q);
+    if (!next) { p = q; s.v = v; w = null; break; }
+    // it bends in and carries you with it; overhead only as long as you are fast enough
+    const pulls = -dot(up, next.n) * G;
+    if (s.on) {
+      const press = -next.gap * 2 / (h * h) - Math.max(pulls, 0);
+      if (next.gap > .004 || pulls > 0 && press < 0) { s.on = false; s.air = 0; s.hopped = false; p = q; }
+      else {
+        const into = -dot(v, next.n), on = add(v, mul(next.n, into)), l = len(on), sp = len(v);
+        v = l > 1e-4 ? mul(on, sp / l) : v;
+        s.load += (clamp(into / h, -G, 5 * G) - s.load) * (1 - Math.exp(-h * 10));
+        p = add(q, mul(next.n, -next.gap));
+      }
+    } else if (next.gap <= 0) {
+      const into = Math.max(-dot(v, next.n), 0), on = add(v, mul(next.n, into)), l = len(on);
+      v = mul(on, Math.max(l - Math.max(into - 2, 0) * .12, l * .55) / (l || 1));
+      s.landed = { into, clean: into < 2.5, air: s.air }; s.on = true; s.air = 0; s.hopped = false; s.load = 0;
+      p = add(q, mul(next.n, -next.gap));
+    } else p = q;
+    // (how far round it has been carried: once over is a turn)
+    let round = next.q - o.was; if (round > Math.PI) round -= 2 * Math.PI; if (round < -Math.PI) round += 2 * Math.PI;
+    o.turned += round; o.was = next.q;
+    s.v = v; w = next;
+  }
+  o.p = p; m.dir = norm(p); m.h = len(p) - planet.R;
+  s.flat = len(s.v); s.stepped = gapTo(from, m.dir);
+  if (!w) { leavesHollow(s); return false; }
+  // (the eye: over the wall by as much as it is over the ground anywhere else, and sprung a little)
+  s.n = w.n;
+  const speed = len(s.v), up = calm ? m.dir : w.gap < 3 ? w.n : m.dir, k = 1 - Math.exp(-dt * 7);
+  if (o.still > .35) o.yaw += (clamp(angleOf(norm(add(s.v, mul(w.on, 9))), w.on, w.n), -.5, .5) * .5 - o.yaw) * (1 - Math.exp(-dt * 1.6));
+  o.up = norm(mix3(o.up, up, k)); if (dot(o.up, up) < -.98) o.up = norm(add(o.up, mul(w.on, .05)));
+  o.off = mix3(o.off, mul(calm ? norm(mix3(w.n, m.dir, .4)) : o.up, SLIDE.eye - .1 * smooth(9, 18, speed)), 1 - Math.exp(-dt * 14));
+  cam.pos = add(p, o.off);
+  const on = norm(sub(w.on, mul(o.up, dot(w.on, o.up)))), ahead = veer(on, o.up, o.yaw), steep = Math.asin(clamp(dot(norm(s.v), o.up), -1, 1));
+  s.tilt += ((calm ? 0 : clamp(steep * .4, -.3, .3)) - s.tilt) * (1 - Math.exp(-dt * 4));
+  const pitch = clamp(o.pitch + s.tilt + .06, -1.4, 1.4);
+  cam.fwd = add(mul(ahead, Math.cos(pitch)), mul(o.up, Math.sin(pitch)));
+  cam.up = o.up;
+  // what the rest of the slide goes by: which way over the ground, how it leans, how fast up
+  const flat = sub(s.v, mul(m.dir, dot(s.v, m.dir)));
+  if (len(flat) > .1) s.way = norm(flat);
+  m.go = flat; m.vr = s.on ? 0 : dot(s.v, m.dir) || -.01; m.fwd = toward(m.dir, add(m.dir, ahead)); m.pitch = Math.asin(clamp(dot(cam.fwd, m.dir), -1, 1));
+  s.side = cross(s.way, m.dir); s.face = norm(s.v); s.z = len(cam.pos) - planet.R; s.vz = dot(s.v, m.dir); s.low = SLIDE.eye;
+  const lean = cross(m.dir, s.way), over = Math.atan2(-dot(o.up, lean), dot(o.up, m.dir));
+  s.roll = over;
+  m.wide += ((calm ? 0 : 2.1 * smooth(8, 26, speed)) - m.wide) * (1 - Math.exp(-dt * 2.6));
+  m.off = [0, 0, 0]; s.off = w.n;
+  if (ship.coming) come(dt);
+  within(s.stepped);
+  if (Math.abs(over) < .9) { throwsUp(s, dt, len(flat)); leavesTrack(s); } else s.lifted = true;
+  strikes(s, speed);
+  s.slow = s.on && speed < SLIDE.slow && time - s.since > .8 ? s.slow + dt : 0;
+  if (s.slow > .5 || s.dig > .5 && speed < 1.6) { leavesHollow(s); getsUp(); }
+  return true;
+}
+// the angle from one way to another, seen from over `up`: to the right is more
+const angleOf = (v, from, up) => { const a = sub(v, mul(up, dot(v, up))), b = sub(from, mul(up, dot(from, up))); return Math.atan2(dot(a, cross(b, up)), dot(a, b)); };
+// Out of it: from here on the ground is the land again
+function leavesHollow(s) {
+  const m = me, o = s.rolls;
+  s.rolls = null;
+  if (!o) return;
+  s.roll = clamp(Math.atan2(Math.sin(s.roll), Math.cos(s.roll)), -.6, .6); s.tilt = 0;
+  s.z = len(cam.pos) - planet.R; s.vz = dot(s.v, m.dir);
+  m.off = sub(cam.pos, mul(m.dir, planet.R + s.z)); s.off = m.dir;
+  const bed = bedAt(m.dir);
+  if (m.h < bed + .05) { m.h = bed; s.on = true; s.n = facesHere(m.dir); } else if (s.on && m.h > bed + .3) { s.on = false; s.air = 0; s.hopped = false; }
+}
+// whether it keeps d, and m metres round it, for itself: nothing is put down there, no herd grazes there and no line of lights goes through
+function keptBy(d, m = 0) { const Q = planet.wonder; if (!Q || dot(d, Q.d) < Math.cos((Q.r + m) / planet.R)) return false; const [x, y] = liesOn(Q, d); return Q.T.keeps(x, y, m); }
+// How fast the air rises at p because of it, m/s (airRises())
+function wonderAir(p) { const Q = planet.wonder; return Q && Q.T.air && dot(norm(p), Q.d) > Q.cos ? Q.T.air(liesOn(Q, p)) : 0; }
+// A frame of it: the eye is kept out of it, and once you have been there it is on the chart
+function wonderStep(dt) {
+  const Q = planet.wonder;
+  dry.o = null;
+  if (!Q || !Q.mesh || !(dt > 0) || mode !== 'walk' && mode !== 'fly') return;
+  const p = norm(cam.pos), T = Q.T;
+  Q.far = dot(p, Q.d) > 0 ? gapTo(p, Q.d) : 1e9;
+  if (Q.far < Q.r + 30 && !(me.slide && me.slide.rolls)) { const hit = outOf(cam.pos, .35); if (hit) cam.pos = hit[0]; }
+  if (Q.far < Q.r + 24) { dry.o = liesOn(Q, cam.pos); dry.a = axesAt(Q, dry.o[0], dry.o[1]); }
+  if (Q.far < 420 && T.step) T.step(dt, liesOn(Q, cam.pos), Q);
+  wonderSounds(dt);
+  if (!Q.been && Q.far < Q.r && (([x, y, z]) => (mode === 'walk' ? T.keeps(x, y, 0) : lidsAt(x, y).some(([lo]) => lo > z)))(liesOn(Q, cam.pos))) { Q.been = true; keep(); }
+}
+// Whether what is so far from the eye has it overhead: no snow falls there, and no rain. (o: where the eye is on it, null far from it; a: its axes there)
+const dry = { o: null, a: null };
+function sheltered(x, y, z) {
+  if (!dry.o) return false;
+  const [px, py, pz] = dry.a.map((e, i) => dry.o[i] + x * e[0] + y * e[1] + z * e[2]), L = planet.wonder.lid, i = Math.round((px - L.x0) / LID), j = Math.round((py - L.y0) / LID), k = (j * L.nx + i) * 3;
+  return i >= 0 && j >= 0 && i < L.nx && j < L.ny && (L.hi[k] > pz || L.hi[k + 1] > pz || L.hi[k + 2] > pz);
+}
+// what the wind blows off it, or the water throws up: small and white (smallLetters())
+function fleckLetters(lens_, light) {
+  const Q = planet.wonder;
+  if (!Q || !Q.T.flecks || !planet.atmo || !(gapTo(norm(cam.pos), Q.d) < 420)) return;
+  const ink = mul([.9, .95, 1], light);
+  for (const [px, py, pz, shows, c = "'", own = ink] of Q.T.flecks(time)) { const [x, y, z, far] = onPicture(mul(placeOn(Q, px, py), planet.R + pz), lens_); if (z > 1 && shows > .06) letter(Math.round(x), Math.round(y), far, c, own, shows); }
+}
+// and what steams there, as the smoke of a fire does (smokes()), and the light under it (yonderAir())
+function wonderPuffs(airs) {
+  const Q = planet.wonder, up = norm(cam.pos);
+  if (!Q || !Q.T.puffs || !(Q.far < 700)) return;
+  let n = 0;
+  const steam = (a, ra, b, rb, strong, ember) => { if (!airOf(a, ra, b, rb, [.95, .93, .92], strong, 1, ember, up, -1e5)) return; town.puffs++; if (len(a) < 170) town.wisps.push([a, ra, strong * 1.3, n++]); };
+  Q.T.puffs(steam, (p, m, strong) => airs.push([p, m, [1.5, .72, .25], strong, 0, 1]), Q);
+}
+// The lights that hang through it, if it is one to go down: their places are the run's own, not over the land (seekLines())
+function wonderLine() {
+  const Q = planet.wonder, run = Q && Q.T.run ? Q.T.run(Q) : [];
+  if (run.length < 60) return null;
+  const f = hangs({ run, goal: -1 });
+  for (const l of f.lights) { const k = run.findIndex(q => q.t >= l.t), q = run[k < 0 ? run.length - 1 : k]; l.p = mul(q.d, planet.R + Math.max(q.h, bedAt(q.d)) + 1); }
+  return Object.assign(f, { at: NaN, way: run.filter((q, i) => i % 24 === 0).map(q => q.d) });   // (at: they are not hung anew: lightsNow())
+}
+// what is kept of it, behind the signs of the small places (leftBehind()): that you have been there
+const wonderWas = record => /\|left=[-\w]*\.w/.test(typeof record === 'string' ? record : '');
+
+// ---- what is heard of it
+//
+// Each has a voice of its own, made when somebody first comes near one and let go of when he has left.
+let wonderVoice = null;
+function wonderSounds() {
+  const Q = planet.wonder, T = Q.T, on = ac && ac.state === 'running' && document.hasFocus() && Q.far < 420;
+  if (wonderVoice && (wonderVoice.of !== Q || wonderVoice.ac !== ac)) { wonderVoice.out.gain.setTargetAtTime(0, wonderVoice.ac.currentTime, .3); const old = wonderVoice; setTimeout(() => { old.out.disconnect(); if (old.gone) old.gone(); }, 2500); wonderVoice = null; }
+  if (!T.voice) return;
+  if (!wonderVoice) { if (!on) return; const out = ac.createGain(); out.connect(outside); wonderVoice = { of: Q, ac, out, ...T.voice(out) }; }
+  wonderVoice.out.gain.setTargetAtTime(on ? 1 : 0, ac.currentTime, .3);
+  if (on) T.sounds(wonderVoice, liesOn(Q, cam.pos), Q, ac.currentTime);
+}
+// (a band of what goes on and on, and how loud: steady() plays the recording into it)
+function bandOf(name, to, { type = 'bandpass', hz = 300, q = 1, pace = .5, slow = 1 } = {}) {
+  const f = ac.createBiquadFilter(), g = ac.createGain();
+  f.type = type; f.frequency.value = hz; f.Q.value = q; g.gain.value = 0;
+  const into = ac.createGain(); into.connect(f).connect(g).connect(to); steady(name, into, pace, slow);
+  return { f, g, set(vol, hz_, t = ac.currentTime, lag = .15) { g.gain.setTargetAtTime(vol, t, lag); if (hz_) f.frequency.setTargetAtTime(hz_, t, lag); } };
+}
+// what sounds in there again a moment later, and that again: an echo so long, s, of all that is heard outside, into `to`
+function pipeEcho(to, long, back = .5, hz = 1500) {
+  const tap = ac.createGain(), d = ac.createDelay(.5), f = ac.createBiquadFilter(), g = ac.createGain();
+  tap.gain.value = 0; d.delayTime.value = long; f.type = 'lowpass'; f.frequency.value = hz; f.Q.value = -3; g.gain.value = back;
+  outside.connect(tap).connect(d).connect(f); f.connect(g).connect(d); f.connect(to);
+  return { tap, d, gone: () => { try { outside.disconnect(tap); } catch (e) { /* the sound has been made anew meanwhile */ } } };
+}
+
 // ---- what was left there
 //
 // Small places, two dozen or so to a world, each a thing that somebody made and left: a door that stands in the open, a bell in a
@@ -16112,7 +17441,7 @@ function* leaveThings() {
   const clear = (d, m) => treesBy(d).every(t => aside(d, t.pos) > t.r * 1.5 + m);
   const brooks = (p.streams || []).flatMap(S => S.at.filter((q, i) => i % 2 === 0)), finds = p.finds.map(f => norm(f.pos));
   // (off the signals, what else there is to find, the brooks, the lava of a volcano, and one another)
-  const spare = (d, m, room = LEFT_ROOM) => p.beacons.every(b => off(b.dir, d, 34 + m)) && finds.every(f => off(f, d, 22 + m)) && list.every(q => (q.at ? q.at.every(o => off(o.d, d, 21)) : off(q.d, d, room))) && brooks.every(q => off(q.d, d, q.half + 3 + m)) && !deep(d);
+  const spare = (d, m, room = LEFT_ROOM) => p.beacons.every(b => off(b.dir, d, 34 + m)) && finds.every(f => off(f, d, 22 + m)) && list.every(q => (q.at ? q.at.every(o => off(o.d, d, 21)) : off(q.d, d, room))) && brooks.every(q => off(q.d, d, q.half + 3 + m)) && !deep(d) && !keptBy(d, m + 3);
   // whether an eye that stands at a has b in sight, something so high
   const sees = (a, b, high, eye = EYE) => {
     const from = mul(a, R + groundAt(a) + eye), to = mul(b, R + groundAt(b) + high), n = Math.ceil(gapTo(a, b) / 6);
@@ -16425,6 +17754,7 @@ function layYonder() {
 // lit none of its six lamps, theirs light what stands near them
 function yonderAir() {
   const Y = yonder;
+  wonderPuffs(Y.airs);
   for (const [p, strong, seed, near, lit] of Y.steams) smokes(p, norm(cam.pos), strong, seed, near, lit, 0);
   for (const [p, m, col, strong, lit, ember] of Y.airs) if (airOf(p, m, p, m, col, strong, lit, ember, cam.up, 0)) town.puffs++;
   if (!Y.lamps.length) return;
@@ -16531,9 +17861,11 @@ const signOf = q => (!q.been ? '-' : THINGS[q.what].kept ? THINGS[q.what].kept(q
 const leftIn = record => (/\|left=([-\w]*)/.exec(typeof record === 'string' ? record : '') || [])[1] || '';
 function leftBehind() {
   const was = leftIn(kept[planet.seed]), now = (planet.left || []).map((q, i) => { const s = signOf(q); return s === '-' && was[i] ? was[i] : s; }).join('');
-  return /[^-]/.test(now) ? `|left=${now}` : '';
+  const there = planet.wonder ? planet.wonder.been : wonderWas(kept[planet.seed]);
+  return /[^-]/.test(now) || there ? `|left=${now}${there ? '.w' : ''}` : '';
 }
 function leftAsWas(record) {
+  if (planet.wonder) planet.wonder.been = wonderWas(record);
   const signs = leftIn(record);
   (planet.left || []).forEach((q, i) => { const c = signs[i] || '-'; q.been = c !== '-'; if (q.been && THINGS[q.what].back) THINGS[q.what].back(q, c); });
 }
@@ -16864,6 +18196,7 @@ function seeThrough(up) {
   gl.uniform4f(u.uShower, 0, 0, 0, 0);
   gl.uniform4fv(u.uFind, finds); gl.uniform4fv(u.uFindB, findsB);
   drawWood(wood.there, pos, fwd, over.way(cam.u), over.way(cam.v), lies, [...o.f, dot(o.f, mul(o.d, p.R + o.h))]);
+  drawWonder(pos, fwd, over.way(cam.u), over.way(cam.v), lies, [...o.f, dot(o.f, mul(o.d, p.R + o.h))]);
   const part = (w, h, more = 0) => gl.scissor(Math.floor(lies[0] * w) - more, Math.floor(lies[1] * h) - more, Math.ceil((lies[2] - lies[0]) * w) + 2 + 2 * more, Math.ceil((lies[3] - lies[1]) * h) + 2 + 2 * more);
   const only = () => { gl.bindFramebuffer(gl.FRAMEBUFFER, wholeFbo); gl.viewport(0, 0, cols * 4, rows * 6); part(cols * 4, rows * 6); gl.enable(gl.STENCIL_TEST); gl.stencilFunc(gl.EQUAL, 1, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP); };
   gl.enable(gl.SCISSOR_TEST);
@@ -18831,7 +20164,7 @@ function bedBy(b) {
   const look = places => { for (const [far, d] of places) {
     const e = levelAt(d)[0], h = [];
     for (const m of [0, 10, 20, 30]) for (let a = 0; a < (m ? 10 : 1); a++) { const q = outFrom(d, veer(e, d, a * Math.PI / 5), m || .01); if (matAt(q) !== TREE) h.push(heightAt(q)); }
-    const low = Math.min(...h), cost = Math.max(...h) - low + far * .04 + (p.sea && low < .6 ? 30 : 0) + (others.some(o => gapTo(o, d) < 42) ? 30 : 0) + (leftBy(d, 27).length ? 4 : 0) + ((p.streams || []).some(S => S.at.some(q => gapTo(q.d, d) < 34)) ? 14 : 0);
+    const low = Math.min(...h), cost = Math.max(...h) - low + far * .04 + (p.sea && low < .6 ? 30 : 0) + (others.some(o => gapTo(o, d) < 42) ? 30 : 0) + (leftBy(d, 27).length ? 4 : 0) + (keptBy(d, 22) ? 60 : 0) + ((p.streams || []).some(S => S.at.some(q => gapTo(q.d, d) < 34)) ? 14 : 0);
     if (!best || cost < best.cost) best = { cost, d };
   } };
   look([0, 18, 36, 54, 70].flatMap(far => Array.from({ length: far ? 12 : 1 }, (_, k) => [far, far ? outFrom(b.dir, veer(levelAt(b.dir)[0], b.dir, k * Math.PI / 6 + far), far) : b.dir])));
@@ -21744,6 +23077,7 @@ function drawScene() {
     gl.uniform3f(u.uRead, reading, lo, Math.max(at(a + READ_EDGE), lo) + .001);
   }
   drawWood(wood.here, cam.pos, cam.fwd, cam.u, cam.v);
+  drawWonder(cam.pos, cam.fwd, cam.u, cam.v);
   gl.useProgram(scene.p); woodRead(scene.u);
   inTwoGoes(night.dusk);
   seeThrough(up);
@@ -22543,6 +23877,7 @@ function drawChart(cols, bar) {
   for (const f of shown) mark(f.dir, f.got ? '*' : '?', f.got ? 2 : 1);
   const been = (p.left || []).filter(q => q.been && !q.gone);
   for (const q of been) mark(q.d, CHART_SIGN[q.what][0], 2, false);
+  if (p.wonder && p.wonder.been) mark(p.wonder.d, p.wonder.T.sign[0], 2);
   const out = ship.parked || ship.coming || ship.aloft;
   if (out) mark(norm(ship.pos), '&', 1);
   put(c0, r0, '@', 1 + DISC);
@@ -22575,7 +23910,7 @@ function drawChart(cols, bar) {
     if (!other || !taken.has(y * 4096 + x) && Math.hypot((x - c0) / D.RX, (y - r0) / D.RY) <= 1) put(x, y, '+', 2 + on(x, y));
   }
   const key = ['@ you', out && '& ship', !dim && signals < p.beacons.length && '! signal', signals && 'x read', shown.some(f => !f.got) && '? unknown', shown.some(f => f.got) && '* found',
-    p.mark.got && `${course.length > 1 ? '--' : '+'} ${p.mark.what}`, strung.all.length && `.. ${strung.all.filter(f => f.done).length} of ${strung.all.length} lines`].filter(Boolean);
+    p.mark.got && `${course.length > 1 ? '--' : '+'} ${p.mark.what}`, p.wonder && p.wonder.been && p.wonder.T.sign, strung.all.length && `.. ${strung.all.filter(f => f.done).length} of ${strung.all.length} lines`].filter(Boolean);
   // on one line if it fits, on more if not
   const lines = [];
   for (const k of key) {
@@ -23239,7 +24574,7 @@ async function newPlanet(seed, at, wake) {
     me.seated = false; me.sit = 0; me.mount = me.hang = me.drift = null; me.wide = 0; me.grip = 1;
     me.go = [0, 0, 0]; me.off = [0, 0, 0]; me.dip = me.dipV = 0;
     me.slide = me.slid = null; kite.open = false; kite.spread = 0; thrown.length = ringsLeft.length = 0;
-    planet.visit = false; sleeper = null; planet.hill = planet.since = null; townFor(null); dream.none = null; dream.due = 0; quake = null;
+    planet.visit = false; sleeper = null; planet.hill = planet.since = planet.wonder = null; townFor(null); dream.none = null; dream.due = 0; quake = null;
     Object.assign(almanac, { sun: null, from: null, job: null, fresh: true });
     design(seed);
     layFog(seed, wake);
@@ -23258,6 +24593,7 @@ async function newPlanet(seed, at, wake) {
     await paintFaces(n => { yard.steps = 6 + n; reached(`c${n}`); });
     placeBeacons();
     await eased(placeFinds());
+    await eased(layWonder());
     await eased(springs());
     await eased(leaveThings());
     // the hill its sleeper has become, if you were there when it lay down
@@ -23420,6 +24756,7 @@ function frame(now) {
     wildStep(dt);
     skeinStep(dt);
     yonderStep(dt);
+    wonderStep(dt);
     craftStep(dt);
     rushing();
     patter();

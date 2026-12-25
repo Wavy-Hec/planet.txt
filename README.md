@@ -60,6 +60,14 @@ and each light you go through flies apart in sparks and plays the next note of t
 
 ![sliding on your back over evening snow past a street lamp and tall crystals, the planet's ring across the sky, then over an edge and down into a rift of glowing ice, small lamps leading the way](shots/slide.webp)
 
+Some worlds have one great thing on them, large enough to be seen from orbit. On the ice it is a wave that froze as it broke, forty
+metres high, and blue where the light comes through it. Slide down its face and in under the lip, along a line of lights, through a tube
+that narrows and falls, and out at the end with the kite open: the wind that blows up the back of it takes you to where you began. In the
+sea stands an arch, worn through by the waves, wide enough for the ship or for a kite, and it answers whoever comes through with a note,
+the louder the faster. A molten world has a stand of basalt columns like the pipes of an organ. Climb onto one that smokes, and wait.
+
+![a wave of blue ice forty metres high with a white hare sitting before it; then sliding on your back under its lip past small lights, through a tube of ice toward the daylight at its end, and out over the snow under a red kite](shots/wave.webp)
+
 With the sound on, the signals you have not read call out from a few hundred metres, louder as you come
 closer and in the ear on their side. Each call is a pulse of the beam's light, heard as much later
 as sound takes to come that far, so a beam across a valley is seen to pulse and then heard. Each one
