@@ -8330,7 +8330,9 @@ function settled() {
 function board() {
   // (a ship on its way is waited for; one that stands or holds out of reach is called, where it can come to)
   if (ship.coming) return;
-  if (!beside() && (ship.parked || ship.aloft)) return atPort() ? call() : say(signals ? 'the ship comes only to a light you have read' : 'the ship waits by the light', 4);
+  const stands = ship.parked || ship.aloft;
+  if (stands && !beside()) return atPort() ? call() : say(signals ? 'the ship comes only to a light you have read' : 'the ship waits by the light', 4);
+  if (!stands) ship.pos = cam.pos.slice();   // (one that stands nowhere is where you are)
   // (it is up and away with you as you reach it, and the eye goes from you to behind it)
   goesOver(1.2);
   const d = norm(ship.pos);
@@ -14232,7 +14234,7 @@ function slips(s, h, f, r) {
   let want = clamp((a * smooth(2, 1.3, Math.abs(a)) * s.heeds + r) * 3.2, -most, most) * (s.on ? 1 : .35);
   if (s.on && s.flat > .8) { const by = dodge(s, up, s.way, s.flat); if (by) want = clamp(want + by, -2.8, 2.8); }
   if (!kite.open) s.turn += (want - s.turn) * (1 - Math.exp(-h * 9));
-  if (r || s.drawn && !STILL.matches) m.fwd = veer(m.fwd, up, s.turn * h * (r ? Math.abs(r) : 1));   // (and the eye goes round with you)
+  if (r || s.drawn && !STILL.matches) m.fwd = veer(m.fwd, up, s.turn * h * (r ? Math.abs(r) : 1) - (r ? 0 : 1.4 * a * h));   // (and the eye goes round with you)
   // a hop, also a moment before you come down or after you have left the ground
   if (time - s.wants < .14 && (s.on || s.air < .1 && !s.hopped) && !s.stands) {
     v = add(v, mul(s.on ? s.n : up, SLIDE.hop * (p.K.jump || 4.6) / 4.6));   // (square to the ground, so that nothing of your speed goes into it)
@@ -14264,7 +14266,10 @@ function slips(s, h, f, r) {
     s.air += h;
   }
   let to = add(mul(up, R + m.h), mul(v, h)), d = norm(to), z = len(to) - R;
-  [d, v] = glances(s, d, z, v, h);
+  // (under the kite a tree is in your way, but takes nothing of what the air lifts you)
+  const lifted = kite.open ? mul(up, dot(v, up)) : null;
+  [d, v] = glances(s, d, z, lifted ? sub(v, lifted) : v, h);
+  if (lifted) v = add(v, lifted);
   let bed = bedAt(d);
   const sea = p.sea && bed < -.12, lava = p.sea > 1 && bed < .1 || deep(d) && p.sea !== 1;
   if (lava && z <= Math.max(bed, 0) + .02) return scalds(s, d, v);
@@ -14282,6 +14287,10 @@ function slips(s, h, f, r) {
       s.load += (clamp(into / Math.max(h, 1e-4), -G, 3 * G) - s.load) * (1 - Math.exp(-h * 12));
       s.n = n; m.h = bed;
     }
+  } else if (z <= bed && kite.open && s.airs > 2.5) {
+    // (where the air goes up like that your feet only brush the slope)
+    const n = bedFaces(d);
+    v = add(v, mul(n, Math.max(-dot(v, n), 0) + .3)); m.h = bed + .02;
   } else if (z <= bed) {
     // Down again: what goes into the ground is lost, and the harder it is the more of the rest with it. On a slope that falls
     // the way you fly nothing goes into it, and that gives a little on top
@@ -14665,7 +14674,7 @@ const kite = { open: false, spread: 0, way: null, bank: 0, steep: 0, flaps: 0 };
 function columnAt(p) {
   for (const b of planet.beacons) if (b.got) {
     const q = sub(p, b.base), along = dot(q, b.dir);
-    if (along > -2 && along < KITE.tall - 8 && len(sub(q, mul(b.dir, along))) < 14) return b;
+    if (along > -9 && along < KITE.tall - 8 && len(sub(q, mul(b.dir, along))) < 14) return b;
   }
   return null;
 }
@@ -14674,7 +14683,7 @@ function airRises(p, up, high) {
   let w = 0;
   for (const b of planet.beacons) {
     const q = sub(p, b.base), along = dot(q, b.dir), off = len(sub(q, mul(b.dir, along)));
-    if (along < -3 || along > KITE.tall + 20 || off > 14) continue;
+    if (along < -9 || along > KITE.tall + 20 || off > 14) continue;
     w = Math.max(w, b.got ? KITE.lifts * smooth(13, KITE.over, off) * smooth(KITE.tall + 8, KITE.tall - 10, along) : 3.6 * smooth(9, 4, off) * smooth(46, 34, along));
   }
   if (high < 90) {
@@ -14719,7 +14728,7 @@ function soars(s, h, a, r, f) {
   const b = columnAt(p);
   if (r || s.swing > .5) s.free = time;
   if (b && s.airs > 5) learns(256);
-  if (b && time - s.free > 1.6 && (STILL.matches || Math.abs(a) < .6)) {
+  if (b && time - s.free > 1.6 && (STILL.matches || s.drawn || Math.abs(a) < .6)) {
     const q = sub(p, add(b.base, mul(b.dir, dot(sub(p, b.base), b.dir)))), off = len(q), out = off > .1 ? mul(q, 1 / off) : side;
     s.round = s.round || (dot(cross(out, up), way) < 0 ? -1 : 1);
     const want = norm(sub(mul(cross(out, up), s.round), mul(out, clamp((off - 4.6) * .3, -.7, 1.8))));
@@ -25465,7 +25474,7 @@ function drawText() {
   // After the world's name, the one key that does something here and now, or what the ship is doing by itself. (With
   // touch the button that does it says so.)
   const does = fDoes(), hint = !playing ? '' : !touched && document.pointerLockElement !== canvas ? 'click to steer'
-             : ship.setting > 0 && mode === 'fly' ? 'setting down' : ship.leaving && mode === 'fly' ? 'lifting off' : ship.coming && mode === 'walk' ? 'ship coming'
+             : ship.lands && mode === 'fly' ? 'setting down' : ship.leaving && mode === 'fly' ? 'lifting off' : ship.coming && mode === 'walk' ? 'ship coming'
              : touched ? '' : (!does || does === 'call ship') && firstTime() ? `${first.key} ${first.word}` : does ? `f ${does}` : ship.guide && mode === 'fly' ? (ship.guide.lands ? 'landing' : 'going down') : '';
   // [text, side, importance, style]: on a narrow screen the least important parts are left out
   let parts = [[ui.note, 0, 9]];
