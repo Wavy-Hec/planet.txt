@@ -20,9 +20,14 @@ The first time, no tower is there yet.
 You start in orbit. Every planet has five signals on the ground, visible as beams of light in a
 colour none of its ground has (a world that is almost all ocean may have fewer). Click, and the ship takes you down: through
 the wide gap in the ring where the world has one, low over the land and up to the nearest signal, where it waits. Press `F` to
-land, and walk into the light: a signal only counts on foot. `F` lands from any height, too. Turn the nose, and it flies where you look
-instead; hold `W` and it dives, levels out and skims the land. Let go of it low over the land, or get in and touch nothing, and it goes
-on to the nearest signal by itself; let go of it out in space, and it comes round to the planet again.
+land, and walk into the light: a signal only counts on foot. Turn the nose, and it flies where you look instead; hold `W` and it
+dives, levels out and skims the land. Let go of it before you have read anything, and it goes on to the nearest signal by itself;
+let go of it out in space, and it comes round to the planet again.
+
+The ship sets down only by a light: the first you come to, and from then on any you have read. It comes when you call it there, and
+nowhere else. From one light to the next you go by yourself, on foot, on an animal, on your back down a hill, under the kite, or on
+a giant, and every light you read is one more place the ship can come to. The quickest way on is up: a light you have read lifts
+whoever jumps in it and holds `space`, and from the top of it the kite reaches the next one.
 
 The ship was put together by hand, out of worn plates: a long neck, an eye painted on either side of the bow, and one red
 wing that came off some other ship. You fly it from behind and a little above (`V` looks out of it instead). It banks before
@@ -33,14 +38,12 @@ its bow after you as you walk round it.
 ![the ship from behind and a little above, like a bird with one wing red and one white, leaning into a turn over the sea, the planet's ring rising out of the horizon](shots/ship.jpg)
 
 Nothing sits on the screen but the world. The key that does something where you are, such as `f land`,
-comes up for a moment and goes again; `esc` opens the menu. The ship sets
-down a few steps from where it lets you out, behind you or to one side with its hatch toward you,
-and as you step out the eye comes up to the skyline, so the first thing you see on foot is the land
-and where it ends. Walk off, press `F`, and the ship comes to you: it unfolds where it stands,
-flies over low with its lamps lit and its shadow ahead of it, and comes down before you, a little to one side, or wherever near
-you the ground will bear it; in under three seconds from close by and never more than eight from the
-far side of the planet. Where none will, on a reef or at the foot of a cliff, it holds in the air by
-you instead.
+comes up for a moment and goes again; `esc` opens the menu, which also takes you back to the last light if you are ever stuck.
+Landing is one movement: the ship curves in to the light, and you step off its back as it settles, onto the land with
+the skyline before you. `F` beside it, and you are on its back and in the air. Away from it, but by a light you have read,
+`F` calls it: it unfolds where it stands, flies over low with its lamps lit and its shadow ahead of it, and comes down before you,
+a little to one side, or wherever near you the ground will bear it; in under three seconds from close by and never more than eight
+from the far side of the planet. Where none will, on a reef or at the foot of a cliff, it holds in the air by you instead.
 Mountains can be walked up. Where the ground gets steep you go on with your hands, ever slower, up to where it is all but a wall.
 And they can be slid down. Run and press `C`, and you are on your back and off: the slope pulls you, and you carve
 the way you look. Ice hardly holds you, snow a little, rock most of all. Over a crest you fly, with all the speed you had,
@@ -135,7 +138,7 @@ One world in twenty-five or so is wrong. You will know.
 ![a street lamp in thick fog on an empty road, a second one fainter behind it, ash falling](shots/fog.jpg)
 
 A world with every signal read lets you go. Board the ship from beside it (`f lift off`; call it
-first if it is far off) and it climbs by itself, in ten seconds or so, back to the orbit you started
+to any of the lights first if it is far off) and it climbs by itself, in ten seconds or so, back to the orbit you started
 in, through the ring again where the ring is in the way; the five beams stand round the world there,
 burning together, and the chord swells and sinks with them. Steer or thrust on the way up and the
 ship is yours again.
@@ -207,7 +210,7 @@ the part of an address that a browser never sends anywhere. A text too long for 
 | `C` | on foot, sit: the day goes by, and animals come to look at you; running or on a slope, slide |
 | `Q` `E` | roll |
 | `shift` | boost, run, gallop |
-| `F` | land, from wherever you are, and step out; on foot, whatever you face: climb on an animal that has come to you, take hold, get down from a giant or up again, board the ship, or call it; on a surveyed world, lift off |
+| `F` | land by the nearest light the ship can go to, and step off; on foot, whatever you face: climb on an animal that has come to you, take hold, get down from a giant or up again, board the ship; by a light you have read, call it; on a surveyed world, lift off |
 | `tab` | chart of the planet: you in the middle, the way you face at the top |
 | `N` | next planet (press twice if you are partway through a survey) |
 | `T` | today's world: one planet a day, the same for everyone |
