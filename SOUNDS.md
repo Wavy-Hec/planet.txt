@@ -1,6 +1,6 @@
 # The recordings
 
-Every recorded sound in the game is in the public domain. Three kinds of source, each page read on 24 December 2026:
+Every recorded sound in the game is in the public domain. Three kinds of source, each page read on 24 December 2026 (the last fifteen on the 28th):
 
 - **freesound.org**, `https://freesound.org/people/AUTHOR/sounds/NUMBER/`: each page carries the licence "Creative Commons 0", linked to http://creativecommons.org/publicdomain/zero/1.0/. The copy used is the 128 kbit mp3 the page itself plays.
 - **opengameart.org**, `https://opengameart.org/content/NAME`: "License(s): CC0".
@@ -69,3 +69,18 @@ All were made mono, cut, cleaned of the noise of the place, brought to one loudn
 | `latch` | freesound 881855, "Wood_Door_Latch_23" | Patitodilluvio_ | 1: the door |
 | `hinge` | freesound 390123, "Door Creak 02" | XPLOman | 1: the door |
 | `rope` | freesound 876514, "wood creaking", a wooden swing going to and fro | fsharpinfinity | 4 creaks |
+| `pole` | freesound 188200, "Metal pole, assembling, disassembling, metal pipe hits with ring.wav", over freesound 798870, "Work boots on wood floor" | SpliceSound; Stefan021 | 5 knocks of iron on stone: a short dry one of the pole, and the weight of a boot under it |
+| `pole+` | the same two, and freesound 798871, "Work boots on wood floor" | as above | 4 knocks on planks |
+| `post` | freesound 406490, "hit - metallic - basketball hoop pipe 01.wav"; freesound 435223, "Tube hit 08, high+ringing" | Anthousai; dersinnsspace | 2: the pole against the post of a lamp |
+| `hook` | freesound 188200, as above | SpliceSound | 3: its hook in the lamp's ring |
+| `tread` | freesound 531566, "puddle footsteps.wav" | patchytherat | 5 wet steps |
+| `glass` | freesound 435000, "Glass lid off.wav" | BillyPalmer | 2 |
+| `snuff` | freesound 625657, "Torch Lighter Turned Lit and Put Out" | el_boss | 1: a small gas flame that dies |
+| `flame` | freesound 689189, "Flame of gas stove" | AppleCorey | 3: one that catches |
+| `blaze` | freesound 534702, "Lighting a Fire" | plasterbrain | 1: a large one |
+| `telephone` | freesound 332073, "Telephone Ring (old German W48)" | meisterleise | 1 ring and its dying away |
+| `receiver`, `receiver+` | freesound 483337, "R20-19-Lift and Hang Up Telephone Receiver.wav" | craigsmith | lifted, and hung up |
+| `line` | freesound 567315, "answering machine beeps clicks phone line hum april 95.wav", with freesound 733736, "50Hz electrical mains hum", under it | TRP; chungus43A | 2.9 s, going round |
+| `piles` | freesound 574869, "Water lapping gurgling under dock 05.mp3" | TRP | 7.2 s, going round |
+| `oars` | freesound 588307, "rowing boat from inside.wav" | Fenodyrie | 2 strokes |
+| `buoy` | freesound 675693, "S29-19 Bell buoy.wav" | craigsmith | 2 strokes |

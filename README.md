@@ -104,7 +104,7 @@ twenty-five is wrong from the start. You will know.
 
 | | |
 |---|---|
-| ![snow houses lit from inside on a hill at night, people in masks sitting round a fire](shots/village.jpg) | ![a street lamp in thick fog on an empty road, ash falling](shots/fog.jpg) |
+| ![snow houses lit from inside on a hill at night, people in masks sitting round a fire](shots/village.jpg) | ![somebody stands in the street of a small town in thick white fog; houses fade away on either side, and in a telephone box the light is on](shots/fog.jpg) |
 
 ## Any text is a planet
 
