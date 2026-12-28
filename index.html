@@ -39897,10 +39897,11 @@ const hasLifted = seed => {
 // The fog as it is now. now: how much of it is left, 0 to 1; takes: how much of the light a metre of it takes; top: how high its top
 // lies over the datum, m; white: how far everything has gone white, and until when it stays so; own: how strong your lamp is; hour: where the sun is wanted;
 // walked: the ground you have walked on, for the chart
+const FOG_TAKES = .046;   // how much of the light a metre of it takes where nothing has opened it (weatherStep())
 const murk = {
   now: 0,
   top: 0,
-  takes: .046,
+  takes: FOG_TAKES,
   white: 0,
   whiteUntil: -9,
   back: false,
@@ -47335,7 +47336,7 @@ function weatherStep(dt) {
   const fog = foggy(), goes = (v, on, up, down) => (fog ? clamp(v + clamp((on ? 1 : 0) - v, -dt / down, dt / up), 0, 1) : 0);
   tear.much = goes(tear.much, t < tear.until && tear.until < t + 60, 3.5, 7);
   tear.road = goes(tear.road, calls.of === p.beacons && t < calls.lamps && calls.lamps < t + 90, 6, 8);
-  if (p.quiet) murk.takes = lerp(.098, .013, smooth(0, 1, Math.max(tear.much, .5 * tear.road)));
+  if (p.quiet) murk.takes = lerp(FOG_TAKES, .013, smooth(0, 1, Math.max(tear.much, .5 * tear.road)));
   while (stars.length && (stars[0].at > t + 60 || t - stars[0].at > STAR.lies + 9)) stars.shift();
   for (const s of stars) if (!s.down && t >= s.at + STAR.falls) { s.down = true; if (t < s.at + STAR.falls + 1) starLands(s); }
 }
