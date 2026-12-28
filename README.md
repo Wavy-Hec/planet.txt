@@ -69,6 +69,9 @@ to light them by, and goes down as soon as you do. Be at the last light first, a
 Every light you read hangs such a road in the air as well, from the top of its beam to the next one. Go up in the beam, open the kite
 and follow the lamps: the air over each is warm, and carries you.
 
+Come down on the sea under the kite, and your boots carry you over the water: you go where you look, faster across the wind than with it. Look up and
+you leap. And whoever has fallen in holds `space`, and the kite pulls them out again.
+
 ![sliding on your back over evening snow past a street lamp and tall crystals, the planet's ring across the sky, then over an edge and down into a rift of glowing ice, small lamps leading the way](shots/slide.webp)
 
 Nearly every world has one great thing on it, large enough to be seen from orbit. On the ice it is a wave that froze as it broke, forty
