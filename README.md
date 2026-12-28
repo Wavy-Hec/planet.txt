@@ -75,11 +75,18 @@ A giant gets up, with the hill still on its back and the light on the hill. Take
 one for each kind of world, and each is a different climb. Once you have read its light it is yours: it carries you to the
 lights that are left, and if you touch nothing you see the two of you go.
 
-**Walk by night.** Something is out there on which nothing is written. It goes after whoever walks in the dark, the marks on the ground lean
-toward it, and it keeps away from light. Your animal knows before you do. If it gets you, you wake by the last light you read, and nothing
-is lost. For whoever would rather look at the stars, the menu has calm nights.
+**Throw a light.** Up to five small lights go round the lantern at your hip. Click, and one flies to where you look; hold, and a line of
+marks shows where it will come down. A signal gives you all five, and beside a fire, a lamp or a beam they come back one after another.
+The world answers: old lamps catch, bells ring, pinwheels whirl, and a crystal hands the light on, note by note, across the whole field
+and back to you.
 
-![walking over snow with a lantern, northern lights ahead; to the right stands something with high shoulders and thin legs, like a hole in the text](shots/night.jpg)
+**Walk by night.** Something is out there on which nothing is written. It goes after whoever walks in the dark, the marks on the ground lean
+toward it, and it keeps away from light. Your animal knows before you do. Run from it, stand in a light, or fight: a light that hits it
+writes on it, and for a breath you see what it is. Then it is gone, and comes again from somewhere else, faster. Wait until it is near,
+for it steps aside of what comes from far. The third time it comes apart into everything it ever took. If it gets you, you wake by the
+last light you read, and nothing is lost. For whoever would rather look at the stars, the menu has calm nights.
+
+![by night in the snow, under northern lights: something black with thin legs charges, a small light flies at it, letters run over its body, and it bursts into hundreds of them, which fall like snow](shots/fight.webp)
 
 **Come back.** A world you have finished is not the same an hour later, or tomorrow, or in a week. And about one world in
 twenty-five is wrong from the start. You will know.
@@ -107,6 +114,7 @@ on. They sit behind the `#`, the part of an address that a browser never sends t
 | | |
 |---|---|
 | mouse, `W` `A` `S` `D` | look, move |
+| click | throw a light; hold it to see where it will land |
 | `F` | whatever the moment offers, and it says what: land, pet, ride, climb, take hold, call the ship |
 | `space` | jump; hold it in the air for the kite, and in the water to be pulled out by it |
 | `shift` | run, gallop, boost |
@@ -119,7 +127,8 @@ on. They sit behind the `#`, the part of an address that a browser never sends t
 | `V` `X` `-` `=` | from behind or out of your own eyes, the picture under the text, smaller and larger characters |
 | `esc` | menu: controls, sound, music, mouse speed |
 
-A controller works too, and shakes when a giant walks. On a phone the left half of the screen moves you and the right half looks.
+A controller works too (`R1` throws), and shakes when a giant walks. On a phone the left half of the screen moves you, the right half looks,
+and a quick tap there throws a light to where you tapped.
 
 ## Worlds to try
 

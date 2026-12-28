@@ -205,6 +205,7 @@ const FUR = RAMPS.push(" .':^\"") - 1;
 BACKING.push(.88); GAIN.push(1.3); LIFT.push(.6);
 // (what hunts by night: nothing is written there)
 const NOUGHT = RAMPS.push(' ') - 1, LEAN_FAR = 26, TROD = 6, TAKES = 48;
+const NEAR_NOUGHT = [20, 10], BITES = '#%&*/\\';   // (from where to where, m, it goes over into black; and what its edge is torn with then)
 BACKING.push(.8); GAIN.push(1); LIFT.push(1);
 
 // heights are metres, colour stops run from the shore (0) to the highest peak (1),
@@ -3433,7 +3434,8 @@ vec3 gem(vec3 rd, vec3 n, vec3 d, float sunny, float day, vec3 more, vec3 dusky)
   vec3 land = pow(textureLod(uAlbedo, d, 4.).rgb, vec3(2.2)) * sunL * max(dot(d, uSun), 0.) * .75;
   return mix(coat * coat * .3, coat * 1.15 + .13, min(itsCoat.r + .8 * through, 1.)) * light
        + (mix(land, sky * 5., smoothstep(-.15, .3, dot(m, d))) * .8 + sunL * sunny * pow(max(dot(m, uSun), 0.), 50.) * 2.) * (.05 + .95 * edge)
-       + coat * itsCoat.g * 2. * mix(uAtmo > 0. ? .13 : .6, 1., 1. - day);   // (where there is no air its own light shows by day too)
+       + coat * itsCoat.g * 2. * mix(uAtmo > 0. ? .13 : .6, 1., 1. - day)   // (where there is no air its own light shows by day too)
+       + (coat * 4. + .6) * itsCoat.b;   // (one that it has been given)
 }
 
 vec3 surface(vec3 ro, vec3 rd, float t) {
@@ -5501,7 +5503,8 @@ uniform mat3 uOnto;          // from a place, from the eye, to where on the pict
 uniform vec4 uNought;        // what hunts by night: where it stands, from the middle of the world, and how strongly what is written leans to it (0: none)
 uniform vec4 uBare[${TROD}]; // where it has been: the ground is bare there, so many metres round
 uniform vec4 uStare;         // where on the picture it is, cells; how far round that the letters are out, rows; how thin they are at its edges
-uniform vec4 uOut;           // how much of all that is written is out; and seconds, for the letters in it
+uniform vec4 uOut;           // how much of all that is written is out; seconds, for the letters in it; how near it is, 0 to 1, and how torn its edge
+uniform int uBites[${BITES.length}];   // what its edge is torn with
 uniform vec3 uHue;           // the colour of the light on its side
 uniform ivec4 uTakes[${TAKES / 4}];   // and what is to be read there, one letter after another
 // the way through an open door, while what is seen through it is made (cellsThrough() in the script): from the eye to the middle of its foot; its
@@ -6304,7 +6307,7 @@ void main() {
       min(mix(mix(avg * 1.25 + avg / max(light, .03) * (stroked ? mix(.11, .045, smoothstep(.08, .25, light)) : .1) * smoothstep(.0, .13, light),
         avg * vec3(.5, .57, .68), onPale), avg, lost), 1.), shows);
   } else fg = mix(avg * .84, fg, shows);
-  if (m == ${NOUGHT} || uStare.z + uStare.w + uOut.x > 0.) {
+  if (m == ${NOUGHT} || uStare.z + uStare.w + uOut.x + uOut.z > 0.) {
     uint hn = (uint(own.x) * 7919U + uint(own.y) * 104729U) * 0x7feb352dU; hn ^= hn >> 15; hn *= 0x846ca68bU; hn ^= hn >> 16;
     float its = float(hn >> 8) / 16777216.;
     if (m == ${NOUGHT}) {
@@ -6315,7 +6318,33 @@ void main() {
       fg = uHue * min(.25 + lit, 1.); em = 0.;
     }
     vec2 off = (cell + .5 - uStare.xy) * vec2(length(uLooks[0]) * uGrid.y / (length(uLooks[1]) * uGrid.x), 1.), e = min(cell + .5, uGrid - cell - .5) / uGrid;
-    if (length(off) < uStare.z * (.6 + .6 * its) || its < uStare.w * smoothstep(.4, .02, min(1.3 * e.x, e.y)) || its < uOut.x) glyph = 0;
+    // (what a light has written on it stays, whatever goes out round it)
+    if (!(m == ${NOUGHT} && centre.g > .99)
+      && (length(off) < uStare.z * (.6 + .6 * its) || its < uStare.w * smoothstep(.4, .02, min(1.3 * e.x, e.y))) || its < uOut.x) glyph = 0;
+    if (uOut.z > 0.) {
+      // Close by its edge is not cut as with scissors: the dark tears at what is written there, for a cell or two, now here and now there
+      int beside = 0, about = 0;
+      for (int y = -2; y < 3; y++) for (int x = -2; x < 3; x++) {
+        ivec2 at = clamp(ic + ivec2(x, y), ivec2(0), last);
+        if (int(texelFetch(uInfo, at * per + per / 2, 0).r * 255. + .5) != ${NOUGHT}) continue;
+        about++;
+        if (abs(x) < 2 && abs(y) < 2) beside++;
+      }
+      uint now = hn ^ uint(int(uOut.y * 1.9 + its * 7.)) * 2654435761U; now ^= now >> 15; now *= 0x846ca68bU; now ^= now >> 16;
+      float then = float(now >> 8) / 16777216.;
+      if (m == ${NOUGHT} ? beside < 9 && glyph == 0 : beside > 0 && then < uOut.w || about > 1 && then < uOut.w - .55) {
+        glyph = uBites[int(now & 255U) % ${BITES.length}]; fg = vec3(0.); em = 0.; stands = vec2(.5);
+      } else if (m == ${NOUGHT} && beside == 9 && glyph == 0) {
+        // (and in it, faintly, some of what it has swallowed: a letter here and there that goes down, and out)
+        uint row = uint(own.x) * 2654435761U; row ^= row >> 13; row *= 0x846ca68bU; row ^= row >> 16;
+        float falls = uOut.y * (.7 + .9 * float(row & 255U) / 255.) + float(row >> 8 & 255U);
+        uint lot = row ^ uint(own.y + int(floor(falls)) + 4096) * 0x9E3779B1U; lot ^= lot >> 15; lot *= 0x7feb352dU; lot ^= lot >> 13;
+        if ((lot & 1023U) < 80U) {
+          float a = sin(3.1416 * fract(falls * .21 + float(lot >> 10 & 255U) / 256.));
+          glyph = uTakes[int(lot >> 18 & 47U) % ${TAKES} >> 2][int(lot >> 18 & 47U) % ${TAKES} & 3]; fg = vec3(.62, .68, .8) * .55 * a * a * uOut.z;
+        }
+      }
+    }
   }
   o0 = vec4(fg, float(glyph) / 255.);
   // lighter characters carry less of the brightness, so far off the colour behind them carries more
@@ -6673,6 +6702,7 @@ uniform vec3 uPos, uSun, uSunL, uSkyL, uBounce, uMoonL, uMoonD;   // the light: 
 uniform vec4 uTwilight;
 uniform vec4 uOwnAt;
 uniform float uMoonUp, uDark, uHaze, uShade, uLost;   // (uLost: 1 in the fog of the quiet world, where what is lost to sight has no characters of its own)
+uniform vec4 uWrit[3];         // where what hunts by night has been written on: from the eye, and how far round that it is
 in vec3 vAt, vFace, vOn;
 flat in vec4 vCoat, vLit, vPlane, vMid;
 out vec4 o;
@@ -6736,8 +6766,23 @@ void main() {
   gl_FragDepth = t / (t + 60.);
   if (uPass > 0 && vLit.z == ${WATER}.) discard;   // (what swims under the water is a shadow on it and no more)
   if (uPass > 0 && vLit.z == ${NOUGHT}.) {
-    // (what hunts by night has no colour of its own: that is where the light comes from that falls on its side. In alpha, how far it is lost)
-    o = uPass == 1 ? vec4(0.) : vec4(${NOUGHT}. / 255., vLit.y * smoothstep(.05, .75, dot(normalize(vFace), vCoat.rgb)), 1. - exp(-t / 120.), vLit.x);
+    // (what hunts by night has no colour of its own: that is where the light comes from that falls on its side; and where it has been written on, as much as
+    // there can be. In alpha, how far it is lost)
+    if (uPass == 2) {
+      float writ = 0.;
+      for (int i = 0; i < 3; i++) if (uWrit[i].w > 0.) writ = max(writ, smoothstep(uWrit[i].w, uWrit[i].w * .55, distance(vAt, uWrit[i].xyz)));
+      o = vec4(${NOUGHT}. / 255., max(vLit.y * smoothstep(.05, .75, dot(normalize(vFace), vCoat.rgb)), writ), 1. - exp(-t / 120.), vLit.x);
+      return;
+    }
+    // (far off one sees the night through it. Close by there is nothing behind it: it is as good as black, and what light there is lies on what
+    // stands out of it)
+    vec3 n = normalize(vFace), away = -vAt / t, light = uSkyL * (.35 + .65 * max(dot(n, normalize(uPos + vAt)), 0.)) + uMoonL * max(dot(n, uMoonD), 0.);
+    for (int i = 0; i < 6; i++) {
+      vec3 to = uLamps[i].xyz - vAt;
+      light += vec3(1., .52, .19) * uLamps[i].w * max(dot(n, to) / max(length(to), .1), 0.) / (1. + dot(to, to) * .3);
+    }
+    o = vec4(pow(1. - exp(-light * (.004 + .06 * pow(1. - max(dot(n, away), 0.), 3.)) * 1.3), vec3(.4545)),
+      smoothstep(${NEAR_NOUGHT[0]}., ${NEAR_NOUGHT[1]}., t) * (1. - vLit.x));
     return;
   }
   if (uPass == 0) {
@@ -8040,7 +8085,7 @@ function smallLetters(sparks) {
   for (const [at, white] of sprayNow()) set(at, "'", clamp(white * (.16 + .84 * day * shows), .04, 1));
   yonderLetters(f); bitLetters(f, clamp(.25 + .75 * day * shows, .05, 1));
   giftLetters(f, clamp(.3 + .7 * day * shows, .1, 1)); fleckLetters(f, clamp(.25 + .75 * day * shows, .05, 1));
-  smokeLetters(day); slideLetters(f); craftLetters(f); skeinLetters(f); figures(f); noughtLetters(f); pipeLetters(f);
+  smokeLetters(day); slideLetters(f); craftLetters(f); skeinLetters(f); figures(f); noughtLetters(f); glimLetters(f); pipeLetters(f);
 }
 const FIREFLY = [1, .92, .42];
 
@@ -9379,7 +9424,7 @@ function posts(d) {
   return need;
 }
 
-// Near enough the ship to board it: within 15 m of it, measured level at your own height, however far above or
+// Near enough the ship to board it: within 11 m of it, measured level at your own height, however far above or
 // below you it stands or holds, so that one come down at the foot of the cliff you stand on, or holding there,
 // can still be boarded.
 const beside = () => gapTo(me.dir, norm(ship.pos)) < 11;
@@ -12466,12 +12511,14 @@ function padStep(dt) {
     if (stopped(i, down[i], down[4] && !paged)) continue;
     const k = (paged ? PAGES : TAPS)[i], h = HOLDS[i];
     if (h && !down[i]) keys.delete(h);
+    if (i === 5 && !down[i]) letsFly('pad');
     if (!down[i]) continue;
     startAudio();
     if (h && !paged) keys.add(h);
-    // (r1 only takes hold: with the hand on it you can reach for a giant and never climb on an animal or call the ship)
+    // (r1 takes hold, and throws a light where there is nothing to hold: with the hand on it you never climb on an animal or call the ship)
     if (k === 'r1') {
       if (mode === 'walk' && !me.hang && graspable()) grasp();
+      else drawsBack('pad');
     } else if (k && !(k === 'enter' && !paged && mode !== 'title' && mode !== 'loading')) press(k);
   }
   P.was = down;
@@ -12558,6 +12605,9 @@ canvas.addEventListener('click', e => {
   else if (mode === 'loading') { yard.skip = true; startAudio(); }
   else { startAudio(); grabMouse(); }   // (a link to a moment opens past the title: the sound starts here)
 });
+// (while it is caught its button is his arm: letsFly(). The press that catches it is none of that, nor one that shuts the menu or the card)
+canvas.addEventListener('mousedown', e => { if (e.button === 0 && mouse.had && playing()) drawsBack('mouse'); });
+addEventListener('mouseup', e => { if (e.button === 0) letsFly('mouse'); });
 addEventListener('mousemove', e => {
   // (not caught, it jumps where it comes back over the page)
   if (document.pointerLockElement !== canvas && !(mouse.since && playing() && Math.hypot(e.movementX, e.movementY) < 120)) return;
@@ -12595,7 +12645,15 @@ canvas.addEventListener(
       return;
     }
     for (const t of e.changedTouches)
-      fingers.set(t.identifier, { x: t.clientX, y: t.clientY, ox: t.clientX, oy: t.clientY, move: t.clientX < innerWidth / 2 });
+      fingers.set(t.identifier, {
+        x: t.clientX,
+        y: t.clientY,
+        ox: t.clientX,
+        oy: t.clientY,
+        move: t.clientX < innerWidth / 2,
+        at: performance.now(),
+        on: playing()
+      });
     if (mode === 'title') start();
     else {
       if (mode === 'loading') yard.skip = true;
@@ -12628,7 +12686,12 @@ canvas.addEventListener('touchmove', e => {
 const lift = e => {
   if (card.drag) { const d = card.drag; card.drag = null; if (!d.moved && ui.journal && e.type === 'touchend') cardTap(e.changedTouches[0]); return; }
   for (const t of e.changedTouches) {
-    if (fingers.get(t.identifier)?.move) stick.x = stick.y = 0;
+    const f = fingers.get(t.identifier);
+    if (f?.move) stick.x = stick.y = 0;
+    // (a quick tap on the side that looks round throws a light where the finger was)
+    else if (f && f.on && e.type === 'touchend' && performance.now() - f.at < 260 && Math.hypot(t.clientX - f.ox, t.clientY - f.oy) < 12 && playing()) {
+      drawsBack('tap'); letsFly('tap', [(2 * f.ox) / innerWidth - 1, 1 - (2 * f.oy) / innerHeight]);
+    }
     fingers.delete(t.identifier);
   }
 };
@@ -13138,6 +13201,7 @@ function movesOn(B, s) {
   B.T.fill(0); B.plays = 0;
   (MOVES[s.how] || MOVES.foot)(B, s, B.T, h);
   if (DOES[s.act]) DOES[s.act](B, s, B.T, h);
+  if (B === him) throwsNow(B, B.T);
   looksAt(B, s, k); carriesOver(B, h); B.spread = s.spread || 0;
   B.lies = (B.lies || 0) + ((s.how === 'sits' ? 1 : 0) - (B.lies || 0)) * k(6);
   B.grounded = s.how === 'foot' || s.how === 'sits' || s.how === 'slides'; jointed(B); hangsOn(B, s, h);
@@ -13301,10 +13365,11 @@ function lowersHim(B, T, y, dt) {
   B.low = drop > low ? Math.min(drop, low + 5 * dt) : drop + (low - drop) * Math.exp(-dt * 9);
   return y - B.low;
 }
-// The axes of his chest as the pose has it, to his right, up and ahead of him
+// The axes of his chest as the pose has it, to his right, up and ahead of him (in the pose's own numbers it is up and ahead that make the right,
+// the other way round than out in the world)
 function chestOf(T) {
   const cy = norm([T[3], T[4], T[5]]), cz = square([T[6], T[7], T[8]], cy);
-  return [cross(cz, cy), cy, cz, off3([T[0], T[1], T[2]], cy, BONES.spine, EVEN, 0, EVEN, 0)];
+  return [cross(cy, cz), cy, cz, off3([T[0], T[1], T[2]], cy, BONES.spine, EVEN, 0, EVEN, 0)];
 }
 // a place so far to the right of the top of his chest, up and ahead, by the axes of that (C: chestOf())
 const fromChest = (C, x, y, z) => off3(C[3], C[0], x, C[1], y, C[2], z);
@@ -14049,6 +14114,7 @@ function yours() {
       }
     }
   }
+  if (glims.hand && !glims.hand.empty) s.fwd = toward(up, add(up, glims.way));
   if (v > .4) s.fwd = mul(m.go, 1 / v);
   if (planet.sea === 1) {
     s.wet = bearsAt(up) === null ? Math.max(-heightAt(up), 0) : 0;
@@ -16455,7 +16521,7 @@ function drawWood(L, eye, fwd, right, up, box = null, gate = [0, 0, 0, 0]) {
     gl.uniform3fv(u.uFwd, fwd); gl.uniform3fv(u.uRight, right); gl.uniform3fv(u.uUp, up);
     gl.uniform2f(u.uFov, cam.fx, cam.fy); gl.uniform1f(u.uPix, (2 * cam.fy) / (view.down * 6));
     gl.uniform3fv(u.uCol, p.treeCol); gl.uniform3fv(u.uAlt, p.treeAlt || p.treeCol);
-    gl.uniform4fv(u.uBlow, woodWind(eye)); gl.uniform1f(u.uClock, time); gl.uniform4fv(u.uGate, gate);
+    gl.uniform4fv(u.uBlow, woodWind(eye)); gl.uniform1f(u.uClock, time); gl.uniform4fv(u.uGate, gate); relayTold(u);
     gl.bindVertexArray(L.vao); gl.bindBuffer(gl.ARRAY_BUFFER, L.buf);
     for (const q of L.lots) {
       for (let i = 0; i < 2; i++) gl.vertexAttribPointer(i, 4, gl.FLOAT, false, 32, q.from * 32 + i * 16);
@@ -16506,6 +16572,9 @@ uniform vec3 uFwd, uRight, uUp;
 uniform vec2 uFov;
 uniform float uPix;                    // how wide a sample of the picture is, a metre off
 uniform ivec4 uLot;                    // how many pieces of it are drawn, and with how many sides (GEM_LOTS)
+uniform vec3 uLit[16];                 // the numbers of those that have been given a light, how brightly each is lit, and how long since, s
+uniform int uLits;
+flat out vec2 vLit;                    // (that of this one)
 out vec3 vAt, vOn, vFace;              // from the eye; from its foot; which way its side faces
 out vec3 vEdge;                        // how far up its piece this is; and how far from the middle of the side and from its edges, m
 // what the outlines go by; this side's share of the light; which stroke lies along it: 1 - 2 / 3 \\ 4 |; a number of its own
@@ -16520,6 +16589,8 @@ void main() {
   gl_Position = vec4(2., 2., 2., 1.);
   float h = aFoot.w, r = aKind.x;
   key = uint(aKind.y + .5) * 977U + 13U;
+  vLit = vec2(0.);
+  for (int i = 0; i < uLits; i++) if (abs(uLit[i].x - aKind.y) < .5) vLit = uLit[i].yz;
   vec3 up = normalize(uRoot + aFoot.xyz), at = uFrom + aFoot.xyz, mid = at + up * h * .5;
   // (not one that is out of the picture)
   float round_ = h * .6 + r, z = dot(mid, uFwd);
@@ -16596,10 +16667,12 @@ uniform sampler3D uNoise;
 uniform float uPix;
 uniform vec3 uRoot, uFrom;
 uniform vec4 uGate;                    // seen through a door: none is drawn on this side of that plane
+flat in vec2 vLit;
 in vec3 vAt, vOn, vFace, vEdge;
 in vec4 vOf;
 layout(location = 0) out vec4 oFace;   // which way it faces, folded into two numbers, how far up its piece it is, and its stroke
-layout(location = 1) out vec4 oCoat;   // how milky it is, how much of its own light there is, (the roots of them) and which side of it this is
+// how milky it is, how much of its own light there is, how much of one that it has been given (the roots of them), and which side of it this is
+layout(location = 1) out vec4 oCoat;
 float n3(vec3 p) { vec3 i = floor(p), f = p - i; f *= f * (3. - 2. * f); return textureLod(uNoise, (i + f + .5) / 32., 0.).r; }
 float fine(float F, float lambda) { return 1. - smoothstep(lambda, 2.5 * lambda, F); }
 void main() {
@@ -16613,7 +16686,7 @@ void main() {
   float milk = clamp(.04 + .8 * own * own + .5 * veil * (1. - .7 * along), 0., 1.), light = (.95 * exp(-along * 2.3) + .15 + .3 * veil) * (.55 + .7 * own);
   n /= abs(n.x) + abs(n.y) + abs(n.z);
   oFace = vec4((n.z < 0. ? (1. - abs(n.yx)) * vec2(n.x < 0. ? -1. : 1., n.y < 0. ? -1. : 1.) : n.xy) * .5 + .5, along, floor(vOf.z + .5) / 255.);
-  oCoat = vec4(sqrt(vec3(milk, min(light * .5, 1.), 0.)), floor(vOf.x + .5) / 255.);
+  oCoat = vec4(sqrt(vec3(milk, min(light * .5, 1.), vLit.x * smoothstep(along - .2, along, vLit.y * 5.) * (.55 + .45 * own))), floor(vOf.x + .5) / 255.);
 }`;
 
 // A tower of rock is a few blocks that stand together, one rock once and split from top to foot by joints that go two ways: a core in two halves, the
@@ -17028,8 +17101,9 @@ function lifeNow() {
   const L = living;
   L.n = town.pools = town.puffs = 0;
   if (mode === 'loading') return 0;
-  layYonder(); layTown(); lightsUp(); yonderAir(); layAlone(); craftGlow();
+  layYonder(); laysGlims(); layTown(); lightsUp(); yonderAir(); layAlone(); craftGlow();
   const seen = layHim();
+  laysMine(seen);
   if (planet.old) {
     layOld(); comesUp = 1;
   }
@@ -17096,6 +17170,7 @@ function lightUp(u, up, L) {
   if (u.uLamps) gl.uniform4fv(u.uLamps, town.lamps);
   if (u.uOwnAt) gl.uniform4fv(u.uOwnAt, lightFrom());
   if (u.uShaft) gl.uniform4fv(u.uShaft, yonder.shaft);
+  if (u.uWrit) writTold(u);
 }
 function drawLife(n, up, L) {
   const u = life.u, mu = L.mu;
@@ -21914,6 +21989,7 @@ function idles(b, B, dt, far) {
   if (P.does !== 'asks' && P.stood > 16 && t > P.asks && far < 12 && foot && !yonderDoes() && !beside()) {
     P.does = 'asks'; P.until = t + 9; P.asks = t + 70 + 60 * r();
   }
+  if (P.does === 'asks' && !foot) { P.does = ''; P.spot = null; }
   if (P.does === 'asks') return asksHim(b, B, dt, x, right);
   if (t > P.until) picksPastime(b, B, foot, right);
   const to = P.spot ? gapTo(b.d, P.spot) : 0, eats = P.does === 'eats' && to < .7;
@@ -23260,6 +23336,11 @@ function folkStep(p, dt, E) {
   if (shy) {
     stop = true; p.look = me.dir;
   }
+  // (something has flared up, or rung: turnRound())
+  const looks = p.looks && t > p.looks.from && t < p.looks.to && t > p.looks.to - 9 ? p.looks : null;
+  if (looks && p.in < .1) {
+    stop = true; p.look = looks.d;
+  }
   // (they step back from you; but where you stand in the only way there is, they wait a little and then slip past)
   p.held = foot && !rider && away < 2.4 && g.there === null ? Math.min((p.held || 0) + dt, 9) : Math.max((p.held || 0) - .5 * dt, 0);
   p.slips = p.held > 4 && !rider;
@@ -23306,7 +23387,7 @@ function folkStep(p, dt, E) {
       p.waved = true; p.waves = t + 5 + 4 * p.bold;
     }
   } else {
-    p.eye = Math.max(p.eye - dt * 2, 0);
+    p.eye = looks && t > looks.from + .5 ? Math.min(p.eye + dt * 1.6, .75) : Math.max(p.eye - dt * 2, 0);
     if (mode === 'walk') p.waved = false;
   }
   // (whoever walks before a small one stops now and then, looks round and lets it catch up)
@@ -24022,7 +24103,7 @@ function layYard(far, E) {
   still(T.yard, `${near} ${nicety(far)} ${stepped(comesUp, 30)} ${T.lit3} ${Math.ceil(T.hearth * 14)} ${T.cloths.map(c => stepped(c.up, 30))}`, () =>
     layStill(near)
   );
-  const fire = T.lit * (1 - .6 * smooth(.05, .3, T.wet)) * (E.when === 2 ? .5 : E.when === 1 ? 1 : .4),
+  const fire = T.lit * (1 - .6 * smooth(.05, .3, T.wet)) * (E.when === 2 ? .5 : E.when === 1 ? 1 : .4) + flares(),
     wild = k => Math.sin(t * (5.1 + k) * (calm ? .3 : 1) + k * 2.7) * .5 + Math.sin(t * (8.3 + 1.7 * k) * (calm ? .3 : 1) + k) * .5;
   if (fire > .02) {
     const [at, P] = setAt(F.d, T.e);
@@ -25287,7 +25368,8 @@ function strikes(s, flat) {
 // key at all, to whoever has a herd before him (16 was that once). 32: space once more, to whoever hangs on a giant and slips, or could leap (until
 // he has done it four times). 64: that the ship comes when it is called: drawPrompt(). 256: that the light of a signal lifts you, until one has. 512:
 // where your arms rest, once they are tired. 32768: that the kite has a swimmer out of the water, and 65536: that one leaps from it. 1024: that a
-// pipe throws whoever stands in it as it breathes. 2048: v, that he can be looked out of
+// pipe throws whoever stands in it as it breathes. 2048: v, that he can be looked out of. 131072: that the button throws a light, as what hunts by night
+// stands before him
 const first = { word: '', key: '', bit: 0, since: -1e9, from: -1e9, run: 0, at: 0, stood: 0, went: 0, lunges: 0, worn: false, looked: -9, herd: false };
 function learns(bit) { if ((opts.taught & bit) !== bit) setTo('taught', opts.taught | bit); }
 function firstTime() {
@@ -25306,7 +25388,9 @@ function firstTime() {
     if (new_(512) && m.grip < .4) [bit, word] = [512, 'your arms are tired: rest on a ledge'];
     else if (new_(32) && (sleeper.kind.n === 7 ? !planet.atmo : skinAt(h.body, h.n).slides > .5))
       [bit, key, pad, word] = [32, 'space', named('a'), sleeper.kind.n === 7 ? 'leap' : 'lunge'];
-  } else if (new_(2) && planet.atmo && !kite.open && (m.slide ? !m.slide.on && m.slide.air : m.up || 0) > .5)
+  } else if (new_(131072) && glims.mine.length && hunt.sees && !hunt.free && hunt.how === 'comes' && hunt.far < 30 && mayThrow())
+    [bit, key, pad, word] = [131072, 'click', 'r1', 'throw a light'];
+  else if (new_(2) && planet.atmo && !kite.open && (m.slide ? !m.slide.on && m.slide.air : m.up || 0) > .5)
     [bit, key, pad, word] = [2, 'space', named('a'), 'hold, and glide'];
   else if (new_(32768) && planet.atmo && inDeep(m.dir) && !m.slide)
     [bit, key, pad, word] = [32768, 'space', named('a'), 'hold, and the kite pulls you out'];
@@ -27622,7 +27706,7 @@ function lightsNow() {
         if (far > (!f.sky ? STRUNG.near : i < all - 1 ? AIR.near : 2 * AIR.near) || l.out || f.whole || time < l.since) continue;
         l.out = true; l.since = f.last = time; f.count++; l.go = (me.slide ? me.slide.v : me.go).slice();
         const whole = (f.count >= some && i === all - 1) || f.count === all;
-        passes(f, i); sounds(f, whole);
+        passes(f, i); sounds(f, whole); catches(l);
         if (whole) {
           goesUp(f); ends(f);
         }
@@ -33779,12 +33863,20 @@ Object.assign(STAYS, { ring: 1e9 });
 // the next, away over the rise; whoever goes after them comes to something. From then on they burn every night. One in each row does not.
 const MOTH = [.98, .86, .66], LAMP = { tall: 3.05, each: 1.05 };   // (how high its light hangs, m; how long after one the next is lit, s)
 // how brightly number k of a row burns: all night, once it is lit, and by day hardly, but for a moment as it catches
+// (from: which of them was lit first; caught: when one was lit by itself)
 function burns(q, k, dark) {
-  if (!q.lit || q.at[k].dead && time > q.began + k * LAMP.each + .7) return 0;
-  const age = time - q.began - k * LAMP.each;
-  if (age < 0) return 0;
+  const age = time - (q.at[k].caught ?? q.began + Math.abs(k - (q.from || 0)) * LAMP.each);
+  if (!q.lit || age < 0 || (q.at[k].dead && age > .7)) return 0;
   const catches = age < .5 && !STILL.matches ? (Math.sin(age * 34) > .1 ? .8 : .15) : 1, t = time * 1.7 + q.at[k].n * 40;
   return (q.at[k].dead ? .5 : Math.max(lerp(.34, 1, dark), Math.exp(-age / 2.2))) * catches * (1 - .07 * Math.max(Math.sin(t) * Math.sin(t * 2.3), 0));
+}
+function catchesFire(o) {
+  const at = mul(o.d, planet.R + o.h + LAMP.tall), m = len(sub(at, cam.pos));
+  if (!canHear() || !planet.atmo || o.gone) return;
+  const to = placed(at, .7), vol = 1 / (1 + m / 9);
+  play('latch', .26 * vol, { rate: 1.9, hz: 5000, to });
+  play('crackle', .5 * vol, { at: ac.currentTime + .09, rate: .7, hz: 1500 + 5000 * vol, to });
+  play('brush', .16 * vol, { at: ac.currentTime + .1, rate: .6, hz: 900, to });
 }
 Object.assign(THINGS, {
   lamps: {
@@ -33799,14 +33891,8 @@ Object.assign(THINGS, {
     step(q, dt, far) {
       // each is heard as it catches
       if (!q.lit || time > q.began + 40) return;
-      for (; q.told < q.at.length && time >= q.began + q.told * LAMP.each; q.told++) {
-        const o = q.at[q.told], at = mul(o.d, planet.R + o.h + LAMP.tall), m = len(sub(at, cam.pos));
-        if (!canHear() || !planet.atmo || o.gone) continue;
-        const to = placed(at, .7), vol = 1 / (1 + m / 9);
-        play('latch', .26 * vol, { rate: 1.9, hz: 5000, to });
-        play('crackle', .5 * vol, { at: ac.currentTime + .09, rate: .7, hz: 1500 + 5000 * vol, to });
-        play('brush', .16 * vol, { at: ac.currentTime + .1, rate: .6, hz: 900, to });
-      }
+      for (; q.told < q.at.length && time >= q.began + q.told * LAMP.each; q.told++)
+        for (const k of new Set([(q.from || 0) + q.told, (q.from || 0) - q.told])) if (q.at[k]) catchesFire(q.at[k]);
     },
     solid(q, out) {
       for (const o of q.at) if (!o.gone && gapTo(o.d, me.dir) < 9) out.push([o.d, .14, 3.5]);
@@ -34884,7 +34970,7 @@ Object.assign(THINGS, {
   wheels: {
     step(q, dt, far, foot) {
       if (far > 130) return;
-      const [e, g] = levelAt(q.d), all = wheelsOf(q), air = planet.atmo ? 1 - .7 * murk.now : 0, here = mul(me.dir, planet.R),
+      const [e, g] = levelAt(q.d), all = wheelsOf(q), air = planet.atmo ? 1 - .7 * murk.now : 0, here = mul(me.dir, planet.R), t = time,
         pace = foot ? len(me.go) : 0;
       const mx = far < 30 ? dot(sub(here, mul(q.d, planet.R)), e) : 1e9, my = far < 30 ? dot(sub(here, mul(q.d, planet.R)), g) : 1e9;
       for (const o of all) {
@@ -34894,8 +34980,12 @@ Object.assign(THINGS, {
         }
         const dx = mx - o.ex, dy = my - o.ey, m = Math.hypot(dx, dy), you = smooth(5.5, 1.6, m) * smooth(.6, 3.5, pace),
           gust = gustAt(dot(mul(o.d, planet.R), e));
-        o.you = Math.max((o.you || 0) - dt * .8, you);
-        const to = o.you > .08 ? Math.atan2(dy, dx) : Math.PI + o.off, a = Math.atan2(Math.sin(to - o.way), Math.cos(to - o.way));
+        // (a light that has come down among them: whirls())
+        const lure = t > o.due ? Math.exp(-(t - o.due) / 3) : 0;
+        if (lure && o.went !== o.due) goesOff(o);
+        o.you = Math.max((o.you || 0) - dt * .8, you, lure);
+        const to = lure > .1 && lure > you ? Math.atan2(q.lure[1] - o.ey, q.lure[0] - o.ex) : o.you > .08 ? Math.atan2(dy, dx) : Math.PI + o.off,
+          a = Math.atan2(Math.sin(to - o.way), Math.cos(to - o.way));
         o.way += a * (1 - Math.exp(-dt * (o.you > .08 ? 7 : 1.1)));
         o.bend += (Math.min(o.you * .55, .5) - o.bend) * (1 - Math.exp(-dt * (o.you > o.bend ? 8 : 2.5)));
         o.spin += (air * (1.2 + 13 * gust * (.7 + .5 * o.n)) + 24 * o.you - o.spin) * (1 - Math.exp(-dt * 1.7));
@@ -40610,17 +40700,862 @@ function rings(q, far, dt) {
     }
 }
 
+// ---- the lights he throws
+//
+// He has small lights with him, five at the most. They go round the lantern at his hip as moths go round a lamp, and stream out behind him as
+// he runs; so one sees how many there are, and nothing else tells. What gives light gives them: a signal that he reads all five, each light he
+// catches on a line of them one; and beside a fire, a lamp that is lit, or in the beam of a signal he has read, they come back one after another.
+//
+// A press of the button and one flies, to where the picture looks. Held, he draws his arm back, and a line of marks shows where it would
+// come down. It goes as a stone does in that world, with the pace he has himself, and letters come off it on its way. Where it comes to lie it
+// burns for half a minute, and what hunts by night keeps off (lightsBy()); on water it floats for a while; in lava it goes up in a small
+// fountain. Whoever walks through one that lies there has it back.
+//
+// What heeds a light stands in HEEDS, by its kind: there the aim asks what there is of it, and there it is told when one has hit it, or has
+// come down near by.
+const GLIM = {
+  most: 5,            // how many he can have
+  first: 3,           // with how many he comes to a world
+  quick: 21,          // how fast one leaves his hand, m/s
+  soft: 10,           // and where it has only a few steps to go
+  steep: .33,         // how steeply up he throws where he looks level, radians: that is some forty metres
+  helps: .13,         // how far beside what heeds it he may look, radians, and it goes there
+  reach: 46,          // how far off that may be, m
+  bends: 16,          // how hard it can turn after that on its way, m/s a second
+  burns: 30,          // how long it burns where it lies, s
+  floats: 12,         // and on water
+  ends: 8,            // over the last of that it gets smaller
+  wide: .075,         // half as wide as it is, m
+  glow: 5.6,          // how far round it the ground is lit
+  back: 1.25          // the seconds from one to the next as they come back to him
+};
+const glims = {
+  of: null,           // the world they are on
+  mine: [],           // those he has with him, the next to be thrown last (newGlim())
+  out: [],            // those that are out there (flying())
+  due: [],            // those that are on their way to him, and when each sets out: [in so many seconds, from where]
+  hand: null,         // the throw he is at: since when, when he let go (or null), and with what (drawsBack())
+  way: [0, 0, 1],     // which way he throws
+  marks: null,        // where it would go, and whether something there heeds it
+  heeded: false,
+  aim: null,          // what heeds it there: [kind, which]
+  clock: 0,           // their own clock, s
+  off: null,          // where the middle of them is, from his feet; and how fast he has lately gone
+  goes: [0, 0, 0],
+  near: 0,            // when it was last looked what gives light where he is
+  read: 0,            // how many signals were read a frame ago
+  shed: [],           // the letters that have come off them (sheds())
+  text: '',           // what they are taken from, and which was the last
+  said: 0,
+  flash: null         // where one has just hit something: { p, age }
+};
+// (chance of their own, so that nothing else in the world goes otherwise for them)
+const anyGlim = mulberry(4711), pick_ = () => glims.hand && glims.mine[glims.mine.length - 1];
+// how long one burns: one that is pale, which is what is left of what hunted here, twice as long
+const lastsFor = L => GLIM.burns * (L.pale ? 2 : 1);
+// how large it is, 0 to 1: as it lies there it burns down
+const sizeOf = L => (L.how === 'flies' ? 1 : .28 + .72 * smooth(0, GLIM.ends, L.left)) * smooth(0, .25, L.left);
+const newGlim = (from, pale) => ({ p: from, from, age: 0, secs: from ? clamp(len(sub(from, cam.pos)) / 15, .4, 1) : 0, own: anyGlim(), pale, here: !from });
+
+// What heeds a light, by its kind. near(d, m, put): puts those of them about the place d, no further off than m metres; at(q): where one of them
+// is just now, from the middle of the world; wide(q): how near to that a light has to come, m; shows(q): whether he can aim at it (or he always can);
+// struck(q, L): the light L has hit it (true: and goes no further); lands(L, on): one has come down, on 'land', 'water', 'lava' or 'stone'. first: it
+// comes before all else that he could aim at there; helps: how much of the help it has that others have (1), as he aims beside it
+const HEEDS = {};
+const told = (kind, what, ...args) => HEEDS[kind][what] && HEEDS[kind][what](...args);
+function heedsBy(d, m) {
+  const out = [];
+  for (const kind of Object.keys(HEEDS)) told(kind, 'near', d, m, q => out.push([kind, q]));
+  return out;
+}
+
+// ---- how one flies
+//
+// What there is under a place d, for something so high: the land, or the top of what hangs over it. (Where a fir or a crystal stands, the ground it
+// stands on: they are gone round)
+const under_ = (d, h) => Math.max(UPRIGHT.has(matAt(d)) ? bedAt(d) : heightAt(d), bearsAt(d, h) ?? -1e9);
+// What stands about there that it could hit: [its foot, half its width, how high, whether it goes to a point, whether it is a fir, and what heeds a
+// light in that: [kind, which]]
+function inItsWay(p) {
+  const out = [], near = (q, m) => Math.abs(q[0] - p[0]) < m && Math.abs(q[1] - p[1]) < m && Math.abs(q[2] - p[2]) < m, clear = sortHere() === CRYSTAL;
+  for (const t of planet.trees) if (near(t.pos, 48)) out.push([t.pos, t.r, t.h, 1, true, null]);
+  for (const t of planet.spikes) if (near(t.pos, 48)) out.push([t.pos, t.r, t.h, t.flat ? 0 : 1, false, clear ? ['crystals', t] : null]);
+  for (const f of planet.finds) {
+    if (!near(f.pos, 48)) continue;
+    if (f.what !== 'stones') out.push([f.pos, f.what === 'wreck' ? 1.6 : .8, 1.5, 0, false, null]);
+    else for (let i = 0; i < f.n; i++) if (i !== f.skip) out.push([stoneAt(f, i), .6, 3.7, 0, false, null]);
+  }
+  const T = town, its = d => (T.fire && d === T.fire.d ? ['fire', T.fire] : T.mast && d === T.mast.d ? ['mast', T.mast] : null);
+  for (const [d, r, high] of T.solid) if (near(mul(d, planet.R), 48)) out.push([mul(d, planet.R + heightAt(d)), r, high || 1.2, 0, false, its(d)]);
+  if (ship.parked) out.push([sub(ship.pos, mul(norm(ship.pos), 1.4)), 1.4, 2.6, 0, false, null]);
+  return out;
+}
+// The way to throw from a, going at v already, so that it comes to b: a velocity, or null where that is too far or too steep
+function throwTo(a, v, b, quick, steep) {
+  const up = norm(add(a, b)), g = planet.K.g || 7, D = sub(b, a);
+  let t = len(D) / quick, to = D;
+  for (let i = 0; i < 14; i++) {
+    to = add(sub(D, mul(v, t)), mul(up, .5 * g * t * t)); t = len(to) / quick;
+    if (t > 9) return null;
+  }
+  const way = norm(to);
+  return Math.abs(len(to) - quick * t) > .3 || Math.asin(clamp(dot(way, up), -1, 1)) > steep ? null : add(v, mul(way, quick));
+}
+// One step of h seconds of it. What it met: '' nothing, 'land', 'water', 'lava', 'stone' (a giant's), or 'heeds' (and then L.met has what)
+function fliesOn(L, h) {
+  const R = planet.R, up = norm(L.p), g = planet.K.g || 7, was = L.p;
+  if (L.to) {
+    // (it bends a little toward what it is thrown at, that may have gone on meanwhile)
+    const r = sub(told(L.to[0], 'at', L.to[1]), L.p), v = len(L.v), t = Math.max(len(r) / v, .02), by = sub(add(mul(r, 1 / t), mul(up, .5 * g * t)), L.v),
+      l = len(by), most = GLIM.bends * h;
+    if (dot(r, L.v) > 0) L.v = add(L.v, l > most ? mul(by, most / l) : by);
+  }
+  let p = add(add(was, mul(L.v, h)), mul(up, -.5 * g * h * h));
+  L.v = add(L.v, mul(up, -g * h));
+  const way = sub(p, was), long = len(way) || 1e-6;
+  for (const [kind, q] of L.by) {
+    const to = sub(told(kind, 'at', q), was), s = clamp(dot(to, way) / (long * long), 0, 1);
+    if (len(sub(to, mul(way, s))) < told(kind, 'wide', q)) {
+      L.met = [kind, q]; L.p = add(was, mul(way, s));
+      return 'heeds';
+    }
+  }
+  // what stands there: it glances off that, or that heeds it; and a fir lets it through its boughs, slower and slower, to the ground
+  for (const [foot, r, high, sharp, boughs, heeds] of L.solid) {
+    const v = sub(p, foot);
+    if (Math.abs(v[0]) + Math.abs(v[1]) + Math.abs(v[2]) > high + 2 * r + 2) continue;
+    const u = norm(foot), y = dot(v, u), flat = sub(v, mul(u, y)), m = len(flat), wide = (sharp ? r * (1 - clamp(y / high, 0, 1)) : r) + GLIM.wide;
+    if (y > high || y < -1 || m >= wide) continue;
+    if (heeds && !L.had.includes(heeds[1])) {
+      L.met = heeds; L.p = p;
+      return 'heeds';
+    }
+    if (boughs) {
+      if (!L.brushed) L.rustles = true;
+      L.brushed = true; L.to = null; L.v = add(mul(sub(L.v, mul(u, dot(L.v, u))), Math.exp(-h * 11)), mul(u, Math.max(dot(L.v, u), -5)));
+      continue;
+    }
+    const n = m > 1e-3 ? mul(flat, 1 / m) : up, into = dot(L.v, n);
+    if (into < 0) L.v = add(L.v, mul(n, -1.45 * into));
+    p = add(p, mul(n, wide - m)); L.to = null; L.knocks = true;
+  }
+  const out = outOf(p, GLIM.wide);
+  if (out && out[1][0] * up[0] + out[1][1] * up[1] + out[1][2] * up[2] < .7) {
+    const into = dot(L.v, out[1]);
+    if (into < 0) L.v = add(L.v, mul(out[1], -1.4 * into));
+    p = out[0]; L.to = null;
+  }
+  L.p = p;
+  if (giantBy(p) || (sleeper && sleeper.pose && sleeper.woke === null && dream.on && len(sub(p, sleeper.pose.top)) < 90)) {
+    const off = bodyAt(p)[0];
+    if (off < GLIM.wide) {
+      const n = faceAt(p), into = dot(L.v, n);
+      L.p = add(p, mul(n, GLIM.wide - off)); L.to = null;
+      if (dot(n, up) > .5) return 'stone';
+      if (into < 0) L.v = add(L.v, mul(n, -1.4 * into));
+      return '';
+    }
+  }
+  const d = norm(L.p), high = len(L.p) - R, land = under_(d, high), sea = planet.sea ? 0 : -1e9;
+  if (high > Math.max(land, sea) + GLIM.wide * .6) return '';
+  // (where on its way it touched the ground)
+  let a = 0, b = 1;
+  for (let i = 0; i < 6; i++) {
+    const c = (a + b) / 2, q = mix3(was, L.p, c), e = norm(q);
+    if (len(q) - R > Math.max(under_(e, len(q) - R), sea)) a = c;
+    else b = c;
+  }
+  L.p = mix3(was, L.p, a); L.d = norm(L.p); L.h = Math.max(under_(L.d, len(L.p) - R), sea);
+  if (planet.sea && land < -.02) return planet.sea > 1 ? 'lava' : 'water';
+  return matAt(L.d) === LAVA && !nearWonder(L.d) ? 'lava' : 'land';
+}
+// It has come down on the land: it hops once or twice, and further down a steep slope, and then it lies. Whether it does
+function comesToRest(L) {
+  const up = L.d, k = .5, [e, g] = levelAt(up), rise = a => (under_(outFrom(up, a, k), L.h + .5) - under_(outFrom(up, a, -k), L.h + .5)) / (2 * k),
+    n = norm(sub(up, add(mul(e, clamp(rise(e), -2, 2)), mul(g, clamp(rise(g), -2, 2))))), into = -dot(L.v, n), along = add(L.v, mul(n, into));
+  L.hops++;
+  if (L.hops > 9 || (dot(n, up) > .75 && (into < 2.2 || L.hops > 2))) return true;
+  L.v = add(mul(along, .45), mul(n, clamp(.3 * into, .3, 2.6))); L.p = mul(up, planet.R + L.h + GLIM.wide); L.to = null;
+  return false;
+}
+
+// ---- how he throws
+//
+// Whether he can as he is: not with both hands at something, nor in the water, nor asleep
+function mayThrow() {
+  const m = me, h = m.hang, at = acting();
+  if (mode !== 'walk' || menu.open || ui.journal || ui.chart || yonder.looks || passage.from || hunt.how === 'has' || homeward.on) return false;
+  if (at && at !== 'cower') return false;
+  return h ? h.stands && !h.air && !h.over && !(h.lunge > 0) : !(inDeep(m.dir) && m.h < -.6);
+}
+// The button goes down: the light nearest his hand goes into it, and his arm back
+function drawsBack(by) {
+  if ((glims.hand && glims.hand.let === null) || !mayThrow()) return;
+  glims.hand = { since: glims.clock, let: null, by, held: mouse.since, empty: !glims.mine.length };
+}
+// and comes up again. at: where on the picture to, in halves of it from the middle, right and up; or the middle of it
+function letsFly(by, at = null) {
+  const H = glims.hand;
+  if (!H || H.by !== by || H.let !== null) return;
+  if (mayThrow()) Object.assign(H, { wants: true, at });
+  else glims.hand = glims.marks = null;
+}
+// where it leaves his hand: over his right shoulder, or, where the picture is out of his own eyes, beside that
+function fromHand() {
+  const B = him;
+  if (isSeen() && B.J && B.of === planet.seed) return off3(B.J.top, B.J.cx, .24, B.u, .2, glims.way, .3);
+  const right = norm(cross(cam.fwd, cam.up));
+  return off3(cam.pos, right, .3, cam.up, -.06, cam.fwd, .45);
+}
+// how he goes himself, m/s
+const hisPace = () => (me.hang ? him.over || EVEN : me.mount ? mul(me.mount.f, me.mount.v) : me.slide ? me.slide.v : add(me.go, mul(me.dir, me.vr)));
+// What he aims at: [the way he throws, m/s; what heeds it there]. at: as letsFly() has it
+function aims(from, at) {
+  const E = eyeNow(), R = planet.R, right = norm(cross(E.fwd, E.up)), over = cross(right, E.fwd), v = hisPace(),
+    way = at ? norm(add(E.fwd, add(mul(right, at[0] * E.fx), mul(over, at[1] * E.fy)))) : E.fwd;
+  // what heeds a light, the nearest to the middle; and a finger is not as sure as an eye
+  let best = null;
+  for (const [kind, q] of heedsBy(norm(from), GLIM.reach)) {
+    const p = told(kind, 'at', q), to = sub(p, E.pos), on = dot(to, way), wide = told(kind, 'wide', q);
+    if (on < 1 || len(sub(p, from)) > GLIM.reach || (HEEDS[kind].shows && !HEEDS[kind].shows(q))) continue;
+    const { first, helps = 1 } = HEEDS[kind], off = Math.max(Math.atan2(len(sub(to, mul(way, on))) - .5 * wide, on), 0),
+      cost = off / helps - (first ? 1 : 0);
+    if (off < GLIM.helps * helps * (at ? 1.7 : 1) && (!best || cost < best.cost) && !hidden(E.pos, p)) best = { cost, to: [kind, q], p };
+  }
+  if (best) {
+    const w = throwTo(from, v, best.p, GLIM.quick, 1.2);
+    if (w) return [w, best.to];
+  }
+  // or else the ground he looks at
+  const pitch = Math.asin(clamp(dot(way, me.dir), -1, 1));
+  for (let x = 1.4; x < 120; x *= 1.09) {
+    const q = add(E.pos, mul(way, x)), d = norm(q), high = len(q) - R;
+    if (high > Math.max(under_(d, high), planet.sea ? 0 : -1e9)) continue;
+    const far = len(sub(q, from)), w = throwTo(from, v, q, lerp(GLIM.soft, GLIM.quick, smooth(2, 15, far)), Math.max(GLIM.steep, pitch + .05));
+    if (w) return [w, null];
+    break;
+  }
+  // (as far as it goes)
+  const flat = toward(norm(from), add(norm(from), way)), e = Math.max(GLIM.steep, Math.min(pitch + .05, 1.5));
+  return [add(v, mul(add(mul(flat, Math.cos(e)), mul(me.dir, Math.sin(e))), GLIM.quick)), null];
+}
+const flying = (p, v, to, more) => ({
+  how: 'flies', p, from: p, v, to, met: null, by: [], had: [], looked: -1, solid: inItsWay(p), hops: 0, d: norm(p), h: 0, age: 0, owed: 0, hold: null, ...more
+});
+// Now it leaves his hand
+function throws(at) {
+  const G = glims, from = fromHand(), [v, to] = aims(from, at), m = G.mine.pop(), L = flying(from, v, to, { own: m.own, pale: m.pale, left: lastsFor(m) });
+  // (it is drawn from where it was just now, not from where his hand would be)
+  L.off = m.p ? sub(m.p, from) : EVEN;
+  G.out.push(L); G.way = norm(v); learns(131072); buzz(0, .3, 60); glimHeard('throw', from);
+}
+
+// ---- one frame of them
+//
+// (after all has moved, and the eye with it)
+function glimStep(dt) {
+  const G = glims, foot = mode === 'walk';
+  if (G.of !== planet.beacons) {
+    // (a new world: what is out there is left behind, and he has three)
+    Object.assign(G, {
+      of: planet.beacons,
+      mine: [],
+      out: [],
+      due: [],
+      hand: null,
+      marks: null,
+      aim: null,
+      off: null,
+      read: signals,
+      shed: [],
+      text: '',
+      flash: null
+    });
+    if (planet.beacons) for (let k = GLIM.first; k--; ) G.mine.push(newGlim(null, k < palesNow()));
+  }
+  if (!foot || !(dt > 0)) {
+    G.hand = G.marks = null; G.off = null;
+    if (!(dt > 0) || mode === 'title') return;
+  }
+  G.clock += dt; comeBack(dt); relayStep();
+  if (foot) {
+    handStep(); goWithHim(dt);
+  }
+  for (const L of G.out) burnsOn(L, dt);
+  if (G.out.some(L => L.how === 'gone')) G.out = G.out.filter(L => L.how !== 'gone');
+  if (G.shed.length) G.shed = G.shed.filter(q => (q.age += dt) < q.long);
+  if (G.flash && (G.flash.age += dt) > .5) G.flash = null;
+}
+// how many of those he has are pale: one for each world where what hunts by night has been undone
+const palesNow = () => Math.min(nights.gone.length, GLIM.most);
+// what he is at with his arm
+function handStep() {
+  const G = glims, H = G.hand;
+  G.marks = null;
+  if (!H) return;
+  const a = G.clock - H.since;
+  if (H.let !== null) {
+    if (G.clock - H.let > .5) G.hand = null;
+    return;
+  }
+  // (whatever has taken his hand off it: the menu, a wall, the water; or the mouse has been let go meanwhile, and what becomes of its button is not heard)
+  if (!mayThrow() || (H.by === 'mouse' && H.held !== mouse.since)) {
+    G.hand = null;
+    return;
+  }
+  if (H.wants) {
+    H.let = G.clock;
+    if (!H.empty) throws(H.at);
+    return;
+  }
+  const from = fromHand(), [v, to] = aims(from, null);
+  G.way = norm(v); G.aim = to;
+  if (a > .16 && !H.empty) G.marks = wouldGo(from, v, to);
+}
+// where it would go: a place every so often, and the last where it comes down
+function wouldGo(from, v, to) {
+  const L = flying(from, v, to, {}), out = [from], h = 1 / 30;
+  if (to) L.by = [to];
+  for (let i = 0; i < 120; i++) {
+    const met = fliesOn(L, h);
+    if (i % 2 || met) out.push(L.p);
+    glims.heeded = met === 'heeds';
+    if (met) break;
+  }
+  return out;
+}
+// one that is out there
+function burnsOn(L, dt) {
+  const G = glims;
+  L.age += dt;
+  if (L.how === 'flies') {
+    if (L.age - L.looked > .12 || L.looked < 0) {
+      L.looked = L.age; L.by = heedsBy(norm(L.p), 14).filter(o => !L.had.includes(o[1]));
+    }
+    L.owed += dt * 22;
+    for (let i = 0, n = Math.max(1, Math.ceil(dt * 90)); i < n && L.how === 'flies'; i++) {
+      const met = fliesOn(L, dt / n);
+      if (met) comesUpon(L, met);
+    }
+    for (; L.owed > 1; L.owed--) sheds(L.p, mul(L.v, .12), 1.1);
+    // (thrown off the world, or for ever)
+    if (L.age > 25) L.how = 'gone';
+    return;
+  }
+  if (L.hold) {
+    // (on a giant it goes where that goes; and where there is none any more it falls)
+    if (!sleeper || sleeper !== L.of || !sleeper.pose || !dream.on || sleeper.still) {
+      Object.assign(L, { how: 'flies', v: [0, 0, 0], hold: null, solid: inItsWay(L.p) });
+      return;
+    }
+    L.p = placeOf(L.hold); L.d = norm(L.p); L.h = len(L.p) - planet.R;
+  } else if (L.how === 'floats') {
+    L.h = L.level + (L.level ? .02 * Math.sin(G.clock * 2.1 + 9 * L.own) : chop(L.d)); L.p = mul(L.d, planet.R + L.h);
+  }
+  L.left -= dt; L.owed += dt * 1.3;
+  for (; L.owed > 1; L.owed--) sheds(L.p, mul(L.d, .5), 1.7);
+  if (L.left <= 0) {
+    if (L.how === 'floats') glimHeard('hiss', L.p);
+    for (let i = 0; i < 6; i++) sheds(L.p, mul(L.d, .4 + anyGlim()), 1.6);
+    L.how = 'gone';
+    return;
+  }
+  // whoever walks through it has it back
+  if (mode === 'walk' && L.age > 1.4 && G.mine.length + G.due.length < GLIM.most && len(hisPace()) > .8) {
+    const at = me.hang ? me.hang.body : mul(me.dir, planet.R + me.h + .6), far = len(sub(at, L.p));
+    if (far < (me.mount || me.slide ? 2.4 : 1.7)) {
+      takesOne(L.p, L.pale, L.own); L.how = 'gone';
+    }
+  }
+}
+// what it has met
+function comesUpon(L, met) {
+  L.rests = L.age;
+  if (met === 'heeds') {
+    const [kind, q] = L.met;
+    L.had.push(q);
+    if (told(kind, 'struck', q, L)) L.how = 'gone';
+    L.by = L.by.filter(o => o[1] !== q);
+    return;
+  }
+  if (met === 'land' && !comesToRest(L)) return glimHeard('hop', L.p);
+  if (met === 'stone') Object.assign(L, { hold: holdAt(L.p), of: sleeper });
+  if (met === 'lava') {
+    for (let i = 0; i < 30; i++)
+      sheds(L.p, add(mul(L.d, 3 + 4 * anyGlim()), mul(veer(levelAt(L.d)[0], L.d, i * 2.4), 1.6 * anyGlim())), 1.3, LAVA_INK, true);
+    L.how = 'gone'; glimHeard('lava', L.p);
+  } else if (met === 'water' || trodden(L.d) === WATER) {
+    // (on the sea it goes up and down with that, and in a brook it lies as high as the water there)
+    Object.assign(L, { how: 'floats', left: Math.min(L.left, GLIM.floats), level: met === 'water' ? 0 : L.h + .1 });
+    ringsLeft.push({ p: mul(L.d, planet.R + .03), t: time, big: .5 }); glimHeard('water', L.p);
+  } else {
+    L.how = 'lies'; glimHeard('land', L.p);
+  }
+  L.p = mul(L.d, planet.R + L.h + (L.hold ? 0 : .5 * GLIM.wide));
+  if (L.hold) L.p = placeOf(L.hold);
+  hunt.asked = -9;
+  for (const kind of Object.keys(HEEDS)) told(kind, 'lands', L, met);
+}
+// A letter comes off at p, and goes its way, slower and slower, for some seconds; or it is thrown up, and falls
+const GLIM_INK = [1, .76, .42], LAVA_INK = [1, .5, .16];
+function sheds(p, v, long, ink = GLIM_INK, falls = false) {
+  const G = glims;
+  if (!G.text) G.text = hasTaken(180);
+  if (G.shed.length > 220) return;
+  const any = () => anyGlim() - .5;
+  G.said = (G.said + 1) % G.text.length;
+  G.shed.push({
+    p,
+    v: add(v, [1.1 * any(), 1.1 * any(), 1.1 * any()]),
+    age: 0,
+    long: long * (.6 + .7 * anyGlim()),
+    c: anyGlim() < .3 ? "'" : G.text[G.said],
+    ink,
+    falls
+  });
+}
+// some of its letters fly off all round
+function bursts(p, n, ink = GLIM_INK) {
+  const up = norm(p), [e] = levelAt(up);
+  for (let i = 0; i < n; i++) sheds(p, add(mul(veer(e, up, i * 2.4), 1 + 2 * anyGlim()), mul(up, 2.5 * anyGlim())), 1.3, ink);
+  if (n > 5) glims.flash = { p, age: .12 };
+}
+// it has hit something hard, and falls down there
+function fallsBack(L) {
+  bursts(L.p, 10); L.v = add(mul(L.v, -.13), mul(norm(L.p), 1.2)); L.to = null;
+}
+
+// ---- how he comes by them
+//
+// One more, from the place p
+function takesOne(p, pale = false, own = anyGlim()) {
+  const G = glims;
+  if (G.mine.length >= GLIM.most) return false;
+  const m = Object.assign(newGlim(p, pale), { own });
+  // (those that are pale are the last he throws)
+  G.mine.push(m); G.mine.sort((a, b) => b.pale - a.pale);
+  return true;
+}
+const palesOf = list => list.reduce((n, m) => n + (m.pale ? 1 : 0), 0);
+const morePale = () => palesOf(glims.mine) + palesOf(glims.out) + glims.due.reduce((n, q) => n + (q[2] ? 1 : 0), 0) < palesNow();
+// what is on its way, and what gives light where he is
+function comeBack(dt) {
+  const G = glims, m = me;
+  for (const q of G.due) if ((q[0] -= dt) <= 0) takesOne(q[1], q[2]);
+  if (G.due.length) G.due = G.due.filter(q => q[0] > 0);
+  if (signals > G.read && mode === 'walk') {
+    // (a signal is read: as many as he can have, one after another down out of its beam)
+    const b = planet.beacons[planet.order[planet.order.length - 1]];
+    if (b)
+      for (let k = GLIM.most - G.mine.length - G.due.length, i = 0; k-- > 0; i++)
+        G.due.push([.7 + .3 * i, add(b.base, mul(b.dir, 5 + 1.5 * i)), morePale()]);
+  }
+  G.read = signals;
+  if (mode !== 'walk' || G.mine.length + G.due.length >= GLIM.most || G.clock - G.near < GLIM.back) return;
+  G.near = G.clock;
+  const p = givesLight(m.dir);
+  if (p) G.due.push([.05, p, morePale()]);
+}
+// where there is something by d that they come back from: a fire, a lamp that is lit, the beam of a signal that has been read
+function givesLight(d) {
+  const T = town, over = (q, high) => mul(q, planet.R + heightAt(q) + high);
+  for (const b of planet.beacons) if (b.got && !b.dark && isNear(norm(b.base), d, 5)) return add(b.base, mul(b.dir, 4 + 3 * anyGlim()));
+  if (T.of && T.ready && T.fire && T.lit > .3 && isNear(T.fire.d, d, 6)) return over(T.fire.d, .7);
+  for (const q of yonder.near)
+    if (q.what === 'lamps' && q.lit)
+      for (let k = 0; k < q.at.length; k++) if (!q.at[k].gone && isNear(q.at[k].d, d, 3) && burns(q, k, 1) > .4) return over(q.at[k].d, LAMP.tall);
+  return null;
+}
+// (lightsNow()) a light of a line that he has caught. (That one has its note already)
+function catches(l) {
+  const G = glims;
+  if (G.mine.length + G.due.length < GLIM.most && takesOne(l.p, morePale())) for (const m of G.mine) if (m.from === l.p) m.quiet = true;
+}
+// Where each of those he has is: about his lantern, each on a way of its own, and behind him by as much as he is quick; one that has just been
+// given goes there from where it was, and the one he is about to throw into his hand
+function goWithHim(dt) {
+  const G = glims, seen = isSeen() && him.J && him.of === planet.seed && !!him.chains, c = cam, up = norm(c.pos), right = norm(cross(c.fwd, c.up)),
+    feet = seen ? him.at : c.pos, k = r => 1 - Math.exp(-dt * r), still = STILL.matches ? .35 : 1, wide = seen ? 1 : .55;
+  const mid = seen ? sub(off3(him.J.hip, him.J.hx, .27, him.u, .1, him.J.hz, -.1), feet) : off3(EVEN, right, .8, c.up, -.5, c.fwd, 1.7);
+  const anew = !G.off || G.seen !== seen || len(sub(feet, G.feet)) > 4 + 60 * dt;
+  G.off = anew ? mid : mix3(G.off, mid, k(seen ? 7 : 30));
+  G.goes = anew ? [0, 0, 0] : mix3(G.goes, mul(sub(feet, G.feet), 1 / dt), k(6)); G.seen = seen; G.feet = feet;
+  const [e, g] = levelAt(up), hand = pick_();
+  G.mine.forEach((m, i) => {
+    m.turn = (m.turn ?? 40 * m.own) + dt * still * (2.1 + 1.1 * m.own) * (1 + .5 * Math.sin(G.clock * .8 + 9 * m.own));
+    const r = wide * (.2 + .1 * Math.sin(G.clock * .67 * still + 17 * m.own)), a = m.turn,
+      high = wide * (.16 * Math.sin(1.31 * m.turn + 5 * m.own) + .08 * (i - 2));
+    let to = add(add(feet, G.off), sub(off3(EVEN, e, r * Math.cos(a), g, r * Math.sin(a), up, high), mul(G.goes, seen ? .025 + .04 * m.own : .004)));
+    const held_ = m === hand && glims.hand.let === null;
+    if (held_ && !m.held) Object.assign(m, { from: m.p || to, age: 0, secs: .08, held: true });
+    else if (!held_ && m.held) Object.assign(m, { from: m.p || to, age: 0, secs: .3, held: false });
+    if (held_) to = seen ? add(him.J.W[1], mul(him.u, .09)) : fromHand();
+    if (!m.from) {
+      m.p = to;
+      return;
+    }
+    m.age += dt;
+    const u = Math.min(m.age / m.secs, 1), s = u * u * (3 - 2 * u), curl = m.here ? 0 : .7 * Math.sin(Math.PI * u);
+    m.p = add(mix3(m.from, to, s), off3(EVEN, e, curl * Math.sin(7 * u + 30 * m.own), up, .8 * curl, g, curl * Math.cos(7 * u + 30 * m.own)));
+    if (u < 1) return;
+    m.from = null;
+    if (!m.here) {
+      m.here = true;
+      if (!m.quiet) glimHeard('mine', m.p, i);
+    }
+  });
+}
+
+// ---- how they look, and how they are heard
+//
+// Each is a point of light with a glow round it, as the lamps on the lines are (layLines()), and never less than a character of the picture. What
+// is out there lights the ground under it. (Laid before the lamps of the place are dealt out: lifeNow())
+const glimInk = pale => (pale ? mix3(planet.signal, [.75, .9, 1], .6).map(v => .3 * v) : mix3(EMBER, WARM, .3));
+function laysGlims() {
+  const G = glims, up = norm(cam.pos), dark = smooth(.1, -.12, dot(up, sunDir()));
+  if (mode === 'title') return;
+  laysRelay();
+  if (G.flash) {
+    // (one goes up in a flash where it has hit something)
+    const { p, age } = G.flash, at = sub(p, cam.pos), k = (1 - age / .5) ** 2, d = norm(p);
+    yonder.airs.push([at, 1 + 5 * age, [2.4, 3, 3.2], .95 * k, 0, 1]); yonder.lamps.push([at, 6 * k]);
+    lightUnder({ d, h: Math.max(under_(d, len(p) - planet.R), planet.sea ? 0 : -1e9) }, 9, 1.3 * k * lerp(.3, 1, dark));
+  }
+  for (const L of G.out) {
+    const p = L.off && L.age < .14 ? add(L.p, mul(L.off, 1 - L.age / .14)) : L.p, at = sub(p, cam.pos), far = len(at), k = sizeOf(L);
+    if (far > 420 || k <= 0) continue;
+    const flick = STILL.matches ? 1 : 1 - .1 * Math.max(Math.sin(G.clock * 13 + 40 * L.own) * Math.sin(G.clock * 7.7), 0);
+    if (dot(at, cam.fwd) > .2) glimPiece(at, k * flick, L.pale);
+    yonder.lamps.push([add(at, mul(L.d, .1)), 1.5 * k * flick]);
+    yonder.airs.push([
+      at,
+      (.42 + .03 * far) * lerp(.6, 1, k),
+      L.pale ? glowOf([.6, .85, 1.25]) : [1.4, 1, .6],
+      .85 * k * flick * lerp(.3, 1, dark),
+      0,
+      1
+    ]);
+    // the light it throws on the ground, softer the higher it is over it
+    if (!L.lies || gapTo(L.lies.d, L.d) > .7 || L.how === 'flies') {
+      const d = norm(L.p), h = under_(d, len(L.p) - planet.R);
+      L.lies = { d, h: Math.max(h, planet.sea ? 0 : -1e9) };
+    }
+    const over = len(L.p) - planet.R - L.lies.h;
+    // (snow is bright enough with less of it)
+    const soft = L.lies.shade ? Math.min(.7 / L.lies.shade[0], 1) : .6;
+    if (!L.hold)
+      lightUnder(L.lies, GLIM.glow * lerp(.7, 1, k) * (1 + .08 * over), .66 * soft * k * flick * dark * smooth(13, .5, over) * smooth(150, 110, far));
+  }
+}
+// (a pool of light as any lamp's, but drawn only where the ground is and not in the air over it: there may be five of them before one's feet)
+function lightUnder(o, m, strong) {
+  const T = town, n = T.pools;
+  poolOn(o, m, strong);
+  if (T.pools > n) T.air.set(mul(o.g, .8), (T.pools + T.puffs - 1) * PIECE + 20);
+}
+function glimPiece(at, k, pale) {
+  const least = (.42 * view.ch * dot(at, cam.fwd)) / lens(), r = Math.max(GLIM.wide * lerp(.5, 1, k), least * lerp(.6, 1, k));
+  piece(at, r, at, r, glimInk(pale), 255, 1, .95, LAVA, cam.up, -1e5);
+}
+// those he has with him
+function laysMine(seen) {
+  const G = glims;
+  if (mode !== 'walk' || !(seen || (!isSeen() && !reel.eyes)) || hunt.how === 'has') return;
+  for (const m of G.mine) {
+    if (!m.p) continue;
+    const at = sub(m.p, cam.pos);
+    if (dot(at, cam.fwd) < .25) continue;
+    const least = (.24 * view.ch * dot(at, cam.fwd)) / lens(), r = Math.max(m.held ? .05 : seen ? .03 : .018, least);
+    piece(at, r, at, r, glimInk(m.pale), 255, 1, .8, LAVA, cam.up, -1e5);
+  }
+}
+// what comes off them, and the line of marks: as letters
+function glimLetters(f) {
+  const G = glims, up = norm(cam.pos), set = (p, c, ink, shows) => {
+    const [x, y, z, far] = onPicture(p, f);
+    if (z > .4) letter(Math.round(x), Math.round(y), far, c, ink, shows);
+  };
+  for (const q of G.shed) {
+    const a = q.age, u = a / q.long, s = (1 - Math.exp(-2.6 * a)) / 2.6;
+    set(add(add(q.p, mul(q.v, q.falls ? a : s)), mul(up, (q.falls ? -3.2 : -.16) * a * a)), q.c, q.ink, smooth(0, .08, u) * smooth(1, .45, u));
+  }
+  if (!G.marks || !G.hand) return;
+  const P = G.marks, n = P.length, shows = smooth(.16, .28, G.clock - G.hand.since), end = P[n - 1], ink = G.heeded ? [1, 1, 1] : [1, .9, .7];
+  for (let i = 2; i < n - 1; i++) set(P[i], '.', ink, shows * lerp(.45, .95, i / n) * smooth(1.2, 2.4, len(sub(P[i], P[0]))));
+  const d = norm(end), [e, g] = levelAt(d), r = G.heeded ? .75 : .5;
+  for (let k = 0; k < 8; k++) {
+    const a = .785 * k + G.clock * .6, q = add(end, add(mul(e, r * Math.cos(a)), mul(g, r * Math.sin(a)))), e2 = norm(q);
+    set(G.heeded ? q : mul(e2, planet.R + Math.max(under_(e2, len(end) - planet.R + .6), planet.sea ? 0 : -1e9) + .05), "'", ink, shows);
+  }
+}
+// what is heard of them: soft and short, all of it
+function glimHeard(what, p, i = 0) {
+  if (!canHear()) return;
+  const air = !!planet.atmo, vol = 1 / (1 + len(sub(p, cam.pos)) / 9), to = air ? placed(p, .7) : master, hz = v => (air ? v : 300), t = ac.currentTime;
+  if (what === 'throw') {
+    play('flap', .21, { rate: 1.75, hz: hz(4200), to }); play('crackle', .15, { rate: 1.5, hz: hz(5600), to });
+  } else if (what === 'hop') play('grass', .16 * vol, { rate: 1.7, hz: hz(2600), to });
+  else if (what === 'land') {
+    play('grass', .5 * vol, { rate: 1.5, hz: hz(3400), to });
+    for (const at of [.03, .16, .31]) play('crackle', .5 * vol, { at: t + at, rate: 1.1 + .3 * anyGlim(), hz: hz(4600), to });
+  } else if (what === 'water') play('wade', .8 * vol, { rate: 1.6, hz: hz(3600), to });
+  else if (what === 'hiss') play('steam', .16 * vol, { rate: 2.1, hz: hz(5200), to });
+  else if (what === 'lava') {
+    for (const at of [0, .05, .13, .22, .4]) play('crackle', .6 * vol, { at: t + at, rate: .7 + .5 * anyGlim(), hz: hz(3600), to });
+    play('steam', .14 * vol, { rate: 1.3, hz: hz(3000), to });
+  } else if (what === 'flare') {
+    play('brush', 1.2 * vol, { rate: .5, hz: hz(1500), to });
+    for (const at of [0, .04, .09, .2, .33, .5, .8]) play('crackle', vol, { at: t + at, rate: .6 + .5 * anyGlim(), hz: hz(4600), to });
+  } else if (what === 'mine') play('box', .055, { rate: (note(clamp(i, 0, 4)) * 2) / BOX_HZ, to: bells });
+}
+// His arm: back and over his shoulder, and past his head. (movesOn(), when the rest of him is where it belongs)
+function throwsNow(B, T) {
+  const G = glims, H = G.hand;
+  if (!H) return;
+  const a = G.clock - H.since, b = H.let === null ? -1 : G.clock - H.let, back = smooth(0, .12, b < 0 ? a : Math.min(a - b, .12) + (H.empty ? 0 : .02)),
+    much = b < 0 ? smooth(0, .09, a) : smooth(.46, .2, b) * (H.empty ? .5 : 1);
+  if (much <= 0) return;
+  const [x, , z] = inHisAxes(B, G.way), yaw = clamp(Math.atan2(x, z), -1.3, 1.3);
+  // (his chest turns to where he throws, and with his arm: to the right as that goes back, and past the middle as it comes over)
+  const turn = yaw * .8 + (b < 0 ? .6 * back : keyed(b, [0, .6 * back], [.07, -.35], [.3, -.15])), c = Math.cos(turn * much), s = Math.sin(turn * much),
+    w = [T[HIS.chest], T[HIS.chest + 2]];
+  T[HIS.chest] = w[0] * c + w[1] * s; T[HIS.chest + 2] = w[1] * c - w[0] * s;
+  const lean = b < 0 ? -.05 * back : keyed(b, [0, -.05 * back], [.08, .1], [.3, .03]);
+  T[HIS.spine + 2] += lean * much;
+  const C = chestOf(T), side = cross(C[1], C[2]), fwd = b >= 0 ? keyed(b, [0, 0], [.055, 1], [.3, 1]) : 0, low = b >= 0 ? smooth(.07, .3, b) : 0,
+    hand = mix3(mix3([.3, -.1, .1], [.36, .24, -.3], back), mix3([.17, .33, .5], [-.06, -.3, .42], low), fwd);
+  mixV(T, HIS.hands + 3, off3(C[3], side, hand[0], C[1], hand[1], C[2], hand[2]), much);
+  mixV(T, HIS.elbows + 3, off3(EVEN, side, lerp(1, .5, fwd), C[1], lerp(.25, -.1, fwd), C[2], lerp(-.6, -.3, fwd)), much);
+  T[HIS.grips + 1] = lerp(T[HIS.grips + 1], b < 0 ? .9 : .15, much);
+}
+
+// ---- what answers a light
+//
+// Much of what stands about in a world has something to say to one (HEEDS). A lamp that is out catches from it, and from that one its whole row,
+// either way; and the one in each row that has given up burns again when it is given a light. A bell rings. Pinwheels turn to where it comes down
+// among them and whirl, the nearest first. The fire of a village flares up, and its people turn round and look after the sparks. And a crystal
+// takes it and lights up, and gives it to the next, and that to the next, each with a note of its own, away over the field and back again; and
+// at last the first one gives it back to him.
+const RELAY = {
+  many: 14,           // through how many it goes
+  far: 44,            // how far it is at most from one to the next, m
+  near: 170,          // and from the first to any
+  each: .16,          // how long after one the next has it, s
+  rises: .07,         // how quickly one lights up, s
+  goes: .7            // and goes out
+};
+const relay = { of: null, runs: [], lit: new Map(), told: new Float32Array(48) };   // (lit: [how brightly, how long since] of each)
+Object.assign(HEEDS, {
+  lamps: {
+    near(d, m, put) {
+      for (const q of yonder.near) if (q.what === 'lamps') q.at.forEach((o, k) => { if (!o.gone && isNear(o.d, d, m) && burns(q, k, 1) < .05) put(o); });
+    },
+    at: o => mul(o.d, planet.R + o.h + LAMP.tall),
+    wide: () => .55,
+    struck(o, L) {
+      const q = yonder.near.find(q => q.what === 'lamps' && q.at.includes(o));
+      if (!q) return false;
+      if (q.lit) {
+        o.caught = time; catchesFire(o);
+      } else {
+        THINGS.lamps.use(q); q.from = q.at.indexOf(o);
+      }
+      o.dead = false; bursts(L.p, 14);
+      return true;
+    }
+  },
+  bell: {
+    near(d, m, put) {
+      for (const q of yonder.near) if (q.what === 'bell' && isNear(q.d, d, m)) put(q);
+    },
+    at: q => stoodAt(q, 0, 1.95, 0),
+    wide: () => .5,
+    struck(q, L) {
+      // (it swings away from where it was struck, and the light drops to its foot)
+      const was = q.push || 0;
+      ringBell(q); q.push = was - 3.4 * Math.sign(dot(L.v, q.f)); fallsBack(L);
+      return false;
+    }
+  },
+  mast: {
+    near(d, m, put) {
+      const T = town;
+      if (T.of && T.ready && T.mast && isNear(T.mast.d, d, m)) put(T.mast);
+    },
+    at: q => add(mul(q.d, planet.R + heightAt(q.d) + 2.75), mul(cross(q.f, q.d), .62)),
+    wide: () => .45,
+    struck(q, L) {
+      town.bell = time; bellRings(); fallsBack(L); turnRound(q.d);
+      return false;
+    }
+  },
+  fire: {
+    near(d, m, put) {
+      const T = town;
+      if (T.of && T.ready && T.fire && T.lit > .1 && isNear(T.fire.d, d, m)) put(T.fire);
+    },
+    at: q => mul(q.d, planet.R + heightAt(q.d) + .6),
+    wide: () => .85,
+    struck(q) {
+      const at = mul(q.d, planet.R + heightAt(q.d) + .7);
+      town.flared = time; turnRound(q.d);
+      for (let i = 0; i < 60; i++) sheds(at, mul(q.d, 1.5 + 5.5 * anyGlim()), 2.4, i % 3 ? GLIM_INK : LAVA_INK);
+      glimHeard('flare', at);
+      return true;
+    }
+  },
+  wheels: {
+    near(d, m, put) {
+      for (const q of yonder.near) if (q.what === 'wheels' && isNear(q.d, d, m)) put(q);
+    },
+    at: q => stoodAt(q, 0, 1, 0),
+    wide: () => .7,
+    shows: q => !(time - q.whirled < 4),
+    struck(q, L) {
+      whirls(q, norm(L.p));
+      return false;
+    },
+    lands(L) {
+      for (const q of yonder.near) if (q.what === 'wheels' && isNear(q.d, L.d, SPIN.wide + 3)) whirls(q, L.d);
+    }
+  },
+  // (they stand in its way: inItsWay(); there are many of them, so the aim is drawn to one only from close beside it. And what comes to rest among the
+  // splinters round its foot has reached it, too)
+  crystals: {
+    helps: .5,
+    near(d, m, put) {
+      if (sortHere() === CRYSTAL) for (const t of planet.spikes) if (isNear(norm(t.pos), d, Math.min(m, 34))) put(t);
+    },
+    at: t => add(t.pos, mul(norm(t.pos), Math.min(.4 * t.h, 2))),
+    wide: t => t.r + .3,
+    struck(t, L) {
+      passesOn(t, L);
+      return true;
+    },
+    lands(L, on) {
+      if (on !== 'land' || sortHere() !== CRYSTAL) return;
+      const t = planet.spikes.find(t => len(sub(t.pos, L.p)) < t.r + 1.5);
+      if (!t) return;
+      passesOn(t, L); L.how = 'gone';
+    }
+  }
+});
+// The people of the village look round to something at d, and the small ones wave
+function turnRound(d) {
+  const T = town, near = T.folk.filter(p => !p.off && p.in < .1 && gapTo(p.d, d) < 32);
+  for (const p of near) {
+    p.looks = { d, from: time + .1 + .5 * p.bold, to: time + 3.5 + 3 * p.bold };
+    if (p.kid || p.bold > .75) p.waves = time + 2.2 + 2 * p.bold;
+  }
+  if (near.length && canHear()) for (const p of near.slice(0, 2)) murmur(p, MURMUR);
+}
+// how much higher the fire is for a light that has gone into it
+const flares = () => (time - town.flared < 9 ? 1.9 * smooth(0, .15, time - town.flared) * Math.exp(-(time - town.flared) / 1.7) : 0);
+// a field of pinwheels: from the place d outward they are off
+function whirls(q, d) {
+  const [e, g] = levelAt(q.d), v = sub(mul(d, planet.R), mul(q.d, planet.R));
+  q.whirled = time; q.lure = [dot(v, e), dot(v, g)];
+  for (const o of wheelsOf(q)) o.due = time + gapTo(o.d, d) / 9;
+}
+
+// one of them is off, and throws some letters round it as it does
+function goesOff(o) {
+  o.went = o.due;
+  if (gapTo(o.d, norm(cam.pos)) < 60) bursts(mul(o.d, planet.R + o.h + o.tall), 3, mix3(GLIM_INK, o.hues[0], .4).map(v => Math.min(1.3 * v, 1)));
+}
+
+// The crystals. One gives it to the next that is near and has not had it, rather away from him; and when there is none left it goes the same way back
+function passesOn(first, L) {
+  const from = L.from, near = planet.spikes.filter(t => len(sub(t.pos, first.pos)) < RELAY.near), way = [first];
+  while (way.length < RELAY.many) {
+    const a = way[way.length - 1];
+    let best = null;
+    for (const t of near) {
+      const m = len(sub(t.pos, a.pos)), cost = m - .4 * len(sub(t.pos, from));
+      if (m < RELAY.far && (!best || cost < best[0]) && !way.includes(t)) best = [cost, t];
+    }
+    if (!best) break;
+    way.push(best[1]);
+  }
+  // [which, when, how high its note is]
+  const n = way.length, steps = way.map((t, k) => [t, k * RELAY.each, k]);
+  for (let k = n - 2; k >= 0; k--) steps.push([way[k], (2 * n - 1 - k) * RELAY.each + .2, k]);
+  relay.of = planet.spikes; relay.runs.push({ since: time, steps, next: 0, L, ends: n > 1 ? (2 * n - 1) * RELAY.each + .2 : 1 });
+  bursts(L.p, 16, hex(planet.K.props[0].col).map(v => .4 + .6 * v));
+}
+// one frame of it: how brightly each of them is lit
+function relayStep() {
+  const Y = relay, t = time;
+  Y.lit.clear();
+  if (!Y.runs.length) return;
+  if (Y.of !== planet.spikes) Y.runs = [];
+  for (const q of Y.runs) {
+    const age = t - q.since;
+    for (; q.next < q.steps.length && age >= q.steps[q.next][1]; q.next++) gemHeard(...q.steps[q.next]);
+    for (const [s, at] of q.steps) {
+      const a = age - at, k = a < 0 ? 0 : smooth(0, RELAY.rises, a) * Math.exp(-Math.max(a - RELAY.rises, 0) / RELAY.goes);
+      if (k > .02 && k > (Y.lit.get(s) || [0])[0]) Y.lit.set(s, [k, a]);
+    }
+    if (!q.gives && age > q.ends) {
+      q.gives = true;
+      const s = q.steps[0][0], up = norm(s.pos), p = add(s.pos, mul(up, Math.min(.35 * s.h, 2)));
+      if (mode === 'walk' && len(sub(p, cam.pos)) < 40) glims.due.push([0, p, q.L.pale]);
+    }
+  }
+  Y.runs = Y.runs.filter(q => t >= q.since && t - q.since < q.ends + 3);
+}
+function gemHeard(s, at, k) {
+  if (!canHear()) return;
+  const p = add(s.pos, mul(norm(s.pos), .4 * s.h)), m = len(sub(p, cam.pos)), hz = note(k % 5) * 2 ** (1 + ((k / 5) | 0)), vol = .2 / (1 + m / 26);
+  play('box', vol, { rate: hz / BOX_HZ, hz: 1500 + 9000 / (1 + m / 30), to: planet.atmo ? placed(p, .85) : bells });
+  if (planet.atmo) play('box', .5 * vol, { rate: hz / BOX_HZ / 2, at: ac.currentTime + .015, to: echo });
+}
+// for the shader that draws them: the number of each that is lit, how brightly, and how long since (GEM_SHAPE)
+function relayTold(u) {
+  const Y = relay;
+  if (!u.uLit) return;
+  Y.told.fill(0);
+  let i = 0;
+  for (const [s, [k, a]] of Y.lit) if (i < 16) Y.told.set([planet.spikes.indexOf(s), k, a], 3 * i++);
+  gl.uniform3fv(u.uLit, Y.told); gl.uniform1i(u.uLits, i);
+}
+// and what they light round them
+function laysRelay() {
+  const Y = relay;
+  if (!Y.lit.size) return;
+  const col = linear(hex(planet.K.props[0].col)), up = norm(cam.pos), dark = smooth(.1, -.12, dot(up, sunDir()));
+  for (const [s, [k]] of Y.lit) {
+    const d = norm(s.pos), at = sub(add(s.pos, mul(d, .35 * s.h)), cam.pos), far = len(at);
+    if (far > 260) continue;
+    yonder.airs.push([at, .45 * s.h + s.r + .02 * far, glowOf(mul(col, 1.3)), .7 * k * lerp(.3, 1, dark), 0, 1]);
+    yonder.lamps.push([add(at, mul(d, 1.2 - .35 * s.h)), 3 * k]);
+    const [x, y] = s.lies || (s.lies = liesUnder(s)), [e, g] = levelAt(d),
+      o =
+        s.pool ||
+        (s.pool = {
+          d,
+          h: heightAt(d),
+          g: norm(sub(sub(d, mul(e, x)), mul(g, y))),
+          shade: coatOf(d)
+            .slice(0, 3)
+            .map((v, i) => col[i] * (.35 + 1.1 * v))
+        });
+    lightUnder({ ...o, h: bedAt(d) }, 3 * s.r + 5, .8 * k * dark * smooth(200, 150, far));
+  }
+}
+
 // ---- what hunts by night
 //
 // Everything on the screen is written. What hunts by night is where nothing is: a place as large as a horse without a letter in it, and
 // the dim picture under it a little darker. It takes what is written: its neck goes down to the ground and reads the land up as it
 // walks, and where it has been the ground is bare for a while. Nobody is told of it. What there is to know can be seen: the marks on
 // the ground and the grass lean to it, as filings do to a magnet, also when it is behind you; while you look at it it lies like a rock,
-// and when you do not it stands up and comes; and it goes round every light.
+// and when you do not it stands up and comes; and it goes round every light. (What becomes of it when it is hit by one: writesOn())
 //
 // What it is about (how): '' (nothing, it is not there), 'comes', 'lunges' (so near that it no longer sees what is light), 'goes' (away),
-// 'has' (it has reached you), 'apart' (it has gone through the light of a signal). Once it has had you there are also woke and sang: that
-// you have got up since, and that the bird has been heard; and as it lunges, deep: that it has come into a light after you
+// 'has' (it has reached you), 'struck' (a light has just hit it), 'apart' (it has gone through the light of a signal, or has been struck for
+// the third time). Once it has had you there are also woke and sang: that you have got up since, and that the bird has been heard; and as it
+// lunges, deep: that it has come into a light after you
 const hunt = {
   how: '',                   // what it is about
   since: 0,                  // and from when on
@@ -40683,7 +41618,14 @@ const hunt = {
   stuck: 0,                  // for how long it has not got on
   shut: false,               // that there is no way
   tried: 0,                  // when a place for it was last looked for
-  sought: 0                  // when it last looked for its way
+  sought: 0,                 // when it last looked for its way
+  hits: 0,                   // how often a light has struck it on this world (writesOn())
+  writ: [],                  // where: to its right, up and ahead, and when
+  struck: -9,                // when that was last
+  leap: null,                // the leap it is in (leapsTo())
+  rears: 0,                  // since when it stands up before the last one
+  under: 0,                  // for how long he has looked at it as it lies there, struck once
+  rounds: -9                 // and till when it runs round him then (goesRound_())
 };
 // What of it is kept: how many nights there have been, as nobody meets it in his first; and the worlds it does not come to any more
 const HUNTS = 'planet.txt/hunter', nights = { n: 0, gone: [] };
@@ -40705,9 +41647,9 @@ function keepsNights() {
 // ---- the light it keeps away from
 //
 // Every light is a place and how far from it the dark begins, m: signals, read or not; the fire, the windows and the lanterns of a village; street
-// lamps that somebody has lit; the ship as it stands; crystals, and firs that glow; the small lights along the slopes. Lava lights what is
+// lamps that somebody has lit; the ship as it stands; crystals, and firs that glow; the small lights along the slopes, and those he throws. Lava lights what is
 // beside it, and a high moon the open ground, but not what lies in the shade of a hill.
-const SHUNS = { beam: 15, dim: 11.5, fire: 18, hut: 8, post: 5.5, lamp: 8.5, bell: 6, ship: 9, gem: 3.6, small: 3, lava: 6, moon: .8 };
+const SHUNS = { beam: 15, dim: 11.5, fire: 18, hut: 8, post: 5.5, lamp: 8.5, bell: 6, ship: 9, gem: 3.6, small: 3, glim: 5.6, lava: 6, moon: .8 };
 // no further from b than m metres, and on the same side of the world
 const isNear = (a, b, m) => dot(a, b) > 0 && gapTo(a, b) < m;
 // those round d, no further off than m
@@ -40734,6 +41676,7 @@ function lightsBy(d, m = 130) {
     if (q.what === 'bell' && time - q.lights < 18) near(q.d, SHUNS.bell);
   }
   if (ship.parked) near(norm(ship.pos), SHUNS.ship);
+  for (const L of glims.out) if (L.how !== 'flies') near(L.d, SHUNS.glim * sizeOf(L));
   for (const f of strung.all) if (!f.done && f.lights) for (const l of f.lights) if (l.d && !l.out) near(l.d, SHUNS.small);
   const P = planet.K.props[0], glows = P && P.glow && (P.night || P.mat === CRYSTAL);
   if (glows) for (const t of P.mat === TREE ? planet.trees : planet.spikes) near(norm(t.pos), t.r + SHUNS.gem);
@@ -40969,7 +41912,7 @@ function hunterStep(dt) {
   const H = hunt, t = time;
   if (H.of !== planet.beacons || mode === 'title' || mode === 'loading') {
     if (H.how || H.of !== planet.beacons) isGone();
-    Object.assign(H, { of: planet.beacons, tonight: null, dark: 0, rests: 0, gone: 0, night: 0 }); lettersFly(dt);
+    Object.assign(H, { of: planet.beacons, tonight: null, dark: 0, rests: 0, gone: 0, night: 0, hits: 0, writ: [] }); lettersFly(dt);
     return;
   }
   if (!(dt > 0)) return;
@@ -40986,7 +41929,7 @@ function hunterStep(dt) {
       nights.n++; keepsNights();
     }
     H.tonight = null; H.dark = 0;
-    if (H.how && H.how !== 'goes') turnsAway();
+    if (H.how && H.how !== 'goes' && H.how !== 'struck') turnsAway();
   } else if (sun < STALK.night) {
     H.dark += dt;
     if (!H.tonight)
@@ -40999,18 +41942,19 @@ function hunterStep(dt) {
   if ((t - H.asked > .5 || t < H.asked) && (H.how || (H.tonight && H.tonight.comes && H.dark > H.tonight.at))) {
     H.asked = t; H.lights = lightsBy(here); H.moon = moonUp();
   }
-  if (!opts.wild && H.how && !['goes', 'apart'].includes(H.how)) turnsAway();
+  if (!opts.wild && H.how && !['goes', 'struck', 'apart'].includes(H.how)) turnsAway();
   if (!H.how) {
     if (H.tonight && H.tonight.comes && prey && H.dark > H.tonight.at && t > H.rests && (t - H.tried > .6 || t < H.tried)) {
       H.tried = t;
       if (litAt(me.dir) < -2 && H.tonight.times !== 0) {
-        const d = startsFrom();
+        const d = H.hits ? againFrom() : startsFrom();
         if (d) {
-          sets_(d); H.tonight.times--;
+          sets_(d, H.hits ? .85 : 0); H.tonight.times -= H.hits ? 0 : 1;
         }
       }
     }
   } else if (H.how === 'apart') apartStep(dt);
+  else if (H.how === 'struck') isStruck(dt);
   else stalks(dt, prey);
   isTold(dt); lettersFly(dt); stillStep(dt);
   if (fallen.of === planet.beacons && time >= fallen.since && time - fallen.since < 14) setsFree();
@@ -41022,7 +41966,7 @@ function turnsAway(secs = 40) {
 }
 function isGone() {
   Object.assign(hunt, { how: '', at: null, far: 1e9, gone: 0, night: 0, draws: 0, gaze: 0, free: false, tired: false, thin: 0, lit: 0, quiets: false });
-  hunt.bare.fill(0); hunter.near = 0; hunter.at = null;
+  hunt.bare.fill(0); hunt.leap = null; hunt.rears = 0; hunter.near = 0; hunter.at = null;
 }
 function stalks(dt, prey) {
   const H = hunt, t = time, R = planet.R, far = (H.far = dot(H.d, me.dir) > 0 ? Math.hypot(gapTo(H.d, me.dir), Math.max(me.h - H.h - 2.2, 0)) : 1e9),
@@ -41034,6 +41978,8 @@ function stalks(dt, prey) {
     const p = mul(H.d, R + H.h + lerp(1.3, .5, H.low)), q = picturedAt(p, 1.06);
     H.looked = t; H.sees = q && !q[3] ? q : null; H.faces = H.sees && reel.eyes ? picturedAt(p, 1.06, cam) : H.sees;
   }
+  if (glims.out.length) stepsAside();
+  if (isLeaping(dt)) return;
   const seen = H.free ? null : H.sees, looks = !!H.faces && H.faces[0] < lerp(.9, .56, smooth(9, 24, far)) && far < 85;
   H.reach = seen ? 0 : Math.min((H.reach || 0) + STALK.unseen * dt, 150);
   // (that holds it; and takes the letters round it out of the picture, more and more of them. When there are none left, nothing is written
@@ -41043,22 +41989,24 @@ function stalks(dt, prey) {
     H.free = !H.free; H.freed = t; H.tired = !H.free;
   }
   if (H.gaze < .4) H.tired = false;
-  const flees = t - H.fled < 2.4 && t >= H.fled, held = looks && !H.free && !flees, plays = acting() === 'flute', safe = litAt(me.dir) > 0;
+  const flees = t - H.fled < 2.4 && t >= H.fled, held = looks && !H.free && !flees && H.hits < 2 && !(t < H.rounds), plays = acting() === 'flute',
+    safe = litAt(me.dir) > 0;
+  goesRound_(held, far, dt);
   let goal = me.dir, pace = STALK.quick, blind = false;
   // (a light that comes on where it is, a lamp or the moon out of a cloud, or that you carry to it: it is off)
   if (H.how === 'comes' && t - (H.sought || 0) > .13 && litAt(H.d) > .4) return flinches();
   // (whoever walks into it walks into it)
   if (H.how === 'comes' && far < .9 && !safe) return reaches();
   if (H.how === 'goes') {
-    goal = outFrom(H.d, mul(toward(H.d, me.dir), -1), 30); pace = 7;
+    goal = outFrom(H.d, mul(toward(H.d, me.dir), -1), 30); pace = t - H.struck < 3 ? FIGHT.flees : 7;
     // (out of a light it is up and off for a moment; and then, seen, it goes down into the ground where it lies, and is gone)
     if (!flees) {
-      H.sunk = clamp(H.sunk + (dt / (seen ? 5 : 1.2)) * (far > 40 || seen || t - H.since > 5 ? 1 : 0), 0, 1);
+      H.sunk = clamp(H.sunk + (dt / (seen && !H.hits ? 5 : 1.2)) * (far > 40 || seen || t - H.since > 5 ? 1 : 0), 0, 1);
       if (H.sunk >= 1) return isGone();
       if (seen) pace = 0;
     }
   } else if (H.how === 'lunges') {
-    blind = true; pace = clamp(yourPace + 1.6, 2.6, 7);
+    blind = true; pace = H.hits > 1 ? FIGHT.leaps : clamp(yourPace + 1.6, 2.6, 7);
     if (reel.eyes && far > 3.6) goal = pastTheEye();
     if (safe && far < 2.6) pace = yourPace * smooth(1.3, 2.6, far); // (in a light it does not touch you)
     if (far > STALK.holds * 1.5 || held || plays || (!H.deep && safe && far > STALK.holds)) {
@@ -41068,6 +42016,9 @@ function stalks(dt, prey) {
     if (inBeam(H.d)) return comesApart();
     if (far < STALK.has && !safe) return reaches();
     H.deep = litAt(H.d) > 0;
+  } else if (H.hits > 1 && !safe) [goal, pace] = charges(far);
+  else if (t < H.rounds && !safe) {
+    goal = outFrom(me.dir, veer(eyeWay(), me.dir, sideOfIt(eyeWay()) * 2.7), clamp(far, 6.8, 10)); pace = FIGHT.rounds[1];
   } else {
     if (safe) {
       // you are in a light: it waits at the edge of that, behind you, and goes after a while
@@ -41103,7 +42054,7 @@ function stalks(dt, prey) {
         pace = !H.shows && (!seen || yourPace > 1) ? 0 : gapTo(goal, H.d) < 1 ? yourPace : seen ? yourPace + 1.3 : STALK.quick;
       } else {
         // it lets you go by, or goes round you as you stand; and then near by it takes its time: a little quicker than you go
-        if (far < STALK.near) pace = Math.min(STALK.quick, yourPace + lerp(.6, 1.6, smooth(5, STALK.near, far)));
+        if (far < STALK.near) pace = Math.min(STALK.quick, yourPace + lerp(.6, 1.6, smooth(5, STALK.near, far)) * (H.hits ? 1.6 : 1));
         const before = dot(toward(me.dir, H.d), on) > -.45 && far > 3.5;
         if (before && yourPace > 1.5) pace = 0;
         else if (before) {
@@ -41120,7 +42071,7 @@ function stalks(dt, prey) {
     if (seen && !looks) pace = Math.min(pace, yourPace + 1.3);
     if (plays && far < 30) pace = 0;
   }
-  if (H.free && H.how === 'comes') {
+  if (H.free && H.how === 'comes' && H.hits < 2) {
     goal = me.dir; pace = far > 4.4 ? 3.8 : 0;
   }
   if (held || ui.chart || ui.journal || yonder.on || yonder.looks) pace = 0; // (nor does it come on somebody who reads, or swings, or looks at the stars)
@@ -41145,13 +42096,15 @@ function carriesItself(dt, down, raised) {
 }
 // It has got into a light that is not a signal's: for a moment one sees what it is, and it is off
 function flinches() {
-  turnsAway(30 + 25 * Math.random()); Object.assign(hunt, { lit: 1, fled: time, bold: 0 });
+  const H = hunt, his = glims.out.some(L => L.how !== 'flies' && gapTo(L.d, H.d) < SHUNS.glim), any = Math.random();
+  // (from a light that he has thrown not for so long)
+  turnsAway(!his ? 30 + 25 * any : H.hits ? 4 + 4 * any : 13 + 10 * any); Object.assign(H, { lit: 1, fled: time, bold: 0 });
 }
 const inBeam = d => planet.beacons.some(b => !b.dark && gapTo(norm(b.base), d) < 2.7);
 
 // what the others go by, and what is seen of it all
 function isTold(dt) {
-  const H = hunt, on = H.how === 'comes' || H.how === 'lunges' || H.how === 'goes',
+  const H = hunt, on = H.how === 'comes' || H.how === 'lunges' || H.how === 'goes' || H.how === 'struck',
     eases = (k, to, w) => {
       H[k] += (to - H[k]) * (1 - Math.exp(-dt * w));
       if (Math.abs(H[k] - to) < 1e-3) H[k] = to;
@@ -41185,10 +42138,200 @@ function isTold(dt) {
   if (own > best) {
     best = own; H.by = norm(sub(mul(me.dir, planet.R + me.h + .9), add(H.at, mul(H.d, 1.2)))); H.hue = [1, .74, .44];
   }
+  if (H.writ.length) H.hue = mix3(hex(planet.K.signal), [1, 1, 1], .3);
   eases('lit', best * smooth(.3, 2.2, H.v), 2.4);
   const E = eyeNow(), p = add(H.at, mul(H.d, .8)), r = sub(p, E.pos), z = Math.max(dot(r, E.fwd), .1), f = lens(), right = norm(cross(E.fwd, E.up));
   H.x = gl.drawingBufferWidth / 2 + (dot(r, right) / z) * f; H.y = gl.drawingBufferHeight / 2 - (dot(r, cross(right, E.fwd)) / z) * f;
   H.quiets = H.gaze + H.thin + H.gone > 0;
+}
+
+// ---- when a light strikes it
+//
+// It is where nothing is written, and a light that hits it writes on it. From where it was struck letters run over all of it, in the colour of
+// the signals, and one sees what it is; then they go out again but for those about that place, so that the next time it can be seen to come. It
+// cries out: that is all it has taken from the ear, given back for a breath. It is off into the dark at a leap, and before long it is there
+// again, from somewhere else. It still lies down when it is looked at, but not for long: then it is up, and round him. Struck twice, it does not
+// lie down at all, but comes, from side to side, and rises before the last leap. The third time there is nothing left of it that is not
+// written, and it comes apart (comesApart()). From close by one light counts for two.
+//
+// It sees one that comes from far off, and steps aside; and one that burns beside it drives it off, as a lamp does.
+const FIGHT = {
+  close: 4.6,                      // from how near one counts for two, m
+  minds: [9, 13.5],                // from how far off it never sees one coming, and always
+  aside: [3.3, 4.6],               // how far it steps aside then, m
+  steps: .4,                       // and in how many seconds
+  stands: .5,                      // how long it stands, struck, s
+  rests: [[6, 10], [4, 7]],        // how long it is gone after the first time, and after the second, s
+  from: [20, 32],                  // from how far off it comes then, m
+  flees: 11,                       // how fast it is off, m/s
+  lies: 1.7,                       // how long it lies still under his eyes when it has been struck once, s
+  rounds: [3.4, 8.6],              // and for how long it runs round him then, s, and how fast, m/s
+  charges: 8.2,                    // how fast it comes on when two thirds of it are written
+  rears: [7.4, .4],                // how near it is as it rises before the last leap, m, and for how long, s
+  leaps: 9.6,                      // and how fast that is
+  shows: 25,                       // how far off he can aim at it in the dark, m
+  runs: 13,                        // how fast the letters run over it, m/s
+  stays: [2.6, 1.6],               // how long all of it is to be read, and in how many seconds that goes again
+  wide: .98                        // how far round where it was struck they stay, m
+};
+HEEDS.hunter = {
+  first: true,
+  near(d, m, put) {
+    const H = hunt;
+    if (H.d && ['comes', 'lunges', 'struck', 'goes'].includes(H.how) && H.sunk < .5 && isNear(H.d, d, m)) put(H);
+  },
+  shows: H => !!H.sees && !H.free && H.far < (H.hits ? 1.6 : 1) * FIGHT.shows && (H.how === 'comes' || H.how === 'lunges'),
+  at: H => add(mul(H.d, planet.R + H.h + lerp(1.3, .5, H.low)), mul(H.f, .2)),
+  wide: H => lerp(1.05, .85, H.low),
+  struck(H, L) {
+    // (one that is off already is not written on, but it is seen to be hit)
+    const flees = H.how === 'struck' || H.how === 'goes';
+    if (flees) fallsBack(L);
+    else writesOn(L);
+    return !flees;
+  }
+};
+function writesOn(L) {
+  const H = hunt, r = cross(H.f, H.d), at = mul(H.d, planet.R + H.h), v = sub(L.p, at), l = len(v), ink = mix3(hex(planet.K.signal), [1, 1, 1], .3);
+  H.hits = Math.min(H.hits + (len(sub(L.from, at)) < FIGHT.close ? 2 : 1), 3);
+  // (where on it: the light has come so near, and it is on its skin that it writes)
+  H.writ.push({ x: dot(v, r) * .6, y: dot(v, H.d) / lerp(1, .4, H.low), z: dot(v, H.f) * .7, t: time });
+  if (H.writ.length > 3) H.writ.shift();
+  Object.assign(H, { how: 'struck', since: time, struck: time, leap: null, rears: 0, v: 0, free: false, gaze: Math.min(H.gaze, .3), hue: ink });
+  for (let i = 0; i < 46; i++) {
+    const out = norm(add(mul(v, 1 / (l || 1)), [1.6 * (anyGlim() - .5), 1.6 * (anyGlim() - .5), 1.6 * (anyGlim() - .5)]));
+    sheds(L.p, mul(out, 1.5 + 6 * anyGlim() ** 2), 1.5, ink);
+  }
+  glims.flash = { p: L.p, age: 0 }; buzz(.85, .5, 260); cries();
+}
+// Struck, it stands for a moment, its neck up, and one can read it; then it is off, or there is no more of it
+function isStruck(dt) {
+  const H = hunt, t = time - H.since;
+  H.lows = 0; H.low *= Math.exp(-dt * 16); H.up += (1 - H.up) * (1 - Math.exp(-dt * 13));
+  if (t >= 0 && t < FIGHT.stands) return;
+  if (H.hits > 2) return comesApart();
+  const [a, b] = FIGHT.rests[H.hits - 1];
+  turnsAway(anyOf_(a, b)); H.fled = time; H.bold = 0;
+  if (H.tonight) H.tonight.times = Math.max(H.tonight.times, 1);
+  leapsTo(anyOf_(3.6, 5.4), (anyGlim() < .5 ? 1 : -1) * anyOf_(1.9, 2.6), .42, 1.1);
+}
+// A leap to a place so many metres off, a radians to the side of the way to him, in so many seconds, and so high; where none is to be had, it stays
+function leapsTo(m, a, secs, high) {
+  const H = hunt, on = toward(H.d, me.dir);
+  for (const by of [a, -a, a * .7, -a * .7, Math.PI]) {
+    const to = outFrom(H.d, veer(on, H.d, by), m);
+    if (!treadable(to) || litAt(to) > .5) continue;
+    H.leap = { from: H.d, to, since: time, secs, high };
+    return true;
+  }
+  return false;
+}
+// One frame of it. Whether it is in one
+function isLeaping(dt) {
+  const H = hunt, J = H.leap;
+  if (!J) return false;
+  const u = clamp((time - J.since) / J.secs, 0, 1), was = H.d, d = norm(mix3(J.from, J.to, 1 - (1 - u) ** 1.7));
+  H.d = d; H.f = toward(d, add(d, H.how === 'goes' ? sub(J.to, J.from) : H.f)); H.h = stands_(d, H.f) + 4 * J.high * u * (1 - u);
+  H.v = Math.min(gapTo(was, d) / dt, 12); H.last = null; carriesItself(dt, 0, H.how === 'goes' ? 0 : .3);
+  if (u >= 1) H.leap = null;
+  return true;
+}
+// Whether it steps aside of a light that is on its way to it: of one from far off it does, unless it is at him already
+function stepsAside() {
+  const H = hunt;
+  if (H.how !== 'comes' || H.leap) return;
+  for (const L of glims.out) {
+    if (L.how !== 'flies' || L.minded) continue;
+    const to = sub(HEEDS.hunter.at(H), L.p), far = len(to), v = len(L.v) || 1;
+    if (far > .4 * v || dot(to, L.v) < .86 * far * v) continue;
+    L.minded = true;
+    if (anyGlim() > smooth(...FIGHT.minds, len(sub(L.from, mul(H.d, planet.R + H.h))))) continue;
+    // (to the side it is less in its way on)
+    const on = toward(H.d, me.dir), side = Math.sign(dot(cross(to, L.v), H.d)) || 1;
+    if (leapsTo(anyOf_(...FIGHT.aside), side * Math.sign(dot(cross(on, L.v), H.d) || 1) * 1.45, FIGHT.steps, .5)) L.to = null;
+  }
+}
+// Two thirds of it written it does not hide any more: it comes from side to side, rises before him, and leaps. [where to, how fast]; null as it does
+function charges(far) {
+  const H = hunt, t = time, [near, secs] = FIGHT.rears;
+  if (H.rears) {
+    H.up += (1 - H.up) * .3;
+    if (t - H.rears < secs && t >= H.rears) return [me.dir, 0];
+    Object.assign(H, { how: 'lunges', since: t, deep: false, rears: 0 });
+    return [me.dir, FIGHT.leaps];
+  }
+  if (far < near) {
+    H.rears = t;
+    return [me.dir, 0];
+  }
+  const to = toward(me.dir, H.d), aside = 3.6 * Math.sin((t - H.since) * 2.9) * smooth(5, 15, far) * H.side;
+  return [outFrom(outFrom(me.dir, to, Math.min(.5 * far, 6)), cross(to, me.dir), aside || .01), FIGHT.charges];
+}
+// Struck once, it does not lie there for long under his eyes: it is up, and round him, to where he does not look
+function goesRound_(held, far, dt) {
+  const H = hunt, t = time;
+  if (H.hits !== 1 || H.how !== 'comes') return;
+  H.under = held ? H.under + dt : Math.max(H.under - .5 * dt, 0);
+  if (H.under < FIGHT.lies || t < H.rounds || far > 24) return;
+  H.under = 0; H.rounds = t + FIGHT.rounds[0];
+  leapsTo(anyOf_(4, 5.5), H.side * 1.5, .5, .9);
+}
+// where it comes from when it has been struck: near, and not from before him
+const againFrom = () =>
+  spotFor(
+    Array.from({ length: 30 }, () => [anyOf_(1.3, Math.PI) * (Math.random() < .5 ? 1 : -1), anyOf_(...FIGHT.from)]),
+    d => openWay(d, me.dir)
+  ) || startsFrom();
+// where it is written on, for the picture: [from the eye, and how far round] three times over
+const writs = new Float32Array(12);
+function writTold(u) {
+  const H = hunt, on = H.how && H.at && H.writ.length ? H.writ.length : 0;
+  if (!on && !writs.some(v => v)) {
+    if (u.uWrit) gl.uniform4fv(u.uWrit, writs);
+    return;
+  }
+  writs.fill(0);
+  if (on) {
+    const r = cross(H.f, H.d), o = sub(H.at, cam.pos), [secs, goes] = FIGHT.stays;
+    H.writ.forEach((w, i) => {
+      const t = time - w.t, all = Math.min(FIGHT.runs * t, 6), wide = t < secs ? all : lerp(4.2, FIGHT.wide, smooth(0, goes, t - secs));
+      writs.set([...off3(o, r, w.x, H.d, w.y * lerp(1, .4, H.low) - 1.6 * H.sunk, H.f, w.z), H.hits > 2 ? all : wide], i * 4);
+    });
+  }
+  gl.uniform4fv(u.uWrit, writs);
+}
+// What it cries with: whatever calls by night and by day, all of it at once, let out for a breath and shut in again
+const CRIES = [['loon', .8, .5], ['bugle', .62, .3], ['crane', .7, .34], ['raven', .55, .3], ['thrush', .5, .22], ['calf', .5, .3], ['lark', .6, .16],
+  ['wave', 1.2, .2], ['wings', .8, .3], ['cricket', .7, .2], ['plover', .66, .22]];
+function cries() {
+  const H = hunt;
+  if (!canHear()) return;
+  const t = ac.currentTime, g = ac.createGain(), f = ac.createBiquadFilter(), air = !!planet.atmo, long = H.hits > 2 ? 1.5 : 1;
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(1.6, t + .05); g.gain.setValueAtTime(1.6, t + .55 * long);
+  g.gain.linearRampToValueAtTime(0, t + .95 * long);
+  f.type = 'lowpass'; f.Q.value = -3; f.frequency.setValueAtTime(air ? 900 : 260, t); f.frequency.exponentialRampToValueAtTime(air ? 7000 : 420, t + .25);
+  f.frequency.exponentialRampToValueAtTime(air ? 500 : 200, t + .95 * long);
+  f.connect(g).connect(air ? placed(H.at || cam.pos, .6) : master);
+  if (air) {
+    const s = ac.createGain();
+    s.gain.value = .5; g.connect(s).connect(echo);
+  }
+  CRIES.forEach(([name, rate, vol], i) => {
+    const at = t + .02 * i * anyGlim();
+    play(name, vol, { at, rate: rate * (.94 + .12 * anyGlim()), to: f });
+    if (i < 4) play(name, vol * .6, { at: at + .08, rate: rate * .5, to: f });
+  });
+  play('stomp', .3, { rate: 1.25, hz: 500, to: master });
+  // (and the notes of the signals, one more each time)
+  for (let i = 0; i < H.hits + 1; i++) felt(note(i) * 2, t + .1 + .1 * i, .03, .4 * Math.sin(i * 2.1));
+}
+// What is left of it when it has come apart: one of his lights is pale from then on, and burns twice as long
+function leavesOne(p) {
+  const G = glims, k = G.mine.length + G.due.length >= GLIM.most ? G.mine.findIndex(m => !m.pale) : -1;
+  if (morePale()) {
+    if (k >= 0) G.mine.splice(k, 1);
+    G.due.push([1.5, add(p, mul(norm(p), 1.5)), true]);
+  }
 }
 
 // ---- how it looks
@@ -41254,12 +42397,16 @@ function laysNought() {
   // (as it sinks it goes down where it lies, and it is no thinner than the picture can show)
   const o = add(v, mul(u, -1.6 * H.sunk)), thin = far * .0011, k = 1 - .4 * H.sunk, sway = STILL.matches ? 0 : 1,
     lost = smooth(.7, 1, H.gaze); // (lost: how far it is no longer darker than the rest)
-  const P = (a, ra, b, rb) => piece(a, Math.max(ra * k, thin), b, Math.max(rb * k, thin), H.by, 0, lost, H.lit, NOUGHT, u, -1e5);
+  const P = (a, ra, b, rb) => piece(a, Math.max(ra * k, thin), b, Math.max(rb * k, thin), H.by, 0, lost, Math.min(H.lit, .98), NOUGHT, u, -1e5);
   const lie = clamp((heightAt(outFrom(u, f, 1)) - heightAt(outFrom(u, f, -1))) / 2, -.8, .8), tilt = norm(add(f, mul(u, lie * (1 - .3 * low)))),
     stands = 1 - low;
   const at = (x, y, z) => [0, 1, 2].map(i => o[i] + r[i] * x + u[i] * y + tilt[i] * z);
   const [sh, rs] = bone(o, r, u, tilt, BULK[0], low, 0), [mid, rm] = bone(o, r, u, tilt, BULK[1], low, 0), [rump, rr] = bone(o, r, u, tilt, BULK[2], low, 0);
-  P(sh, rs, mid, rm); P(mid, rm, rump, rr);
+  // (fine: how much is to be seen of what shows only close by)
+  const fine = smooth(32, 19, far) * stands, flat_ = (a, ra, b, rb, way) =>
+    piece(a, Math.max(ra * k, thin), b, Math.max(rb * k, thin), H.by, 0, lost, Math.min(H.lit, .98), NOUGHT, u, -1e5, 0, way);
+  P(sh, rs, mid, rm * (1 - .13 * fine)); P(mid, rm * (1 - .13 * fine), rump, rr);
+  if (fine > .02) seenNear(at, P, flat_, r, fine);
   // (the blades of its shoulders, each up as the weight is on that side)
   for (const j of [1, -1]) {
     const y = 1.98 + .13 * j * Math.sin(H.ph * 6.2832) * smooth(0, 2, H.v);
@@ -41282,8 +42429,38 @@ function laysNought() {
     const hip = at(hx * (1 + .5 * low), lerp(hy, .4, low), hz), q = H.feet[i],
       foot = q ? mix3(sub(q.at, cam.pos), at(hx * 1.6, .1, hz * .8), low) : at(hx * 1.1, .05, hz),
       knee = joint(hip, foot, a, b, add(mul(tilt, way), mul(r, Math.sign(hx) * .25)));
+    if (fine > .02) return jointedLeg(P, hip, knee, foot, way, { r, u, f: tilt }, low, fine, q && q.to ? 1 : 0);
     P(hip, lerp(.15, .3, low), knee, lerp(.062, .2, low)); P(knee, lerp(.058, .2, low), foot, lerp(.042, .16, low));
   });
+}
+// What is to be seen of it only close by: the ridge of its back, the plates of its shoulders, its haunches, and how its chest hangs down between its legs.
+// (fine: how much of that there is; at, P, flat: laysNought()'s own)
+function seenNear(at, P, flat, r, fine) {
+  const H = hunt;
+  for (let i = 0; i < 9; i++) {
+    const z = .6 - .2 * i, y = lerp(2.14, 2.02, clamp(i / 3, 0, 1)) - .115 * Math.max(i - 3, 0) * .8;
+    P(at(0, y - .14, z), (.092 - .005 * i) * fine, at(.03 * Math.sin(i * 2.1), y + (.1 + .035 * (i & 1)) * fine, z - .17), .012 * fine);
+  }
+  for (const j of [1, -1]) {
+    const up = .13 * j * Math.sin(H.ph * 6.2832) * smooth(0, 2, H.v), side = mul(r, .62);
+    flat(at(.17 * j, 2.1 + up, .36), .1 * fine, at(.25 * j, 1.62 + .4 * up, .62), .2 * fine, side);
+    flat(at(.17 * j, 1.26, -.86), .22 * fine, at(.22 * j, .98, -1), .13 * fine, side);
+  }
+  P(at(0, 1.62, .42), .3 * fine, at(0, 1.4, .1), .2 * fine);
+}
+// One leg, from hip to foot: it tapers to the knee and again to the foot, with a knob where it bends, a fetlock, and a foot of three toes that stands on
+// the ground (lifted: that hangs)
+function jointedLeg(P, hip, knee, foot, way, { r, u, f }, low, fine, lifted) {
+  const slim = m => m * lerp(1, 2.6, low), thigh = mix3(hip, knee, .45), shin = norm(sub(foot, knee)), last = add(foot, add(mul(u, .2), mul(f, -.07 * way)));
+  P(hip, lerp(.15, .3, low), thigh, slim(lerp(.105, .088, fine))); P(thigh, slim(lerp(.105, .088, fine)), knee, slim(lerp(.062, .046, fine)));
+  P(knee, slim(.074) * fine, add(knee, mul(shin, .05)), slim(.06) * fine);
+  P(knee, slim(lerp(.058, .05, fine)), last, slim(lerp(.045, .026, fine))); P(last, slim(.043) * fine, last, slim(.04) * fine);
+  P(last, slim(lerp(.045, .029, fine)), foot, slim(lerp(.042, .05, fine)));
+  if (low > .4) return;
+  for (const j of [-1, 0, 1]) {
+    const toe = add(foot, add(mul(f, (.2 - .05 * Math.abs(j)) * fine), add(mul(r, .1 * j * fine), mul(u, lifted ? -.1 : -.03))));
+    P(foot, .036 * fine, toe, .011);
+  }
 }
 // where its feet are: one that is down stays where it is, and one that is up goes over to where it will be wanted
 function treadsOn(dt) {
@@ -41341,12 +42518,17 @@ function quiets(x, y) {
   }
   return k;
 }
+let bites_ = null;   // (BITES, as places in the atlas)
 // what the cell pass is told of it
 function noughtTold(u) {
   const H = hunt, on = H.how && H.at ? H.draws : 0, { cw, ch, across, down, ox, oy } = view;
   gl.uniform4f(u.uNought, ...(on ? H.at : [0, 0, 0]), on);
   gl.uniform4f(u.uStare, (H.x + ox) / cw, down - (H.y + oy) / ch, (H.gaze * H.gaze * 1.35 * across * cw) / ch, H.thin);
-  gl.uniform4f(u.uOut, H.gone, time % 3600, 0, 0);
+  const far = H.how && H.at ? len(sub(add(H.at, mul(H.d, .8)), cam.pos)) : 99, near = smooth(...NEAR_NOUGHT, far) * (1 - H.sunk) * (1 - smooth(.7, 1, H.gaze));
+  gl.uniform4f(u.uOut, H.gone, time % 3600, near, near * lerp(.28, .92, smooth(12, 4, far)));
+  if (near && u.uBites) {
+    gl.uniform1iv(u.uBites, bites_ || (bites_ = [...BITES].map(c => GLYPHS.indexOf(c)))); gl.uniform4iv(u.uTakes, H.says || (H.says = hasTaken()));
+  }
   if (on || fallen.of) gl.uniform3fv(u.uHue, on ? H.hue : fallen.hue);
   if (!on) return;
   gl.uniform4fv(u.uBare, H.bare); gl.uniform4iv(u.uTakes, H.says || (H.says = hasTaken()));
@@ -41435,8 +42617,9 @@ function comesApart() {
       spark: [null, 0, false, true]
     });
   }
-  Object.assign(H, { how: 'apart', since: time, lit: 1, hue: F.hue, low: 0 }); nights.gone = nights.gone.filter(s => s !== planet.seed);
-  nights.gone.push(planet.seed); keepsNights();
+  Object.assign(H, { how: 'apart', since: time, lit: 1, hue: F.hue, low: 0, leap: null }); nights.gone = nights.gone.filter(s => s !== planet.seed);
+  nights.gone.push(planet.seed); keepsNights(); leavesOne(H.at);
+  if (H.tonight) H.tonight.comes = false;
 }
 // (for a moment it stands in the light, and one sees it whole: nothing but letters)
 const APART = .5;
@@ -41523,7 +42706,7 @@ function noughtLetters(f) {
 const TAKEN = { out: 1.2, dark: [.75, 1.6], there: 2.2, bird: 3, alone: 4.8, grey: [2.9, 4.4], day: [4.8, 9], back: [3.8, 8.4], up: [4.6, 6.6], says: 9.5 },
   FIRST_GREY = -.1;
 function reaches() {
-  Object.assign(hunt, { how: 'has', since: time, woke: false, sang: false, sees: null, lit: 0 });
+  Object.assign(hunt, { how: 'has', since: time, woke: false, sang: false, sees: null, lit: 0, hits: 0, writ: [], leap: null, rears: 0, rounds: -9 });
   if (me.slide) me.slide = null;
   me.go = [0, 0, 0]; acts('cower', 2); hunter.near = 1;
 }
@@ -41651,7 +42834,9 @@ function stillStep(dt) {
     woke = has && H.woke,
     taken = has && !H.woke,
     alone = woke && t - H.since < TAKEN.alone;
-  goes('now', taken || alone ? 1.35 : woke ? 0 : smooth(.36, .82, near), taken || alone ? 5 : woke ? .42 : near > Q.now ? .9 : .5);
+  // (struck, it gives it all back for a breath)
+  const gives = t - H.struck < 1.3 && t >= H.struck;
+  goes('now', taken || alone ? 1.35 : woke || gives ? 0 : smooth(.36, .82, near), taken || alone ? 5 : gives ? 14 : woke ? .42 : near > Q.now ? .9 : .5);
   goes('steps', taken || woke ? 0 : smooth(.45, .85, near), taken ? 6 : 1);
   goes('wind', taken || (woke && t - H.since < TAKEN.bird + 2.5) ? 0 : 1 - smooth(.4, .74, near), taken ? 5 : woke ? .4 : .7);
   // the crickets, and whoever calls by night, and the piano
@@ -45945,6 +47130,7 @@ const TOUCHES = [
     ['land', 'and step out']],
   ['on foot', ['left', 'walk'],
     ['right', 'look'],
+    ['tap', 'throw a light there'],
     ['sit', 'keep still and one may come'],
     ['slide', 'at a run or on a slope'],
     ['jump', 'or leap, or lunge'],
@@ -45971,7 +47157,8 @@ const padHelp = () => [
     [named('b'), 'sit, and the day goes by'],
     [named('b'), 'slide, at a run or on a slope'],
     [named('x'), 'pet, ride, climb, board; by a light, call the ship'],
-    ['r1', 'take hold'],
+    ['r1', 'take hold, or throw a light'],
+    ['r1', 'held, and see where to'],
     ['r3', 'your own eyes, or from behind']],
   ['anywhere', ['start', 'menu'],
     ['select', 'chart of the planet'],
@@ -45989,6 +47176,7 @@ const KEYS = [
   ['on foot', ['mouse', 'look'],
     ['w a s d', 'walk'],
     ['shift', 'run'],
+    ['click', 'throw a light; held, see where to'],
     ['space', 'jump, and held in the air, glide'],
     ['c', 'sit, and the day goes by'],
     ['c', 'slide, at a run or on a slope'],
@@ -46121,6 +47309,7 @@ function journalLines() {
       ? p.beacons.slice(0, signals).map((b, k) => inWords(toldBy(k)))
       : facts(readAt).slice(0, Math.max(0, Math.min(signals, p.beacons.length - 1)));
   if (p.mark.got) said.push(p.mark.line);
+  if (nights.gone.includes(p.seed)) said.push('what hunted here is written down');
   return said;
 }
 // The journal's portrait of a world: a small globe of its land and sea, seen from over its first signal so there is
@@ -47898,7 +49087,7 @@ function frame(now) {
     playTune();
     fogOpens(real);
     felt_();
-    filmed(dt); watches(dt);
+    filmed(dt); watches(dt); glimStep(dt);
     seesFrom(1);
     drawScene();
     seesFrom(0);
