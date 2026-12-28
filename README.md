@@ -78,7 +78,8 @@ lights that are left, and if you touch nothing you see the two of you go.
 **Throw a light.** Up to five small lights go round the lantern at your hip. Click, and one flies to where you look; hold, and a line of
 marks shows where it will come down. A signal gives you all five, and beside a fire, a lamp or a beam they come back one after another.
 The world answers: old lamps catch, bells ring, pinwheels whirl, and a crystal hands the light on, note by note, across the whole field
-and back to you.
+and back to you. Your animal is off after one into the dark, and brings it back. Your giant walks to where it fell and waits for the
+next. Throw one to the people on a hill, and they catch it.
 
 **Walk by night.** Something is out there on which nothing is written. It goes after whoever walks in the dark, the marks on the ground lean
 toward it, and it keeps away from light. Your animal knows before you do. Run from it, stand in a light, or fight: a light that hits it
