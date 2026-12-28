@@ -37,6 +37,9 @@ its bow after you as you walk round it.
 
 ![the ship from behind and a little above, like a bird with one wing red and one white, leaning into a turn over the sea, the planet's ring rising out of the horizon](shots/ship.jpg)
 
+You see yourself from behind: a kite runner in a long, worn coat and a flyer's cap, the kite folded on your back like the wings of a
+moth, red, with one patch of blue. `V` looks out of your own eyes instead, on foot as in the ship.
+
 Nothing sits on the screen but the world. The key that does something where you are, such as `f land`,
 comes up for a moment and goes again; `esc` opens the menu, which also takes you back to the last light if you are ever stuck.
 Landing is one movement: the ship curves in to the light, and you step off its back as it settles, onto the land with
@@ -58,8 +61,13 @@ while: cranes, storks, pelicans, swans, on each kind of world its own. They know
 
 ![gliding under an orange kite at evening, golden pelicans close by on the right, the sun beside a planet's ring that stands up out of the horizon](shots/birds.jpg)
 
-Down some of the slopes runs a line of small lights. A glimmer goes down it now and then and shows how fast; slide it,
-and each light you go through flies apart in sparks and plays the next note of that world's own tune.
+Down some of the slopes runs a line of small lights. Slide it, and each light you go through flies apart in sparks and plays the next
+note of that world's own tune. Whoever hung them is still about: at the top stands somebody made of the same light, with a long pole
+to light them by, and goes down as soon as you do. Be at the last light first, and from then on you race your own best way down.
+`F` at the bottom takes you back to the top. `L` there makes a link with the way you went in it, and whoever opens it has you to catch.
+
+Every light you read hangs such a road in the air as well, from the top of its beam to the next one. Go up in the beam, open the kite
+and follow the lamps: the air over each is warm, and carries you.
 
 ![sliding on your back over evening snow past a street lamp and tall crystals, the planet's ring across the sky, then over an edge and down into a rift of glowing ice, small lamps leading the way](shots/slide.webp)
 
@@ -98,10 +106,20 @@ of a frozen world; the firs of an overgrown one, that glow at night; a meteor sh
 it stands over that signal; a moon that hides the sun; a ring; an aurora; a moon, each with what was measured
 of it. After those come the world's size, its day, its sea and its highest ground.
 
-You can ride. Sit down (`C`) near a herd and keep still until one of them comes over, and `F` climbs onto it. It
-goes the way you look while you hold `W` and keeps its pace and its line when you let go, so you can look about
-you; `shift` is a gallop, `space` a leap, `S` slows it down, and it swims. Wild ones you gallop past run along with
-you, and once you are off its back the one you rode comes along behind.
+Each of the lights gives you a note, too, on the keys `1` to `5`: a wooden flute with five holes. The first time it sings you a short
+song on them, and the world listens to songs. An animal comes at a gallop. Flowers open, birds go up, a village dances. It rains, or
+stops. The sun goes round to the evening, or to the morning. And the last one your giant knows, wherever it is. What the notes do
+where nothing grows, or where there is no air to rain in, is for you to find out.
+
+Walk up to a herd, not at a run: they lift their heads, one or two step back, and one stays. `F` lays a hand on it, and it answers, each
+kind in ways of its own. `F` again, and you swing up onto its back. It goes the way you look while you hold `W`, and keeps its pace and
+its line when you let go, so you can look about you; `shift` is a gallop, `space` a leap, `S` slows it down, and it swims. Wild ones you gallop
+past run along with you.
+
+The one you have ridden is yours from then on. It has a name, and something about it by which you know it: one white foot, a broken horn. It comes
+along wherever you go, grazes while you stand and lies down where you sit, and it knows more than you do. Where there is something you have
+not seen it stops, looks there, and looks round at you. On the next world it finds you by the first light you read. The small ones can be
+petted as well, hares and lizards, gulls, crabs. For a fox you have to sit still and wait.
 
 ![galloping over open land on an antlered animal, a herd running alongside with the low sun behind it, everything drawn in text characters](shots/ride.webp)
 
@@ -210,14 +228,15 @@ the part of an address that a browser never sends anywhere. A text too long for 
 | `C` | on foot, sit: the day goes by, and animals come to look at you; running or on a slope, slide |
 | `Q` `E` | roll |
 | `shift` | boost, run, gallop |
-| `F` | land by the nearest light the ship can go to, and step off; on foot, whatever you face: climb on an animal that has come to you, take hold, get down from a giant or up again, board the ship; by a light you have read, call it; on a surveyed world, lift off |
+| `F` | land by the nearest light the ship can go to, and step off; on foot, whatever you face: pet an animal, climb onto it, take hold, get down from a giant or up again, board the ship; by a light you have read, call it; on a surveyed world, lift off |
 | `tab` | chart of the planet: you in the middle, the way you face at the top |
 | `N` | next planet (press twice if you are partway through a survey) |
 | `T` | today's world: one planet a day, the same for everyone |
 | `J` | memory card: the worlds you have found something on; arrows choose, `enter` goes there, `G` meets a finished world's giant |
 | `P` | save the view as a text file |
 | `L` | copy a link to this place and moment |
-| `V` | fly the ship from behind, or look out of it; on a giant's back, see the two of you from outside |
+| `1` to `5` | the flute, a note for every light you have read |
+| `V` | out of your own eyes, or from behind; on a giant's back, see the two of you from outside |
 | `X` | show the render under the text |
 | `-` `=` | bigger or smaller characters |
 | `M` | sound |
