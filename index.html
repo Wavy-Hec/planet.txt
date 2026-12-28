@@ -15934,7 +15934,7 @@ function layBeast(b, B, part, far) {
   if (!fine) return;
   // ears, that turn now and then, go forward to what it hears and back when it is afraid; eyes, that give the lamp back in the dark, and
   // shut; a blaze on some; the mane
-  const flick = Math.max(Math.sin(t * .9 + b.ph * 3), 0) ** 24 * Math.sin(t * 22) * .12, dark = smooth(.05, -.12, dot(up, sunDir())),
+  const flick = Math.max(Math.sin(t * .9 + b.ph * 3), 0) ** 24 * Math.sin(t * 22) * .12, dark = smooth(-.04, -.2, dot(up, sunDir())),
     pricks = b.ears || 0, fw = Math.max(pricks, 0), bk = Math.max(-pricks, 0),
     blink = Math.max(b.lids || 0, Math.sin(t * .77 + b.ph * 7 + b.bold * 40) > .996 ? 1 : 0);
   for (const j of [-1, 1]) {
@@ -15953,10 +15953,13 @@ function layBeast(b, B, part, far) {
       const e3 = on2(.157 * j, .05 + .042 * (1 - blink), .162);
       P(e3, .043, e3, .043, coat);
       if (blink > .6) P(on2(.192 * j, .022, .112), .012, on2(.186 * j, .028, .214), .011, [.025, .016, .012]);
-    } else if (dark * seen > .2) P(e, .045, e, .045, [.9, 1, .55], 0, .5 * dark * seen * smooth(40, 6, far));
-    else {
+    } else {
       P(e, .038 * fine, e, .038 * fine, [.012, .01, .008]);
-      if (close && b.lit > .3) {
+      if (dark * seen > .2) {
+        // (near by the lamp is a point in the middle of it, and from far off all of it)
+        const off = smooth(2.6, 7.5, far), r1 = lerp(.0125, .045, off), c = mul(e, 1 - lerp(.032, .012, off) / len(e));
+        P(c, r1, c, r1, [.9, 1, .55], 0, lerp(.16, .5, off) * dark * seen * smooth(40, 6, far));
+      } else if (close && b.lit > .3) {
         const c = on2(.182 * j, .068, .178);
         P(c, .0095, c, .0095, [.8, .82, .85]);
       }

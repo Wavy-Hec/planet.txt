@@ -3,7 +3,7 @@
 A small planet you can fly down to, walk on and ride across. Everything on screen is text, and something is asleep under
 one of its hills.
 
-![a ship like a bird dives from orbit through the gap in a planet's ring, past its clouds, and levels out over the sea, everything drawn in text characters](shots/dive.webp)
+![a ship like a bird dives from orbit through the gap in a planet's ring, past its clouds, and levels out over the sea, everything drawn in text characters](shots/dive.avif)
 
 **[Play it](https://wavy-hec.github.io/planet.txt/)**, or download `index.html` and open it. That one file is the whole game: no
 dependencies, no build step, any browser with WebGL 2. The first start is the slow one, because the graphics card compiles
@@ -25,22 +25,22 @@ behind; `V` looks out of your own eyes.
 top stands somebody made of the same light, who goes down as soon as you do. Be at the last light first, and from then on you race
 your own best way. `L` at the bottom makes a link with your run in it: whoever opens it has you to catch.
 
-![sliding on your back over evening snow after somebody made of golden light, then over an edge and down into a rift of glowing ice, the planet's ring above it](shots/slide.webp)
+![sliding on your back over evening snow after somebody made of golden light, then over an edge and down into a rift of glowing ice, the planet's ring above it](shots/slide.avif)
 
 **Glide.** Hold `space` in the air and the kite opens. A light you have read lifts you 160 metres, and hangs a road of lamps in the
 air from there to the next one.
 
-![hanging under a red kite high over a small round planet, a golden rider and a string of lamps ahead](shots/road.webp)
+![hanging under a red kite high over a small round planet, a golden rider and a string of lamps ahead](shots/road.avif)
 
 Come down on the sea under it and your boots carry you over the water. Look up, and you leap.
 
-![running off a beach under a red kite, then over the sea at speed with a fan of spray in every turn, and a leap high over it with the planet's ring behind](shots/surf.webp)
+![running off a beach under a red kite, then over the sea at speed with a fan of spray in every turn, and a leap high over it with the planet's ring behind](shots/surf.avif)
 
 **Ride.** Walk up to a herd, not at a run. One of them stays. `F` lays a hand on it, `F` again and you are on its back. `shift` is a gallop,
 `space` a leap, and it swims. It is yours from then on: it has a name and a mark you know it by, comes along, sees what you miss, and finds you
 on the next world.
 
-![walking up to a tall antlered animal that bends its head down; then up onto its back and away at a gallop](shots/ride.webp)
+![walking up to a tall antlered animal that bends its head down; then up onto its back and away at a gallop](shots/ride.avif)
 
 | | |
 |---|---|
@@ -49,17 +49,17 @@ on the next world.
 **Play.** Every light gives you a note of a wooden flute, on the keys `1` to `5`, and sings you a short song on them. The world listens to
 songs. This one is `1 1 1`:
 
-![playing the flute on a meadow: rings of small letters run out over the grass, and a herd of antlered animals gallops up](shots/song.webp)
+![playing the flute on a meadow: rings of small letters run out over the grass, and a herd of antlered animals gallops up](shots/song.avif)
 
 What the others do, and what they do where nothing grows or there is no air, is for you to find out.
 
 **Go and look.** Nearly every world has one great thing on it that you can see from orbit. This one is a wave that froze as it broke:
 
-![a wave of blue ice forty metres high; sliding under its lip after somebody made of golden light, and on through a tube of ice toward the daylight at its end](shots/wave.webp)
+![a wave of blue ice forty metres high; sliding under its lip after somebody made of golden light, and on through a tube of ice toward the daylight at its end](shots/wave.avif)
 
 | | |
 |---|---|
-| ![an enormous old tree over a green valley, a root winding up round its trunk with small lights along it](shots/tree.jpg) | ![a hand of pale stone as large as a hill reaching out of a red desert](shots/hand.jpg) |
+| ![an enormous old tree over a green valley, a root winding up round its trunk with small lights along it](shots/tree.jpg) | ![a hand of pale stone as large as a hill, open to the sky, the planet's ring and a low sun behind its fingers](shots/hand.jpg) |
 | a tree with a road up its trunk | a hand to slide down |
 | ![mushrooms as tall as towers on a hill at night, their undersides glowing green](shots/caps.jpg) | ![a broken wheel standing half sunk in grey dust before the sun, small lights along the inside of its rim](shots/wheel.jpg) |
 | caps that throw you from one to the next | a wheel somebody left on the moon |
@@ -69,7 +69,7 @@ what you did is still done when you come back.
 
 **The third light is different.** If you would rather find out why, skip this picture.
 
-![a beast of blue ice and dark rock with a snowy hill on its back walks over a frozen world, its long tusks going by overhead, a small figure sitting on the hill](shots/carried.webp)
+![a beast of blue ice and dark rock with a snowy hill on its back walks over a frozen world, its long tusks going by overhead, a small figure sitting on the hill](shots/carried.avif)
 
 A giant gets up, with the hill still on its back and the light on the hill. Take hold of a leg (`F`) and climb. There are seven of them,
 one for each kind of world, and each is a different climb. Once you have read its light it is yours: it carries you to the
@@ -81,13 +81,15 @@ The world answers: old lamps catch, bells ring, pinwheels whirl, and a crystal h
 and back to you. Your animal is off after one into the dark, and brings it back. Your giant walks to where it fell and waits for the
 next. Throw one to the people on a hill, and they catch it.
 
+![on a beach at dusk he throws a small light; a tall antlered animal gallops after it, picks it up, comes back with its head lit, and lays it down before him](shots/fetch.avif)
+
 **Walk by night.** Something is out there on which nothing is written. It goes after whoever walks in the dark, the marks on the ground lean
 toward it, and it keeps away from light. Your animal knows before you do. Run from it, stand in a light, or fight: a light that hits it
 writes on it, and for a breath you see what it is. Then it is gone, and comes again from somewhere else, faster. Wait until it is near,
 for it steps aside of what comes from far. The third time it comes apart into everything it ever took. If it gets you, you wake by the
 last light you read, and nothing is lost. For whoever would rather look at the stars, the menu has calm nights.
 
-![by night in the snow, under northern lights: something black with thin legs charges, a small light flies at it, letters run over its body, and it bursts into hundreds of them, which fall like snow](shots/fight.webp)
+![by night in the snow, under northern lights: a small light hits something black with thin legs, and letters run over its body; it charges, leaps aside of the next light, rears up, is hit once more, and bursts into hundreds of letters, which fall like snow](shots/fight.avif)
 
 **Come back.** A world you have finished is not the same an hour later, or tomorrow, or in a week. And about one world in
 twenty-five is wrong from the start. You will know.
@@ -137,11 +139,11 @@ A planet comes from the seed in the address, so `?seed=dust` is the same place f
 
 | | |
 |---|---|
-| ![the sun low over a headland and the sea, the planet's ring standing in the sky beside it](shots/sunset.jpg) | ![the ship standing on a meadow among fir trees, its wings folded over its back](shots/lander.jpg) |
+| ![sitting on a headland beside a pole with two ribbons, a slender animal looking down at him, the planet's ring standing over the sea and the low sun](shots/sunset.jpg) | ![the ship standing on a meadow with its neck up, like a heron, firs in the mist behind it](shots/lander.jpg) |
 | `?seed=amber` | `?seed=coral` |
-| ![tall humped animals among rock spires in a desert](shots/desert.jpg) | ![green curtains of aurora over a frozen plain at night, crystals glowing under them](shots/aurora.jpg) |
+| ![tall humped animals among banded towers of rock in a desert, a beam of blue light behind them](shots/desert.jpg) | ![green curtains of aurora over the snow at night, crystals as high as towers under them, a shaggy animal beside him](shots/aurora.jpg) |
 | `?seed=dust` | `?seed=glacier` |
-| ![a banded giant planet rising behind volcanic spires, a lava river in front](shots/giant.jpg) | ![white animals with long swept horns on a violet moor, the moon over the hills](shots/herd.jpg) |
+| ![a banded giant planet over a plain of lava, black towers of rock before it](shots/giant.jpg) | ![white animals with long swept horns on a violet hill, the moon and a beam of yellow light behind them](shots/herd.jpg) |
 | `?seed=nova` | `?seed=tarn-7` |
 
 ## How it works
