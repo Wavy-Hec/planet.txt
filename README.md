@@ -75,6 +75,12 @@ A giant gets up, with the hill still on its back and the light on the hill. Take
 one for each kind of world, and each is a different climb. Once you have read its light it is yours: it carries you to the
 lights that are left, and if you touch nothing you see the two of you go.
 
+**Walk by night.** Something is out there on which nothing is written. It goes after whoever walks in the dark, the marks on the ground lean
+toward it, and it keeps away from light. Your animal knows before you do. If it gets you, you wake by the last light you read, and nothing
+is lost. For whoever would rather look at the stars, the menu has calm nights.
+
+![walking over snow with a lantern, northern lights ahead; to the right stands something with high shoulders and thin legs, like a hole in the text](shots/night.jpg)
+
 **Come back.** A world you have finished is not the same an hour later, or tomorrow, or in a week. And about one world in
 twenty-five is wrong from the start. You will know.
 
