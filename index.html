@@ -7637,6 +7637,7 @@ function walk(dt) {
   if (amount > .15 && going > 1.5) learns(held('shift') && going > 6 ? 12 : 4);
   // (a step or a jump stands you up)
   if (m.seated && (amount > .15 || held(' '))) m.seated = false;
+  if (runner.act === 'wake' && (amount > .15 || held(' '))) acts('');   // (and whoever sets off is up)
   m.sit = clamp(m.sit + (m.seated ? dt / SIT_DOWN : -dt / SIT_UP), 0, 1);
   let stride = 0;
   if (going) {
@@ -10163,6 +10164,7 @@ function press(k) {
   }
   if (k === 'l' && mode !== 'loading') share();   // (in orbit too, where it is the world's own link)
   if (mode !== 'fly' && mode !== 'walk') return;
+  if ((k === 'f' || k === 'c') && runner.act === 'wake') acts('');
   // (sitting, f stands you up and then does what it does on foot)
   if (k === 'f') {
     if (goesAgain()) return startsAgain(goesAgain());
@@ -10194,8 +10196,9 @@ addEventListener('keydown', e => {
   // the others, from which the browser lets no sound start (it would be held until the next key or click)
   if (mode !== 'title' && !/^(Escape|Shift|CapsLock|NumLock|AltGraph|Fn)$/.test(e.key)) startAudio();
   if (e.key === 'Escape') mouse.esc = true;
-  if (!e.repeat || menu.open || ui.journal && e.key.startsWith('Arrow')) press(typedOf(e));
+  if (!e.repeat || menu.open && /^(arrow|tab$|[wasd]$)/.test(typedOf(e)) || ui.journal && e.key.startsWith('Arrow')) press(typedOf(e));   // (held, a key goes on stepping and turning, and does nothing else twice)
   if (e.key !== 'Escape' && !touched && playing()) grabMouse();
+  if (e.key === '/' || e.key === "'") e.preventDefault();   // (or a browser opens its own search over the page)
   if (menu.open || ui.journal) { if (e.key.startsWith('Arrow') || e.key === 'Tab' || e.key === ' ') e.preventDefault(); return; }
   const k = keyOf(e);
   keys.add(k);
@@ -10824,6 +10827,8 @@ function movesOn(B, s) {
   if (root) {
     rebased(B, root); B.changed = true; B.quick = HASTE[s.how === 'foot' ? was : s.how] || 17;
   }
+  if (B.act && s.act !== B.act) { B.changed = true; B.quick = 11; }   // (what he was at, left off, runs out as softly)
+  B.act = s.act;
   if (s.how !== was || anew) {
     B.since = s.t - (anew ? 9 : 0); B.how = s.how;
   }
@@ -12529,7 +12534,8 @@ function herdStep(H, dt, fears) {
       // someone is sitting there: the boldest come right up, in front of where they look, and the others graze nearer
       const k = b.kid ? 2 + i : ranks.indexOf(b), stop = B.long + B.neck * .9 + (k < 2 ? 1.5 + 1.6 * k : 5 + 1.6 * k);
       const at = a => outFrom(me.dir, veer(me.fwd, me.dir, (k & 1 ? 1 : -1) * (.2 + .16 * k + a)), stop), spot = at([0, .5, 1, -1, 1.7, -1.7, 2.6].find(a => walkable(at(a))) || 0), far = gapTo(b.d, spot);
-      if (far > .9 && gapTo(b.d, me.dir) > 2.6 || far > 6) { way = toward(b.d, spot); pace = far > 11 ? 3.4 : 1.5; neck = .55; }
+      // (one that is by him already, in reach of his hand, stays there)
+      if (besideIt(b)[2] > PET.reach && (far > .9 && gapTo(b.d, me.dir) > 2.6 || far > 6)) { way = toward(b.d, spot); pace = far > 11 ? 3.4 : 1.5; neck = .55; }
       else if (k < 3 || Math.sin(t * .4 + i * 2) > .2) { b.look = me.dir; neck = k < 2 ? .27 + .1 * Math.sin(t * .6 + i * 2) : .85; b.sniffs = k < 2; }
       // (one that has looked you over for a while trusts you from then on)
       if (b.sniffs && far < 1.6) { b.trust = (b.trust || 0) + dt; if (b.trust > RIDE.trust && !b.friend) { b.friend = true; H.call = t; } }
@@ -15405,7 +15411,9 @@ function dismount(h = 0) {
     first = dot(cam.fwd, side) < 0 ? -1 : 1; // (to the side he looks to)
   // (not in the middle of the sea)
   const dry = [first, -first, 2 * first, -2 * first].map(s => outFrom(b.d, side, 1.5 * s)).filter(d => !deep(d)),
-    to = dry.find(d => !housed(d, .3)) || dry[0]; // (nor into a hut)
+    // (nor up on a rock or into a fir or a hut or the ship: beside it, or else behind or before it, or where it stands)
+    stands = d => !deep(d) && !UPRIGHT.has(matAt(d)) && matAt(d) !== LAVA && Math.abs(floorAt(d) - me.h - .1) < 1.6 && !housed(d, .3) && !stoodThere(d).some(([at, r]) => gapTo(at, d) < r),
+    to = dry.find(stands) || [outFrom(b.d, b.f, -2), outFrom(b.d, b.f, 2)].find(stands) || (deep(b.d) ? dry[0] : b.d);
   if (!to) return;
   me.mount = null; me.wide = 0; me.from = cam.pos; me.since = time; b.look = null; b.leans = 0; me.dir = to;
   me.go = mul(b.f, clamp(b.v, 0, 7)); me.h = Math.max(me.h + h, floorAt(me.dir)); me.vr = h ? 3 : 0;
@@ -15527,11 +15535,10 @@ function opensTo(b, B, way, step, h, flies = false, woods = false) {
   const l = B.long * b.size * (me.mount === b ? 1 : .3), sign = Math.sign(step) || 1, d = b.d, at = outFrom(d, way, step),
     nose = outFrom(d, way, step + sign * l);
   const built = q => {
-    for (const list of [town.solid, yonder.solid])
-      for (const [o, r] of list) {
-        const far = gapTo(o, q);
-        if (far < r + .6 && far < gapTo(o, d)) return true;
-      }
+    for (const [o, r] of stoodThere(d)) {
+      const far = gapTo(o, q);
+      if (far < r + .6 && far < gapTo(o, d)) return true;
+    }
     return false;
   };
   if (built(at) || built(nose) || (!fordable(at, h) && !flies && fordable(d, h))) return false;
@@ -15543,6 +15550,17 @@ function opensTo(b, B, way, step, h, flies = false, woods = false) {
       if (far < t.r * 1.2 + .8 && far < gapTo(q, d)) return false;
     }
   return true;
+}
+// What has been put up or left standing about d, that he does not walk through on foot either (walk()): [where, how far to keep off]
+function stoodThere(d) {
+  const out = [...town.solid, ...yonder.solid];
+  for (const f of planet.finds)
+    if (f.what !== 'stones') out.push([norm(f.pos), f.what === 'wreck' ? 2.1 : 1.1]);
+    else for (let i = 0; i < f.n; i++) if (i !== f.skip) out.push([norm(stoneAt(f, i)), .8]);
+  if (ship.parked || ship.aloft) out.push([norm(ship.pos), 1.9]);
+  if (ship.parked && craft.how === 'stands') out.push([norm(add(craft.pos, mul(craft.z, -2.85))), 1.1]);
+  if (planet.old) for (const [p, r] of oldSolid(mul(d, planet.R + heightAt(d)))) out.push([norm(p), r]);
+  return out;
 }
 // The way it takes, asked to go that way: it sees what is before it in time, and goes round
 function clearWay(b, B, want, h) {
@@ -16082,7 +16100,7 @@ function letsNear(b, H) {
     // (and any other that he keeps after for a while, and looks at)
     const after_ = H.beasts.filter(o => !o.kid && gapTo(o.d, me.dir) < 11 && Math.abs(bearing(mul(o.d, planet.R + me.h + 1))) < .35)
       .sort((p, q) => gapTo(p.d, me.dir) - gapTo(q.d, me.dir))[0];
-    if (!after_ || after_ !== M.after || pace > 6.3) { M.after = after_; M.since = t; } else if (t - M.since > 1.6) M.host = after_;
+    if (!after_ || after_ !== M.after || pace > 6.3) { M.after = after_; M.since = t; } else if (t - M.since > 1.6 && !(M.host && besideIt(M.host)[2] < PET.reach)) M.host = after_;
   }
   const [, , gap] = besideIt(b), before = Math.abs(bearing(mul(b.d, planet.R + me.h + 1))) < 1.2, sees = far < 18 || Math.sin(t * .4 + b.bold * 40) > -.3;
   if (sees) b.look = me.dir;
@@ -21092,7 +21110,7 @@ function ends(f) {
   Object.assign(r, { over: time, ended: f, gap: null });
   const yours_ = by > 0 ? `your best by ${off}` : `${off} off your best`;
   const others = `${off} ${by > 0 ? 'ahead of' : 'behind'} ${who ? 'whoever sent it' : 'whoever hung them'}`;
-  say(`${mine.toFixed(1)} s, ${who === 1 ? yours_ : others}${who === 2 && by > 0 && !touched ? '. l sends yours back' : ''}`, 7);
+  say(`${mine.toFixed(1)} s, ${who === 1 ? yours_ : others}${who === 2 && by > 0 && !touched && !pad_.on ? '. l sends yours back' : ''}`, 7);
 }
 // how it stands, in two words, for a moment
 function saysGap(cols, bar) {
@@ -21102,7 +21120,9 @@ function saysGap(cols, bar) {
   put((cols - s.length) / 2, Math.round(bar * .28), s, g.by > 0 ? 11 : 10);
 }
 // f, when you have just been down: back to its head, with all the lights lit. (For a road, to the foot of the light it begins at)
-const goesAgain = () => (mode === 'walk' && race.ended && time - race.over < CHASE.again && !me.hang && !me.mount ? race.ended : null);
+const goesAgain = () => (mode === 'walk' && race.ended && time - race.over < CHASE.again && !me.hang && !me.mount && (me.slide || !facesElse()) ? race.ended : null);
+// (whether something else stands before him that f is for: another animal than his own, that is always by; a thing to use; the ship)
+const facesElse = () => { const q = pettable(), b = ridable(); return !!(q && (Array.isArray(q) ? q[1] : q) !== pal.b || b && b !== pal.b || yonderDoes() || beside()); };
 function relights(f) {
   f.count = f.n = 0; f.whole = 0;
   for (const l of f.lights) if (l.out) { l.out = false; l.since = time; }
@@ -24952,7 +24972,11 @@ function eyeAtScope(dt) {
   if (!L) return;
   const q = L.q, m = me;
   // (a step, a jump or the ship coming takes you away from it)
-  if (mode !== 'walk' || m.hang || m.mount || len(m.go) > .3 || held(' ') || m.vr > .5 || gapTo(m.dir, q.d) > 4) return looksUp();
+  if (mode !== 'walk' || m.hang || m.mount || len(m.go) > .3 || held(' ') || m.vr > .5 || gapTo(m.dir, q.d) > 4) {
+    // (the eye comes down from the tube, as it does by f: walk() has had it in your head already)
+    if (mode === 'walk' && !m.hang && !m.mount && gapTo(m.dir, q.d) <= 4) { cam.pos = add(mul(q.d, planet.R + q.h + SCOPE.high), mul(L.way, -.52)); cam.fwd = L.way; }
+    return looksUp();
+  }
   m.dir = L.at; m.h = floorAt(m.dir); m.go = [0, 0, 0];
   // it turns as a heavy thing on a good bearing does, and the slower the closer it brings things
   const right = norm(cross(L.way, q.d)), up = cross(right, L.way), push = [look.x * SENS + (held('arrowright') - held('arrowleft')) * dt * 1.6, -look.y * SENS + (held('arrowup') - held('arrowdown')) * dt * 1.2];
@@ -29319,11 +29343,14 @@ function soundTick() {
 const pipe = { n: 0, of: {}, hands: [], world: null, read: 0, held: [], key: -1, since: -9, last: -9, rung: 0, fresh: [], out: false, line: [], sky: null,
   air: '' };
 const PIPED = 'planet.txt/flute', FLUTE_REST = 2.4;   // (how long he waits, his fingers off it, before he puts it away, s)
-try {
-  const q = JSON.parse(localStorage.getItem(PIPED) || '{}');
-  if (q.n > 0) pipe.n = clamp(Math.floor(q.n), 0, 5);
-  for (const [seed, o] of Object.entries(q.of || {})) if (typeof o === 'string' && /^[0-4]{1,5}$/.test(o) && new Set(o).size === o.length) pipe.of[seed] = o;
-} catch (e) { /* no storage, or nothing sensible in it */ }
+function readsPipe() {
+  try {
+    const q = JSON.parse(localStorage.getItem(PIPED) || '{}');
+    if (q.n > 0) pipe.n = Math.max(pipe.n, clamp(Math.floor(q.n), 0, 5));
+    for (const [seed, o] of Object.entries(q.of || {})) if (typeof o === 'string' && /^[0-4]{1,5}$/.test(o) && new Set(o).size === o.length) pipe.of[seed] = o;
+  } catch (e) { /* no storage, or nothing sensible in it */ }
+}
+readsPipe();
 function keepsPipe() {
   const P = pipe;
   // (the last few dozen worlds are enough: on one that is forgotten the keys are laid as they would be for the first time)
@@ -29354,6 +29381,7 @@ function takesUp() {
 }
 // A light has been read. Returns the number of the song it teaches: a new one, or the one of its own key again
 function learnsNote(i) {
+  readsPipe();   // (another tab may have learned since)
   const P = pipe, n = P.n, more = n < 5 && n < planet.beacons.length;
   if (signals === 1) {
     // (the first of a world: what he brought with him goes on the keys before it, or after it if he has them all)
@@ -30791,6 +30819,7 @@ function stopsMade() {
   });
   on('touchend', lifted); on('touchcancel', lifted);
 }
+const lifted_ = () => (opts.line ? 20 : 0);   // (over the status line, where there is one)
 // whether the five places are there now, in the place of the other buttons
 const stopsOpen = () => touched && stops.open && signals > 0 && mayPlay();
 function stopsDrawn() {
@@ -30801,8 +30830,8 @@ function stopsDrawn() {
   shows(S.key, has && (open || mayPlay()), 'block'); shows(S.box, open, 'flex');
   if (!open && S.thumbs.size) { S.thumbs.clear(); silent(); }
   if (S.key.style.display === 'none') return;
-  if (S.wide !== innerWidth || S.was !== open) {
-    S.wide = innerWidth; S.was = open; S.key.style.bottom = open ? '92px' : '44px';
+  if (S.wide !== innerWidth || S.was !== open || S.line !== opts.line) {
+    S.wide = innerWidth; S.was = open; S.line = opts.line; S.key.style.bottom = `${(open ? 92 : 44) + lifted_()}px`; S.box.style.bottom = `${12 + lifted_()}px`;
     const lies = innerWidth > 560;
     S.box.style.justifyContent = lies ? 'flex-start' : 'center'; S.box.style.padding = lies ? '0 16px' : '0'; S.box.style.gap = lies ? '10px' : '4px';
     S.all[3].style.marginLeft = lies ? 'auto' : '';
@@ -32260,7 +32289,7 @@ const KEYS = [
   ['anywhere', ['esc', 'menu'],
     ['tab', 'chart of the planet'],
     ['j', 'memory card'],
-    ['n', 'next planet'],
+    ['n', 'another world'],
     ['t', "today's world"],
     ['m', 'sound']],
   ['', ['p', 'save the view as a text file'],
@@ -32409,7 +32438,7 @@ function drawText() {
 
   // One status line along the bottom, the way an editor does it. It holds still: each part has a place as wide as the
   // most it shows in play, a number set to the right of its own, so nothing on the line moves as it gains a digit.
-  if (menu.open) return drawMenu(cols, bar);
+  if (menu.open) { pad.style.visibility = 'hidden'; stopsDrawn(); return drawMenu(cols, bar); }   // (nothing to press under it that is not seen)
   if (!opts.line) return drawOver(cols, bar);
   put(0, bar, ' '.repeat(tgrid.cols), 3);
   put(0, bar + 1, ' '.repeat(tgrid.cols), 3);
@@ -32417,9 +32446,9 @@ function drawText() {
   put(0, bar, tag, 4);
   // After the world's name, the one key that does something here and now, or what the ship is doing by itself. (With
   // touch the button that does it says so.)
-  const does = fDoes(), hint = !playing ? '' : !touched && document.pointerLockElement !== canvas ? 'click to steer'
+  const does = fDoes(), hint = !playing ? '' : !touched && !pad_.on && document.pointerLockElement !== canvas ? 'click to steer'
              : ship.lands && mode === 'fly' ? 'setting down' : ship.leaving && mode === 'fly' ? 'lifting off' : ship.coming && mode === 'walk' ? 'ship coming'
-             : touched ? '' : (!does || does === 'call ship') && firstTime() ? `${first.key} ${first.word}` : does ? `f ${does}` : ship.guide && mode === 'fly' ? (ship.guide.lands ? 'landing' : 'going down') : '';
+             : touched ? '' : (!does || does === 'call ship') && firstTime() ? `${first.key} ${first.word}` : does ? `${pad_.on ? named('x') : 'f'} ${does}` : ship.guide && mode === 'fly' ? (ship.guide.lands ? 'landing' : 'going down') : '';
   // [text, side, importance, style]: on a narrow screen the least important parts are left out
   let parts = [[ui.note, 0, 9]];
   if (mode !== 'loading') {
@@ -32428,7 +32457,7 @@ function drawText() {
     if (!playing) {
       if (signals) parts.push([surveyed() ? 'surveyed' : `${signals} of ${p.beacons.length} read`, 0, 4]);
       // (what there is to do is in the accent: go down to the world, or on to another once this one is surveyed)
-      parts.push(...(touched ? [['tap to descend', 1, 9, 7]] : [['click to descend', 1, 9, surveyed() ? 6 : 7], ['n next planet', 1, 3, surveyed() ? 7 : 6], [p.seed === today() ? "today's world" : "t today's world", 1, 1], ['? keys', 1, 2]]));
+      parts.push(...(touched ? [['tap to descend', 1, 9, 7]] : [['click to descend', 1, 9, surveyed() ? 6 : 7], ['n another world', 1, 3, surveyed() ? 7 : 6], [p.seed === today() ? "today's world" : "t today's world", 1, 1], ['? keys', 1, 2]]));
     }
     else {
       if (mode === 'fly') parts.push([`alt ${String(Math.round(alt)).padStart(4)} m`, 1, 4], [`${String(Math.round(speed)).padStart(3)} m/s`, 1, 3]);
@@ -32470,7 +32499,7 @@ function drawOver(cols, bar) {
   }
   if (!opts.line && mode === 'title' && !ui.journal && yard.open > .6) drawTitle(cols, Math.min(low0, ui.padRow - 2));
   if (!(playing && songLine(cols, Math.min(low0, ui.padRow - 2))) && !opts.line && playing) drawPrompt(cols - 2 * craftWide(cols, 20), Math.min(low0, ui.padRow - 2));
-  if (ui.chart && playing) drawChart(cols, bar);
+  if (ui.chart && playing) drawChart(cols, stopsOpen() ? Math.floor((innerHeight - 78 - lifted_()) * gl.drawingBufferWidth / innerWidth / tgrid.ch) : bar);   // (all of it over the flute's places)
   if (ui.journal && mode !== 'loading') drawCard(cols, bar);
   // The touch buttons: a pane of smoked glass with the label in it, drawn over the place each one is,
   // in the accent while it is held
@@ -32494,7 +32523,7 @@ function drawOver(cols, bar) {
   if (ui.held && time >= ui.until) say(ui.held.msg, ui.held.left);
   if (time < ui.until) {
     // (in flight the ship is in the middle, low down: what is said goes over it, against the sky)
-    const over = mode === 'fly' && craft.how === 'flies' && !ui.chart, lines = wrap(ui.msg, cols - 4), off = over ? 0 : craftWide(cols, Math.max(...lines.map(l => l.length)) + 2), low = over ? Math.round(bar * .14) + lines.length - 1 : opts.line ? Math.min(bar - 2, ui.padRow - 1) : Math.min(low0 - 3, ui.padRow - 4);
+    const over = mode === 'fly' && craft.how === 'flies' && !ui.chart, lines = wrap(ui.msg, cols - 4), off = over ? 0 : craftWide(cols, Math.max(...lines.map(l => l.length)) + 2), low = over ? Math.round(bar * .14) + lines.length - 1 : opts.line ? Math.min(bar - 2, ui.padRow - (stopsOpen() ? 5 : 1)) : Math.min(low0 - 3, ui.padRow - 4);
     tape.hush = [low - lines.length + .4, low + 1.8];
     lines.forEach((l, i) => {
       const y = low - lines.length + 1 + i;
