@@ -53,6 +53,14 @@ songs. This one is `1 1 1`:
 
 What the others do, and what they do where nothing grows or there is no air, is for you to find out.
 
+**Catch a sound.** Hold `R` and point the microphone at what you hear: a bird, a brook, the herd, the ice. Three seconds, and it is on
+tape. Press `R` and the machine stands in the grass and plays it, and whoever knows that sound comes. Birds settle round it and sing
+back, the herd looks for the one who called, a growl empties the valley, and by night something may come and take the sound off the
+tape. Every sound out there was recorded somewhere on Earth, and the label of the tape says where. `L`, while it plays, copies a link:
+whoever opens it finds your machine standing there, playing what you played.
+
+![a small tape machine with two reels stands in the grass and plays, and eight birds have settled round it](shots/tape.jpg)
+
 **Go and look.** Nearly every world has one great thing on it that you can see from orbit. This one is a wave that froze as it broke:
 
 ![a wave of blue ice forty metres high; sliding under its lip after somebody made of golden light, and on through a tube of ice toward the daylight at its end](shots/wave.avif)
@@ -123,6 +131,7 @@ on. They sit behind the `#`, the part of an address that a browser never sends t
 | `shift` | run, gallop, boost |
 | `C` | sit down, and the day goes by; on a slope, slide |
 | `1` to `5` | the flute, a note for every light you have read |
+| `R` | hold it to catch a sound; press it, and the tape plays, or comes back to you |
 | `tab` | chart |
 | `J` | memory card: every world you have been to |
 | `N` `T` | another world; today's world, the same for everyone |

@@ -2027,6 +2027,82 @@ void main() {
   gl_Position = vec4(p, 0., 1.);
 }`;
 
+// ---- what the fog of the quiet world does to a ray from an eye in it
+//
+// As texts of their own, for SCENE has them, and so has whatever else is drawn over the scene (throughAir()): it all stands in one fog.
+// The light there is down in it: grey, from everywhere, as much as there is day over it; next to nothing by night
+const DIM = `vec3 dim(vec3 d) { float day = smoothstep(-.32, .3, dot(d, uSun)); return vec3(.94, .97, .95) * (.40 * day * day + .0035); }`;
+// thick: how thick it lies along the ray, against the mean, from three looks into it, and thicker low down. inMurk: the light it adds; end: how
+// much of the ray goes through it, tEnd: how far that goes; T: what comes through it of what lies there
+const CLEARING = 8;   // how far off it begins, m
+const MURKY = `float thick(vec3 ro, vec3 rd) {
+  float sum = 0.;
+  for (int i = 0; i < 3; i++) {
+    vec3 p = ro + rd * (i == 0 ? 5. : i == 1 ? 13. : 25.), q = p * .052 + vec3(uTime * .021, uTime * .004, uTime * .014);
+    sum += (.62 * n3(q) + .38 * n3(q * 2.8 + 5.)) * (i == 0 ? .3 : i == 1 ? .4 : .3);
+  }
+  return mix(.5, 1.6, smoothstep(.34, .68, sum)) * (1. + .5 * exp(-max(length(ro) - uR, 0.) / 6.));
+}
+// how much light a small lamp l off (from the eye) with nothing before it but fog gives the ray as far as t
+float airlight(vec3 l, vec3 rd, float t) {
+  float b = dot(l, rd), h = sqrt(max(dot(l, l) - b * b, 0.) + .05);
+  return (atan((t - b) / h) + atan(b / h)) / h;
+}
+vec3 inMurk(vec3 ro, vec3 rd, float end, float tEnd, float thickness, out float T) {
+  float under = uR + uMurk.z - length(ro), take = uMurk.y * uMurk.x;
+  vec3 up = normalize(ro);
+  // (it begins some metres off: whoever stands in fog stands in clear air)
+  T = exp(-take * thickness * (end - ${CLEARING}. * (1. - exp(-end / ${CLEARING}.))));
+  // the day in it: a little lighter where the sun would be, and overhead, and more so close under its top
+  float toSun = dot(rd, uSun) * .5 + .5, day = smoothstep(-.32, .3, dot(up, uSun));
+  vec3 L = dim(up) * (.72 + .22 * dot(rd, up) + .42 * toSun * toSun * toSun * day) * mix(.82, 1.16, clamp(1.5 - thickness, 0., 1.))
+    * (1. + 1.6 * exp(-under / 7.) * day);
+  L *= 1. - T;
+  float reach = min(end, 70.);
+  // your own lamp shows you the fog
+  L += vec3(1., .96, .84) * .055 * uOwn * (1. - day) * (1. - exp(-end * .3));
+  for (int i = 0; i < 6; i++) {
+    if (uPost[i].w <= 0.) continue;
+    vec3 l = uPost[i].xyz - ro;
+    L += vec3(1.5, 1.05, .5) * uPost[i].w * .085 * airlight(l, rd, reach) * exp(-length(l) * take * .42);
+  }
+  // the light that looks for you: the way through it, about where the ray passes nearest the middle of it
+  if (uSeek.w > 0.) {
+    vec3 w = ro - uSeek.xyz;
+    float b = dot(rd, uSeekD.xyz), e = dot(uSeekD.xyz, w), den = max(1. - b * b, .015), far = min(tEnd, 150.), t0 = (b * e - dot(rd, w)) / den,
+      t = clamp(t0, 0., far);
+    vec3 v = w + rd * t;
+    float along = dot(v, uSeekD.xyz), wide = 1. + max(along, 0.) * uSeekD.w, off = length(v - uSeekD.xyz * along) / wide;
+    if (along > 0. && off < 1.25) {
+      vec3 p = ro + rd * t;
+      float lane = .55 + .9 * n3(p * .16 + vec3(uTime * .11, 0., uTime * .07)), chord = min(wide * 1.6 / sqrt(den), 30.) * smoothstep(1.2, .35, off)
+        * (.5 + .5 * smoothstep(-7., 7., t0) * smoothstep(-7., 7., far - t0));
+      L += uSeekC * uSeek.w * chord * lane * .034 * exp(-t * take * .22);
+    }
+    // and the lamp itself, turned this way
+    vec3 l = -w;
+    float turned = smoothstep(.2, 1., dot(normalize(w), uSeekD.xyz));
+    L += uSeekC * uSeek.w * (.12 + 5. * turned * turned) * airlight(l, rd, min(tEnd, 200.)) * .3 * exp(-length(l) * take * .2);
+  }
+  // a call is a breath of the signal's colour from that side
+  for (int i = 0; i < 2; i++) if (uCall[i].w > 0.) { float a = max(dot(rd, uCall[i].xyz), 0.);
+    L += uBeaconCol * uCall[i].w * (a * a * a * .1 + pow(a, 14.) * .3) * (1. - T); }
+  return L;
+}`;
+// What is drawn over the scene, through the air: its colour, as the screen has it, and how much of it covers what is behind. In the fog that is all
+// of it, with the light the fog itself holds as far as there; as if it were only thinner, one would see through every wall whatever stands behind it
+const THROUGH_AIR = `uniform vec4 uMurk, uSeek, uSeekD, uPost[6], uCall[2];
+uniform vec3 uSeekC, uBeaconCol;
+uniform float uOwn, uR, uTime;
+${DIM}
+${MURKY}
+vec4 throughAir(vec3 col, vec3 rd, float t) {
+  if (uMurk.x <= 0. || length(uPos) > uR + uMurk.z) return vec4(pow(1. - exp(-col * 1.3), vec3(.4545)), exp(-t * uHaze));
+  float T;
+  vec3 L = inMurk(uPos, rd, t, t, thick(uPos, rd), T);
+  return vec4(pow(1. - exp(-(col * T + L) * 1.3), vec3(.4545)), 1.);
+}`;
+
 // pass 1: ray march the planet into a small buffer, six pixels per character cell
 // The headlamp while the eye is set for the dusk (twilight() below): this much of its strength, and a reach this
 // many times shorter. AIR_UP: how high in the air the eye sees the dusk as from the ship (here and in twilight()).
@@ -2942,7 +3018,7 @@ vec3 flash(vec3 n) { return uFlash.w > 0. ? vec3(.8, 1., .75) * uFlash.w * max(d
 // How much of the sun still comes through the fog over p
 float sunIn(vec3 p) { return uMurk.x <= 0. ? 1. : exp(-uMurk.x * uMurk.y * .5 * max(uMurk.z - length(p) + uR, 0.) / max(dot(normalize(p), uSun), .2)); }
 // The light there is down in the fog: grey, from everywhere, as much as there is day over it; next to nothing by night
-vec3 dim(vec3 d) { float day = smoothstep(-.32, .3, dot(d, uSun)); return vec3(.94, .97, .95) * (.40 * day * day + .0035); }
+${DIM}
 // What the lamps throw on a face turned to n at p
 vec3 lamps(vec3 p, vec3 n) {
   vec3 sum = vec3(0.);
@@ -5002,19 +5078,7 @@ vec3 twilightMirrored(vec3 p, vec3 r) {
 // drift by; and to one over it it is a sea. thick: how thick it lies along a ray from an eye in it, against the mean, from
 // three looks into it, and thicker low down.
 float billow(vec3 p) { vec3 q = p * .021 + vec3(uTime * .006, 0., uTime * .004); return n3(q) * .62 + n3(q * 2.6 + 9.) * .26 + n3(q * 6.7 + 3.) * .12; }
-float thick(vec3 ro, vec3 rd) {
-  float sum = 0.;
-  for (int i = 0; i < 3; i++) {
-    vec3 p = ro + rd * (i == 0 ? 5. : i == 1 ? 13. : 25.), q = p * .052 + vec3(uTime * .021, uTime * .004, uTime * .014);
-    sum += (.62 * n3(q) + .38 * n3(q * 2.8 + 5.)) * (i == 0 ? .3 : i == 1 ? .4 : .3);
-  }
-  return mix(.5, 1.6, smoothstep(.34, .68, sum)) * (1. + .5 * exp(-max(length(ro) - uR, 0.) / 6.));
-}
-// how much light a small lamp l off (from the eye) with nothing before it but fog gives the ray as far as t
-float airlight(vec3 l, vec3 rd, float t) {
-  float b = dot(l, rd), h = sqrt(max(dot(l, l) - b * b, 0.) + .05);
-  return (atan((t - b) / h) + atan(b / h)) / h;
-}
+${MURKY}
 // What the fog adds to a ray that ends at tEnd; T: what it lets through; from: how far off it begins
 vec3 murk(vec3 ro, vec3 rd, float tEnd, float thickness, out float T, out float from) {
   T = 1.; from = 0.;
@@ -5058,43 +5122,7 @@ vec3 murk(vec3 ro, vec3 rd, float tEnd, float thickness, out float T, out float 
     if (uMoon.w > 0.) L += uCloudCol * moonlight(d, normalize(uMoon.xyz - p)) * .16;
     return L * (1. - T);
   }
-  float end = min(s.y, tEnd), under = top - r;
-  T = exp(-take * thickness * end);
-  // the day in it: a little lighter where the sun would be, and overhead, and more so close under its top
-  float toSun = dot(rd, uSun) * .5 + .5, day = smoothstep(-.32, .3, dot(up, uSun));
-  vec3 L = dim(up) * (.72 + .22 * dot(rd, up) + .42 * toSun * toSun * toSun * day) * mix(.82, 1.16, clamp(1.5 - thickness, 0., 1.))
-    * (1. + 1.6 * exp(-under / 7.) * day);
-  L *= 1. - T;
-  float reach = min(end, 70.);
-  // your own lamp shows you the fog
-  L += vec3(1., .96, .84) * .055 * uOwn * (1. - day) * (1. - exp(-end * .3));
-  for (int i = 0; i < 6; i++) {
-    if (uPost[i].w <= 0.) continue;
-    vec3 l = uPost[i].xyz - ro;
-    L += vec3(1.5, 1.05, .5) * uPost[i].w * .085 * airlight(l, rd, reach) * exp(-length(l) * take * .42);
-  }
-  // the light that looks for you: the way through it, about where the ray passes nearest the middle of it
-  if (uSeek.w > 0.) {
-    vec3 w = ro - uSeek.xyz;
-    float b = dot(rd, uSeekD.xyz), e = dot(uSeekD.xyz, w), den = max(1. - b * b, .015), far = min(tEnd, 150.), t0 = (b * e - dot(rd, w)) / den,
-      t = clamp(t0, 0., far);
-    vec3 v = w + rd * t;
-    float along = dot(v, uSeekD.xyz), wide = 1. + max(along, 0.) * uSeekD.w, off = length(v - uSeekD.xyz * along) / wide;
-    if (along > 0. && off < 1.25) {
-      vec3 p = ro + rd * t;
-      float lane = .55 + .9 * n3(p * .16 + vec3(uTime * .11, 0., uTime * .07)), chord = min(wide * 1.6 / sqrt(den), 30.) * smoothstep(1.2, .35, off)
-        * (.5 + .5 * smoothstep(-7., 7., t0) * smoothstep(-7., 7., far - t0));
-      L += uSeekC * uSeek.w * chord * lane * .034 * exp(-t * take * .22);
-    }
-    // and the lamp itself, turned this way
-    vec3 l = -w;
-    float turned = smoothstep(.2, 1., dot(normalize(w), uSeekD.xyz));
-    L += uSeekC * uSeek.w * (.12 + 5. * turned * turned) * airlight(l, rd, min(tEnd, 200.)) * .3 * exp(-length(l) * take * .2);
-  }
-  // a call is a breath of the signal's colour from that side
-  for (int i = 0; i < 2; i++) if (uCall[i].w > 0.) { float a = max(dot(rd, uCall[i].xyz), 0.);
-    L += uBeaconCol * uCall[i].w * (a * a * a * .1 + pow(a, 14.) * .3) * (1. - T); }
-  return L;
+  return inMurk(ro, rd, min(s.y, tEnd), tEnd, thickness, T);
 }
 #endif
 void main() {
@@ -5111,7 +5139,7 @@ void main() {
   if (within) {
     // (nothing past where the fog lets a two hundredth of the light through; but a ray that comes out of its top goes on)
     lies = thick(ro, rd);
-    float last = 5.3 / (uMurk.x * uMurk.y * lies);
+    float last = ${CLEARING}. + 5.3 / (uMurk.x * uMurk.y * lies);
     if (sphere(ro, rd, uR + uMurk.z).y > last) farthest = last;
   }
 #endif
@@ -5978,7 +6006,8 @@ void main() {
   // ink covers a fraction of the cell, so it is drawn brighter than the scene: a little inside
   // a surface, where it is only texture, and a lot along an edge, where it is the outline
   float airy = m == ${SKY} ? smoothstep(PALE.x, PALE.y, tone01) : 0.;   // how pale the open sky is here
-  float lost = max(uFogs > 0. ? 1. - exp(-uFogs * metres(nearest)) : 0., uVeil * (1. - exp(-metres(nearest) * ${VEIL})));   // how far the cell is lost in it
+  // how far the cell is lost in it
+  float lost = max(uFogs > 0. ? 1. - exp(-uFogs * max(metres(nearest) - ${CLEARING}., 0.)) : 0., uVeil * (1. - exp(-metres(nearest) * ${VEIL})));
   fg = max(mix(vec3(dot(fg, vec3(.299, .587, .114))), fg, 1.2), 0.) * mix(mix(m == ${SKY} ? mix(DOTS.x, DOTS.y, airy) : uGain[m], 2., edge), 1., lost);
   fg /= max(1., max(fg.r, max(fg.g, fg.b)));
 
@@ -6539,12 +6568,15 @@ void main() {
   ivec2 tx = ivec2(texelFetch(uText, ivec2(tf), 0).rg * 255. + .5);
   vec4 over = vec4(0.);   // what is drawn over the picture, and how much of it that covers
   if (tx.y > 8 && tx.y < 16) {
-    // 9 plain, 10 dim, 13 faint and 11 accent lie on the picture itself, with a shadow down and to the right, and 12 on smoked glass
+    // 9 plain, 10 dim, 13 faint and 11 accent lie on the picture itself, with a shadow down and to the right, 12 on smoked glass, 14 and 15 on paper
     vec2 c = fract(tf), px1 = vec2(uTextCell.x / 8.) / uTextCell;
     float k = ink(uFont, tx.x, c), sh = 0.;
     for (int i = 1; i < 4; i++) { vec2 q = c - px1 * vec2(float(i & 1), float(i >> 1)); if (q.x > 0. && q.y > 0.) sh = max(sh, ink(uFont, tx.x, q)); }
     over = vec4((tx.y == 10 ? vec3(.68) : tx.y == 11 ? mix(uAccent, vec3(1.), .5) : tx.y == 13 ? vec3(.42) : vec3(1.)) * k,
       max(max(k, tx.y == 13 ? 0. : sh * .85), tx.y == 12 ? .5 : 0.));
+    // (14 is ink on paper, and 15 the same in the shade)
+    if (tx.y > 13) over = vec4(mix(vec3(.88, .82, .68) * (.96 + .07 * fract(sin(dot(floor(px / 2.), vec2(12.99, 78.23))) * 43758.5)), vec3(.13, .1, .1), k)
+      * (tx.y == 14 ? 1. : .6), 1.);
   } else if (tx.y > 0) {
     int s = tx.y % 16;
     vec3 fg = s == 8 ? vec3(.2) : s == 2 || s == 6 ? uDim : s == 4 ? vec3(0.) : s == 5 || s == 7 ? uAccent : vec3(.9);
@@ -6764,7 +6796,9 @@ const LIFE_LOOK = `#version 300 es
 precision highp float;
 precision highp int;
 precision highp sampler2D;
+precision highp sampler3D;
 uniform sampler2D uInfo;
+uniform sampler3D uNoise;
 uniform int uPass;             // 0 its shadow, 1 its colour, 2 what the cell pass is told of it, 3 light on the ground, 4 smoke
 uniform vec4 uLamps[6];        // fires and lanterns near by: where from the eye, and how strong
 // the light that falls out of an open door (fallsOut() in the script): the middle of its foot, from the eye, and half how wide it is open; its side,
@@ -6778,6 +6812,8 @@ uniform vec4 uWrit[3];         // where what hunts by night has been written on:
 in vec3 vAt, vFace, vOn;
 flat in vec4 vCoat, vLit, vPlane, vMid;
 out vec4 o;
+float n3(vec3 p) { vec3 i = floor(p), f = p - i; f *= f * (3. - 2. * f); return textureLod(uNoise, (i + f + .5) / 32., 0.).r; }
+${THROUGH_AIR}
 float speck(vec3 p) { p = fract(p * vec3(.1031, .1030, .0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
 float mottle(vec3 p) {
   vec3 i = floor(p), f = p - i;
@@ -6836,7 +6872,7 @@ int hair(float t) {
 void main() {
   float t = length(vAt);
   gl_FragDepth = t / (t + 60.);
-  if (uPass > 0 && vLit.z == ${WATER}.) discard;   // (what swims under the water is a shadow on it and no more)
+  if (uPass > 0 && vLit.z == ${WATER}. && vCoat.a < 1.) discard;   // (what swims under the water is a shadow on it and no more)
   if (uPass > 0 && vLit.z == ${NOUGHT}.) {
     // (what hunts by night has no colour of its own: that is where the light comes from that falls on its side; and where it has been written on, as much as
     // there can be. In alpha, how far it is lost)
@@ -6898,7 +6934,7 @@ void main() {
     return;
   }
   if (uPass == 2) {
-    if (uLost > 0. && exp(-t * uHaze) < .16 && vLit.y < .3) discard;
+    if (uLost > 0. && exp(-t * uHaze) < .16 && vLit.y < .3) { o = vec4(${CLOUD}. / 255., 0., 1. - exp(-t / 120.), 0.); return; }
     float says = clamp(vLit.y, 0., 1.);
     // (a coat says there which hair it has, and over 224 how it glows)
     if (vLit.z == ${BEAST}. || vLit.z == ${FUR}.) says = (says > .02 ? 225. + floor(says * 30.) : float(hair(t))) / 255.;
@@ -6928,8 +6964,7 @@ void main() {
     if (vLit.w < 9.) coat = mix(coat, coat * .3 + vec3(.66, .56, .4), vLit.w * smoothstep(.1, -.7, dot(n, d)));
     light += uSunL * vLit.x * pow(1. - max(dot(n, -rd), 0.), 3.) * smoothstep(.1, 1., dot(rd, uSun)) * 1.6;
   }
-  vec3 col = coat * (light + vLit.y * 6.);
-  o = vec4(pow(1. - exp(-col * 1.3), vec3(.4545)), exp(-t * uHaze));
+  o = throughAir(coat * (light + vLit.y * 6.), rd, t);
 }`;
 // the ball every piece is drawn from: two half balls, one for either end, with the band between them
 function ball(round = 8, rows = 3) {
@@ -6987,6 +7022,7 @@ float n3(vec3 p) {
   f = f * f * (3. - 2. * f);
   return textureLod(uNoise, (i + f + .5) / 32., 0.).r;
 }
+${THROUGH_AIR}
 float lamp(float dark, float t) {
   float open = 1. - uTwilight.z,
     night = mix(${OWN_LAMP[0].toFixed(2)} / (1. + t * t / ${OWN_LAMP[1].toFixed(1)}), ${MOON_LAMP.toFixed(2)} / (1. + t * t * ${MOON_REACH.toFixed(1)} / 250.),
@@ -7014,8 +7050,7 @@ void main() {
   // (white water is all edges and scatters what light there is: it stays pale in the shade)
   vec3 froth = vec3(.9, .95, 1.) * (uSunL * vSun * (.3 + .5 * max(dot(d, uSun), 0.)) + uSkyL * 1.9 + dot(uSkyL, vec3(1.)) * .55 + uMoonL * .6
     + (uOwnAt.w > 0. ? WARM * glows(uDark, distance(uOwnAt.xyz, vAt)) : ${OWN_HUE} * lamp(uDark, t)) * .8) * (.55 + .7 * b);
-  vec3 col = mix(deep, froth, foam);
-  o = vec4(pow(1. - exp(-col * 1.3), vec3(.4545)), exp(-t * uHaze));
+  o = throughAir(mix(deep, froth, foam), rd, t);
 }`;
 
 let scene, sift, fill, deepen, cells, fours, bloom, final, loose, level, life, stream, sceneFbo, quarterFbo, siftFbo, wholeFbo, cellFbo, foursFbo,
@@ -8201,7 +8236,8 @@ function smallLetters(sparks) {
   for (const [at, white] of sprayNow()) set(at, "'", clamp(white * (.16 + .84 * day * shows), .04, 1));
   yonderLetters(f); bitLetters(f, clamp(.25 + .75 * day * shows, .05, 1));
   giftLetters(f, clamp(.3 + .7 * day * shows, .1, 1)); fleckLetters(f, clamp(.25 + .75 * day * shows, .05, 1));
-  smokeLetters(day); slideLetters(f); craftLetters(f); skeinLetters(f); figures(f); noughtLetters(f); glimLetters(f); mothLetters(f); pipeLetters(f);
+  smokeLetters(day); slideLetters(f); craftLetters(f); skeinLetters(f); figures(f); noughtLetters(f); glimLetters(f);
+  mothLetters(f); pipeLetters(f); recorderLetters(f);
 }
 const FIREFLY = [1, .92, .42];
 
@@ -11090,6 +11126,7 @@ function drawCrafts(up, L) {
       });
   gl.bindVertexArray(c.vao);
   both(u => {
+    murkDrawn(u);
     gl.uniform1i(u.uNoise, 3); gl.uniform1f(u.uWire, (.55 * 2 * cam.fy) / (view.down * 6));
     gl.uniform1f(u.uClock, time % 600); gl.uniform2f(u.uSample, 4, 6);
     gl.uniform1f(u.uTall, view.ch / 6 / (view.cw / 4)); gl.uniform3fv(u.uDust, linear(hex(p.K.rock)));
@@ -11257,6 +11294,8 @@ uniform vec4 uOwnAt;
 uniform float uMoonUp, uLit;          // uLit: how much of the sun reaches it
 uniform vec4 uWears;                  // wet, white with snow, how many marks there are on its flank, and whether it is the broken one
 uniform vec3 uDust;                   // the rock it lies among
+float n3(vec3 p) { return mottle(p); }
+${THROUGH_AIR}
 float lamp(float dark, float t) {
   float open = 1. - uTwilight.z,
     night = mix(${OWN_LAMP[0].toFixed(2)} / (1. + t * t / ${OWN_LAMP[1].toFixed(1)}),
@@ -11385,14 +11424,13 @@ void main() {
     if (aside < .07 && along < far) col = vec3(3.4, 2.3, 1.1) * lamp_ + .02;
   }
   if (kind == ${FIRE_}) col = mix(vec3(1.1, .13, .02), vec3(2.6, 1.15, .3), heat * heat) * (.45 + .9 * mottle(vec3(on.xy * 9., uClock * 11.)));
-  float clear = exp(-t * uHaze), more = 1.3;
   // (in the water as much of it as the slant of the look gives back, broken by the ripples into level strips)
-  if (uPass == 3) {
-    more = 1.1;
-    clear *= (.12 + .75 * pow(1. - max(-dot(rd, d), 0.), 3.))
+  if (uPass != 3) o = throughAir(max(col, 0.), rd, t);
+  else {
+    float clear = exp(-t * uHaze) * (.12 + .75 * pow(1. - max(-dot(rd, d), 0.), 3.))
       * smoothstep(.3, .6, mottle(vec3(gl_FragCoord.xy * vec2(.03, .23), uClock * 1.6))) * smoothstep(90., 30., t);
+    o = vec4(pow(1. - exp(-max(col, 0.) * 1.1), vec3(.4545)), clear);
   }
-  o = vec4(pow(1. - exp(-max(col, 0.) * more), vec3(.4545)), clear);
 }`;
 const CRAFT_MARK = `${CRAFT_BOTH}
 // (uPass: 0 its shade, 2 what the cell pass is told, once its colour is there to be read)
@@ -11428,7 +11466,7 @@ void main() {
   }
   float glow = kind == ${FIRE_} ? .3 + .45 * heat : kind == ${LAMP_} ? .95 * shown(joint, plate) : kind == ${GLASS_} ? .3 * uBurn.w * uDark : kind == ${ROOM_}
     ? uBurn.w * (.18 + .5 * step(.85, there.g)) * (.3 + .7 * uDark) : 0.;
-  if (uLost > 0. && exp(-t * uHaze) < .16 && glow < .3) discard;
+  if (uLost > 0. && exp(-t * uHaze) < .16 && glow < .3) { o = vec4(${CLOUD}. / 255., 0., 1. - exp(-t / 120.), 0.); return; }
   float what = kind == ${FIRE_} ? ${LAVA}. : kind == ${RAG} ? ${CLOTH}. : ${SHIP}., part = t < 70. && kind != ${FIRE_} ? float(plate) : 0.;
   if (glow < .02 && kind != ${RAG}) {
     glow = 5. / 255.;
@@ -12130,7 +12168,14 @@ function shareLink() {
 // neither it is put in the address bar to be copied from there.
 function share() {
   if (planet.words && !planet.words.link) return say('too long for a link. send the file itself', 5);
-  const url = shareLink(), what = justDown() ? 'your way down, for somebody to catch' : mode === 'title' ? 'this world' : 'this place, this minute';
+  const url = shareLink(),
+    what = justDown()
+      ? 'your way down, for somebody to catch'
+      : mode === 'title'
+        ? 'this world'
+        : tapeLink()
+          ? 'the tape, where it stands and plays'
+          : 'this place, this minute';
   const bar = () => {
     try {
       history.replaceState(null, '', url); say('the link is in the address bar', 4);
@@ -12371,7 +12416,7 @@ function drawMenu(cols, rowsIn) {
   if (writing()) return drawPage(cols, rowsIn);
   menu.spots = [];
   if (menu.page === 'controls') {
-    const small = rowsIn < 32, x1 = small ? 4 : x, y = Math.min(drawKeys(cols, x1, small ? 2 : 5, rowsIn - 3) + 1, rowsIn - 2);
+    const small = rowsIn < 32, [low, x1] = drawKeys(cols, small ? 4 : x, small ? 2 : 5, rowsIn - 3), y = Math.min(low + 1, rowsIn - 2);
     put(x1, small ? 0 : 3, 'controls', 9); put(x1 - 2, y, '>', 11); put(x1, y, 'back'.padEnd(9), 9);
     menu.spots.push([y - 1, y + 2, x1 - 3, x1 + 12, x1]);
     return;
@@ -12391,12 +12436,14 @@ function drawMenu(cols, rowsIn) {
   });
 }
 // The keys: what they do in the ship beside what they do on foot, and under both the ones that work anywhere; one under
-// the other on a screen too narrow for two. Returns the line under the last of them.
+// the other on a screen too narrow for two. Returns the line under the last of them, and how far in they stand.
 function drawKeys(cols, x0, y0, end = 1e9) {
   const HELP = withFlute(pad_.on ? padHelp() : touched ? TOUCHES : KEYS),
     wide = i => Math.max(...[HELP[i], HELP[i ^ 2]].flatMap(h => h.slice(1).map(q => q[1].length))) + 2, w = [wide(0), wide(1)],
     two = cols >= x0 + w[0] + w[1] + 24;
   let y = y0, low = y0;
+  // (and where one under the other is more than there is room for, as in a small window)
+  if (!two && y0 + HELP.reduce((n, group) => n + group.length + 1, -1) > end) return drawFolded(cols, x0, y0, end, HELP);
   HELP.forEach(([head, ...rows], i) => {
     const right = two && i % 2, x = x0 + (right ? 12 + w[0] : 0), top = right ? y - HELP[i - 1].length - 1 : y;
     if (top < end) put(x, top, head, 11);
@@ -12406,7 +12453,34 @@ function drawKeys(cols, x0, y0, end = 1e9) {
     });
     low = Math.max(low, top + rows.length + 1); y = Math.max(y, top + rows.length + 2);
   });
-  return low;
+  return [low, x0];
+}
+// drawKeys() where neither fits: on the left all but what is done on foot, on the right that, its lines folded to what is left of the width
+function drawFolded(cols, x0, y0, end, HELP) {
+  const rest = HELP.filter(group => group[0] !== 'on foot'), apart = Math.max(...rest.flatMap(g => g.slice(1).map(q => q[1].length))) + 12;
+  if (cols < x0 + apart + 34) x0 = 4;
+  let low = y0;
+  [rest, HELP.filter(group => group[0] === 'on foot')].forEach((groups, side) => {
+    const x = x0 + side * apart;
+    let y = y0;
+    const line = (at, str, style) => {
+      if (y < end) put(at, y, str, style);
+    };
+    for (const [head, ...rows] of groups) {
+      // (one without a head goes on under the one before it)
+      if (head) {
+        y += y > y0 ? 1 : 0; line(x, head, 11); y++;
+      }
+      for (const [k, what] of rows) {
+        line(x, k.padEnd(9), 9);
+        for (const part of wrap(what, cols - x - 11)) {
+          line(x + 10, part, 10); y++;
+        }
+      }
+    }
+    low = Math.max(low, Math.min(y, end));
+  });
+  return [low, x0];
 }
 
 // ---- what is on the screen while you play
@@ -12454,7 +12528,7 @@ function drawPrompt(cols, low) {
     put(x, low, k, 11); put(x + k.length + 2, low, 'chart', 9);
     return;
   }
-  const new_ = (!on || does === 'call ship' || me.mount) && !(touched && !pad_.on) && !ui.chart && firstTime();
+  const new_ = (!on || does === 'call ship' || me.mount) && !ui.chart && firstTime();
   if (new_) {
     const x = Math.floor((cols - new_.key.length - new_.word.length - 2) / 2);
     put(x, low, new_.key, 11); put(x + new_.key.length + 2, low, new_.word, 9);
@@ -12565,7 +12639,10 @@ function press(k) {
       mode === 'fly' ? setDown() : board();
     }
   }
-  if (k === 'c' && mode === 'walk' && !me.mount && !me.hang && !slides()) sit();
+  if (k === 'c' && mode === 'walk' && !me.mount && !me.hang) {
+    if (atScope()) yonderUse();
+    else if (!slides()) sit();
+  }
   if (k === 'p') saveText();
 }
 // Held movement goes by where the key is, so W A S D work on any layout. Commands (F to land, M, N...)
@@ -12613,7 +12690,7 @@ const pad_ = { on: false, id: '', was: [], stick: false, wait: 0, shook: null, q
 //             bottom, right, left, top, l1,  r1,  l2,  r2,      select, start,    l3,      r3, up, down, left, right
 const HOLDS = [' ',    'c',   '',   '',  'q', 'e', 'c', 'shift', '',     '',       'shift'];
 const TAPS =  ['enter', 'c',  'f',  'j', '',  'r1', '', '',      'tab',  'escape', '',      'v', '', 'c'];
-const PAGES = ['enter', 'escape', 'g', 'j', '', '', '', '',      'tab',  'escape', '',      '', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'];
+const PAGES = ['enter', 'escape', 'g', 'j', '', 'r', '', '',     'tab',  'escape', '',      '', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'];
 const named = k =>
   (/054c|dualshock|dualsense|playstation|^wireless controller/i.test(pad_.id)
     ? { a: 'x', b: 'o', x: '[]', y: '/\\' }
@@ -12633,6 +12710,7 @@ function padStep(dt) {
   } // (gone, or out of power: it lets go of what it held)
   if (!G || !document.hasFocus()) {
     if (glims.hand && glims.hand.by === 'pad') glims.hand = null;
+    letsUp('pad');
     if (P.stick) stick.x = stick.y = 0;
     P.stick = false;
     return;
@@ -12648,6 +12726,7 @@ function padStep(dt) {
     const k = (paged ? PAGES : TAPS)[i], h = HOLDS[i];
     if (h && !down[i]) keys.delete(h);
     if (i === 5 && !down[i]) letsFly('pad');
+    if (i === 12) down[i] && !paged ? takesHold('pad') : letsUp('pad');
     if (!down[i]) continue;
     startAudio();
     if (h && !paged) keys.add(h);
@@ -14254,6 +14333,7 @@ function yours() {
   }
   if (glims.hand && !glims.hand.empty) s.fwd = toward(up, add(up, glims.way));
   if (v > .4) s.fwd = mul(m.go, 1 / v);
+  if (act === 'hears') s.fwd = m.fwd;
   if (planet.sea === 1) {
     s.wet = bearsAt(up) === null ? Math.max(-heightAt(up), 0) : 0;
     if (inDeep(up) && m.h < -.6)
@@ -14505,10 +14585,10 @@ function followed(dt, anew) {
     A.p = null;
     return null;
   }
-  const [far, high] = AFTER[him.how] || AFTER.foot,
+  const [far, high] = comesClose(AFTER[him.how] || AFTER.foot),
     wide = him.how === 'foot' ? 1 + .16 * smooth(5, 7.4, len(him.go)) : him.how === 'slides' || him.how === 'rides' ? 1 + .2 * smooth(6, 24, len(him.go)) : 1;
   const up = norm(him.at), to = add(him.at, mul(up, A.high)), jump = anew || !A.p || len(sub(him.at, A.was || him.at)) > 7, v = len(him.vel);
-  const aside = him.how === 'flies' || him.how === 'surfs' ? .6 : facesIt() ? 2.4 : 1,
+  const aside = him.how === 'flies' || him.how === 'surfs' ? .6 : facesIt() ? 2.4 : asideOf(),
     eases = (k, to, w) => {
       if (jump) {
         A[k] = to; A.eases[k] = 0;
@@ -15197,6 +15277,7 @@ function lifeStep(dt) {
   if (sleeper && sleeper.pose && sleeper.woke !== null) for (const f of sleeper.pose.feet) fears.push([norm(f.toe), 46]);
   for (const p of town.folk) if (!p.off) fears.push([p.d, 7]);
   if (hunter.at && hunter.near > .02) fears.push([norm(hunter.at), 19]);
+  if (growls()) fears.push([growls().d, 40]);
   let nearest = 1e9;
   showStep();
   for (const H of L.herds) {
@@ -17263,9 +17344,9 @@ function lifeNow() {
   const L = living;
   L.n = town.pools = town.puffs = 0;
   if (mode === 'loading') return 0;
-  layYonder(); laysGlims(); layTown(); lightsUp(); yonderAir(); layAlone(); craftGlow();
+  layYonder(); laysGlims(); machineGlows(); layTown(); lightsUp(); yonderAir(); layAlone(); craftGlow();
   const seen = layHim();
-  laysMine(seen);
+  laysMine(seen); laysRecorder(seen); laysBand(); laysStanding(); laysPuddle();
   if (planet.old) {
     layOld(); comesUp = 1;
   }
@@ -17372,8 +17453,8 @@ function drawLife(all, up, L) {
   gl.bindVertexArray(lifeShapes.vao);
   gl.bindBuffer(gl.ARRAY_BUFFER, lifeShapes.pieces);
   gl.bufferData(gl.ARRAY_BUFFER, seenNow.at.subarray(0, n * PIECE), gl.DYNAMIC_DRAW);
-  lightUp(u, up, L);
-  gl.uniform3fv(u.uBounce, L.ground);
+  lightUp(u, up, L); murkDrawn(u);
+  gl.uniform1i(u.uNoise, 3); gl.uniform3fv(u.uBounce, L.ground);
   gl.uniform1f(u.uShade, .5 * smooth(.02, .16, mu) * (1 - murk.now));
   // (near: only the near side of each of them, as the far one lies behind it. They are laid so that it is the near one that goes round the other way)
   const pass = (k, many = n, near = true) => {
@@ -18330,6 +18411,7 @@ function dreads(here, high) {
     if (!me.hang) out.push([me.dir, m ? (quick > 2 ? 1.6 : 1.1) : W.still > 1 ? .28 : quick > 6.2 ? 1.5 : quick > 2.2 ? 1 : quick > .5 ? .72 : .5, 0]);
   } else if (mode === 'fly' && high < 60) out.push([here, 0, 52 - .6 * high]);
   if (ship.coming) out.push([norm(ship.pos), 0, 30]);
+  if (growls()) out.push([growls().d, 0, 45]);
   lightsFall(out);
 }
 // out of the hill's own grass, whatever there is, toward you and by
@@ -21690,7 +21772,7 @@ function takesPart(b, H, B, dt, fears) {
     u < 0 ||
     !Q.who.every(o => H.beasts.includes(o) && !(time < o.flee) && o !== me.mount && o !== petting.b) ||
     fears.some(([at, m]) => m > 0 && gapTo(at, b.d) < m) ||
-    (mode === 'walk' && (gapTo(me.dir, b.d) < 2 || (Q.what !== 'romps' && gapTo(me.dir, Q.at) < 4.5)))
+    (mode === 'walk' && (gapTo(me.dir, b.d) < 2 || (Q.what !== 'romps' && Q.what !== 'seeksIt' && gapTo(me.dir, Q.at) < 4.5)))
   ) {
     for (const o of Q.who) {
       o.roll = 0; o.wets = false; o.reach = null; o.posed = o.posed || .001; o.mode = 'look'; o.until = time + 2 + 2 * Math.random();
@@ -25577,12 +25659,13 @@ function strikes(s, flat) {
 // he has done it four times). 64: that the ship comes when it is called: drawPrompt(). 256: that the light of a signal lifts you, until one has. 512:
 // where your arms rest, once they are tired. 32768: that the kite has a swimmer out of the water, and 65536: that one leaps from it. 1024: that a
 // pipe throws whoever stands in it as it breathes. 2048: v, that he can be looked out of. 131072: that the button throws a light, once he has what hunts
-// by night before him, and near
+// by night before him, and near. 1048576: that r takes a sound, once something has called near him
 const first = { word: '', key: '', bit: 0, since: -1e9, from: -1e9, run: 0, at: 0, stood: 0, went: 0, lunges: 0, worn: false, looked: -9, herd: false };
 function learns(bit) { if ((opts.taught & bit) !== bit) setTo('taught', opts.taught | bit); }
 function firstTime() {
-  const F = first, m = me, dt = clamp(time - F.at, 0, .1), going = len(m.go), new_ = bit => bit !== 16 && !(opts.taught & bit),
-    still = m.vr === 0 && !m.slide;
+  // (glass: a phone or a tablet, where all but the throw has a button with its word on it)
+  const F = first, m = me, dt = clamp(time - F.at, 0, .1), going = len(m.go), glass = touched && !pad_.on,
+    new_ = bit => bit !== 16 && !(opts.taught & bit) && (!glass || bit === 131072), still = m.vr === 0 && !m.slide;
   F.at = time;
   const h = m.hang, before = hunt.sees && hunt.sees[0] < .3 && hunt.far < 16 && HEEDS.hunter.shows(hunt),
     toldTo = new_(131072) && before && glims.mine.length && mayThrow();
@@ -25598,7 +25681,7 @@ function firstTime() {
     if (new_(512) && m.grip < .4) [bit, word] = [512, 'your arms are tired: rest on a ledge'];
     else if (new_(32) && (sleeper.kind.n === 7 ? !planet.atmo : skinAt(h.body, h.n).slides > .5))
       [bit, key, pad, word] = [32, 'space', named('a'), sleeper.kind.n === 7 ? 'leap' : 'lunge'];
-  } else if (toldTo) [bit, key, pad, word] = [131072, 'click', 'r1', 'throw a light at it'];
+  } else if (toldTo) [bit, key, pad, word] = [131072, glass ? 'tap' : 'click', 'r1', 'throw a light at it'];
   else if (new_(2) && planet.atmo && !kite.open && (m.slide ? !m.slide.on && m.slide.air : m.up || 0) > .5)
     [bit, key, pad, word] = [2, 'space', named('a'), 'hold, and glide'];
   else if (new_(32768) && planet.atmo && inDeep(m.dir) && !m.slide)
@@ -25608,6 +25691,8 @@ function firstTime() {
   else if (new_(16384) && !new_(4) && (F.stood > .8 || going > 1) && aHerdBefore())
     [bit, word] = [16384, going > 6 ? 'not so fast: walk up to them' : 'walk up to them, and one stays'];
   else if (new_(4) && F.stood > 2.5) [bit, key, pad, word] = [4, 'w a s d', 'left stick', 'walk'];
+  else if (new_(1048576) && !new_(4) && time - recorder.called < 5 && time >= recorder.called && mayHear() && going < 6)
+    [bit, key, pad, word] = [1048576, 'hold r', 'hold up', 'catch a sound'];
   else if (new_(4096) && F.stood > 5 && mine() && !lesson.n && mayPlay()) [bit, key, pad, word] = [4096, '1', `l1 ${named('a')}`, 'flute'];
   else if (new_(16) && F.stood > .8 && aHerdBefore()) [bit, word] = [16, 'keep still, and they come'];
   else if (new_(1024) && planet.atmo && planet.wonder && planet.wonder.T.mouths && gapTo(planet.wonder.d, m.dir) < 32)
@@ -25622,6 +25707,7 @@ function firstTime() {
   // (whoever does not care to run has been told; and v is said once, whether anybody wants it or not)
   if (bit === 8 && F.went > 16) learns(8);
   if (bit === 2048 && F.run > 5) learns(2048);
+  if (bit === 1048576 && F.run > 4.5) learns(1048576);
   F.run = bit ? F.run + dt : 0;
   // (long enough to be read, before another takes its place)
   if (!h && F.bit && bit !== F.bit && time - F.from < 2 && time >= F.from && new_(F.bit)) return F;
@@ -28740,7 +28826,7 @@ function drawStreams(up, L) {
   const u = stream.u, t = time;
   gl.useProgram(stream.p);
   gl.bindVertexArray(streamShapes.vao);
-  lightUp(u, up, L);
+  lightUp(u, up, L); murkDrawn(u);
   gl.uniform1i(u.uNoise, 3);
   gl.uniform1fv(u.uLit, streamShapes.lit);
   gl.uniform3fv(u.uShallow, linear(hex(planet.K.shallow)));
@@ -33658,6 +33744,8 @@ function yonderDoes() {
   return Y.does ? Y.does[0] : '';
 }
 function yonderUse() { const [, q] = yonder.does, sat = me.seated; yonder.asked = -1; me.seated = false; THINGS[q.what].use(q, sat); }
+// Whether c is for the telescope: he stands at one, or looks through it, on ground where c would else drop him into a slide
+const atScope = () => slidable() && len(me.go) < SLIDE.run && ['look', 'leave'].includes(yonderDoes());
 
 // (what of them is so small that it is set as letters)
 function yonderLetters(f) { if (yonder.looks) return; for (const q of yonder.near) if (THINGS[q.what].letters) THINGS[q.what].letters(q, f); }
@@ -39757,10 +39845,14 @@ const withIt = () => {
   const S = sleeper;
   return (
     (S && S.yours && dream.on && !S.ending && !planet.visit && dot(S.d, cam.pos) > 0 ? `&with=${planet.beacons.indexOf(S.signal)}_${itsPlace(S)}` : '') +
-    airNow()
+    airNow() +
+    tapeLink()
   );
 };
-const placeIn = q => { pipe.air = q.get('at') && q.get('air') || ''; return q.get('at') && q.get('at') + (q.get('with') ? `&${q.get('with')}` : ''); };
+const placeIn = q => {
+  pipe.air = (q.get('at') && q.get('air')) || ''; recorder.sent = (q.get('at') && q.get('tape')) || '';
+  return q.get('at') && q.get('at') + (q.get('with') ? `&${q.get('with')}` : '');
+};
 // there it stands: every foot under its hip, and in no hurry (alone: until you have come to it)
 function standsAgain({ own, P: [x, y, z, a, low] }) {
   if (!planet.beacons[own]) return;
@@ -39808,7 +39900,7 @@ const hasLifted = seed => {
 const murk = {
   now: 0,
   top: 0,
-  takes: .098,
+  takes: .046,
   white: 0,
   whiteUntil: -9,
   back: false,
@@ -40131,7 +40223,7 @@ const OLD = {
 function layOld() {
   const O = planet.old, fog = murk.now;
   if (!O || mode === 'title') return;
-  const c = cam.pos, sees = lerp(320, 62, Math.min(fog * 2, 1)), sun = 1 - fog;
+  const c = cam.pos, sees = lerp(320, 96, Math.min(fog * 2, 1)), sun = 1 - fog;
   const near = q => {
     const v = sub(q.pos, c), far = len(v);
     return dot(q.pos, c) > 0 && far < sees && (far < 8 || dot(v, cam.fwd) > -5) ? far : 0;
@@ -40772,6 +40864,7 @@ function murkDrawn(u) {
   const M = murk, S = sleeper, on = foggy(), post = new Float32Array(24), call = new Float32Array(8);
   gl.uniform4f(u.uMurk, on ? M.now : 0, M.takes, M.top, on ? M.white : 0); gl.uniform1f(u.uOwn, on ? M.own : 1);
   if (!on) return;
+  gl.uniform1f(u.uR, planet.R); gl.uniform1f(u.uTime, time); gl.uniform3fv(u.uBeaconCol, planet.signal);
   const lamp = S && S.roams && S.lamp && !S.ending, tone = lamp ? S.tone : 0;
   gl.uniform4f(u.uSeek, ...(lamp ? S.lamp : [0, 0, 0]), lamp ? lerp(1, .5, tone) : 0);
   gl.uniform4f(u.uSeekD, ...(lamp ? S.gaze : [0, 0, 1]), BEAM);
@@ -41116,13 +41209,17 @@ function fliesOn(L, h) {
   const d = norm(L.p), high = len(L.p) - R, land = under_(d, high), sea = planet.sea ? 0 : -1e9;
   if (high > Math.max(land, sea) + GLIM.wide * .6) return '';
   // (where on its way it touched the ground)
+  const end = L.p;
   let a = 0, b = 1;
   for (let i = 0; i < 6; i++) {
     const c = (a + b) / 2, q = mix3(was, L.p, c), e = norm(q);
     if (len(q) - R > Math.max(under_(e, len(q) - R), sea)) a = c;
     else b = c;
   }
-  L.p = mix3(was, L.p, a); L.d = norm(L.p); L.h = Math.max(under_(L.d, len(L.p) - R), sea);
+  L.p = mix3(was, end, a);
+  // (what bears it there is far under it: it went in at the side of something that it comes down on top of, further on)
+  if (len(L.p) - R - Math.max(under_(norm(L.p), len(L.p) - R), sea) > .5) L.p = end;
+  L.d = norm(L.p); L.h = Math.max(under_(L.d, len(L.p) - R), sea);
   if (planet.sea && land < -.02) return planet.sea > 1 ? 'lava' : 'water';
   return matAt(L.d) === LAVA && !nearWonder(L.d) ? 'lava' : 'land';
 }
@@ -42082,6 +42179,7 @@ function fetches(b, B, far, quick, dt) {
 // While there is a light in his hand it stands ready, low before, and does not take its eyes off that
 function watchesHand(b, B, far, dt) {
   const H = glims.hand, A = errand.after, t = time;
+  if (recorder.stands && listensToo(b, B, far, dt)) return true;
   if (A) {
     // (it has had enough, and only looks after one)
     const u = t - A.from;
@@ -42352,19 +42450,20 @@ const AT_IT = {
   },
   // That was the last for now: it lies down by him, and has it between its feet
   rests(b, B, far, quick, dt, u) {
-    const E = errand, L = E.L, down = b.down || 0, goes = pal.moves && far > 8;
+    // (he goes on, or calls it from over there)
+    const E = errand, L = E.L, down = b.down || 0, goes = far > 8 && (pal.moves || (time >= pal.called && time - pal.called < 2));
     if (!E.there) {
       if (L.how !== 'borne') return loses(b);
       const gap = gapTo(b.d, E.spot);
       proud(b, dt, { neck: .8 });
-      if ((pal.moves && far > 10) || u > 9) return (isAt('brings'), true);
+      if (((pal.moves || (time >= pal.called && time - pal.called < 2)) && far > 10) || u > 9) return (isAt('brings'), true);
       if (gap > .5 && makesFor(b, B, E.spot, 3.6, dt)) return true;
       E.there = time; b.v = 0;
     }
     const v = time - E.there, side = veer(toward(b.d, me.dir), b.d, .85 * E.side), nose = outFrom(b.d, b.f, (B.long + .8 * B.neck) * b.size),
       lays = inAndOut(v, 1.5, 2, 2.5, 3);
     if (goes) {
-      // (he goes on: up, and it takes that with it)
+      // (up, and it takes that with it)
       Object.assign(E, { times: 0, last: time });
       if (L && glims.out.includes(L) && L.how !== 'borne') return (isAt('takes'), true);
       if (L && L.how === 'borne') return (isAt('brings'), true);
@@ -42761,7 +42860,7 @@ function isLured(S) {
   S.goal = L.d; S.met = t;
   if (far < 21 && !Q.there) Q.there = t;
   // (it is out, or it has looked at it long enough; and for a while it goes its own way)
-  if (Q.there ? t - Q.there > LURED.stays || (!glims.out.includes(L) && t - Q.there > 6) : t - Q.since > 55) {
+  if (Q.there ? t - Q.there > LURED.stays || (!(glims.out.includes(L) || (L.plays && L.plays())) && t - Q.there > 6) : t - Q.since > 55) {
     Object.assign(S, { mind: 'goes', goal: null, rests: t + 30, stands: false }); Q.L = null;
     return false;
   }
@@ -43776,6 +43875,7 @@ function lightsBy(d, m = 130) {
     if (q.what === 'bell' && time - q.lights < 18) near(q.d, SHUNS.bell);
   }
   if (ship.parked) near(norm(ship.pos), SHUNS.ship);
+  if (growls()) near(growls().d, HEARING.growl);
   for (const L of glims.out) if (L.how !== 'flies') near(L.d, SHUNS.glim * sizeOf(L));
   for (const f of strung.all) if (!f.done && f.lights) for (const l of f.lights) if (l.d && !l.out) near(l.d, SHUNS.small);
   const P = planet.K.props[0], glows = P && P.glow && (P.night || P.mat === CRYSTAL);
@@ -44081,6 +44181,7 @@ function stalks(dt, prey) {
   }
   if (glims.out.length) stepsAside();
   if (isLeaping(dt)) return;
+  if (recorder.stands && goesForSound(dt)) return;
   const seen = H.free ? null : H.sees, looks = !!H.faces && H.faces[0] < lerp(.9, .56, smooth(9, 24, far)) && far < 85;
   H.reach = seen ? 0 : Math.min((H.reach || 0) + STALK.unseen * dt, 150);
   // (that holds it; and takes the letters round it out of the picture, more and more of them. When there are none left, nothing is written
@@ -44311,7 +44412,7 @@ function writesOn(L) {
     const out = norm(add(mul(v, 1 / (l || 1)), [1.6 * (anyGlim() - .5), 1.6 * (anyGlim() - .5), 1.6 * (anyGlim() - .5)]));
     sheds(L.p, mul(out, 1.5 + 6 * anyGlim() ** 2), 1.5, ink);
   }
-  glims.flash = { p: L.p, age: 0 }; buzz(.85, .5, 260); cries();
+  glims.flash = { p: L.p, age: 0 }; buzz(.85, .5, 260); cries(); givesItBack();
 }
 // Once the letters have run over all of it the world holds its breath for a moment, so that one sees it, and goes on; the last time for longer. How fast
 // it goes just now, of its own pace
@@ -45108,14 +45209,16 @@ function endless(b) {
   return out;
 }
 // Plays one take of a recording, never the one heard last. at: when, on the sound's clock; rate: how many times as fast as it
-// went; hz: where its top is taken off; side: left or right of you. False if it is not there
-function play(name, vol, { at = 0, rate = 1, hz = 0, side = 0, to = outside } = {}) {
+// went; hz: where its top is taken off; side: left or right of you; bends: what its pitch wavers with. False if it is not there
+function play(name, vol, { at = 0, rate = 1, hz = 0, side = 0, to = outside, bends = null } = {}) {
   const T = takes[name];
   if (!T) return false;
+  if (vol > .02 && CALLING.includes(name)) recorder.called = time;
   const s = ac.createBufferSource(), g = ac.createGain(), t = Math.max(at, ac.currentTime), n = T.cuts.length;
   T.last = (T.last + 1 + Math.floor(Math.random() * (n - 1))) % n;
   const [from, long] = T.cuts[T.last];
   s.buffer = T.b; s.playbackRate.value = rate;
+  if (bends) bends.connect(s.playbackRate);
   g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol * T.loud, t + .002);
   let end = s;
   if (hz) { const f = ac.createBiquadFilter(); f.type = 'lowpass'; f.Q.value = -3; f.frequency.value = hz; end = end.connect(f); }
@@ -45253,7 +45356,7 @@ function phraseOf(kind) {
     ]);
   return out;
 }
-const SONGS = ['robin', 'lark', 'thrush', 'vireo', 'sparrow'];
+const SONGS = ['robin', 'lark', 'thrush', 'vireo', 'sparrow'], CALLING = [...SONGS, 'low', 'calf', 'raven', 'plover', 'crane', 'loon', 'cricket', 'bugle'];
 function birdSays(kind, vol, t, to) {
   // (a little higher or lower on each world, and the same there every time)
   if (play(SONGS[kind], vol * 4, { at: t, rate: .82 + .3 * mulberry(hashStr(`${planet.seed} song ${kind}`))(), to })) return;
@@ -46035,7 +46138,7 @@ function soundTick() {
     });
   ease(place.note.gain, BEAM_NOTE * within * quiet, t, .08);
   // Once every signal is read the beams pulse together, and the chord the drone holds swells and sinks a little with them
-  ease(drones.gain, stillness.notes * (done ? 1 + CHORD_SWING * Math.sin(time * 3) : 1), t, .05);
+  ease(drones.gain, stillness.notes * heldBack() * (done ? 1 + CHORD_SWING * Math.sin(time * 3) : 1), t, .05);
 
   // The firs in the wind: a softer, higher band of the wind's own noise, by how many firs
   // stand within 15 m and how hard it blows, coming up a little after the gust has
@@ -46474,7 +46577,7 @@ function stopped(i, down, held) {
 // whether a key is down that has a note here
 const noteSounds = () => pipe.key >= 0 && pipe.key < mine();
 // how fast he goes while he plays, of what he would
-const strolls = () => (pipe.key >= 0 || pipe.out && time - pipe.last < .5 ? .42 : 1);
+const strolls = () => (pipe.key >= 0 || pipe.out && time - pipe.last < .5 || recorder.how === 'hears' ? .42 : 1);
 
 // What is seen of it. Each note goes out from him as a line of letters, a ring round him that runs over the ground and lifts the grass; and
 // over it another one goes up into the air, the higher the note the steeper: five notes are five lines round him, as on a sheet of music.
@@ -46878,7 +46981,7 @@ function nobodyStep(dt) {
   if (N.of !== planet.beacons || !N.d) { if (N.of) Object.assign(N, { of: null, d: null, prints: [] }); return; }
   while (N.prints.length && (t - N.prints[0].t > 150 || N.prints[0].t > t)) N.prints.shift();
   if (mode !== 'walk' || t > N.until + 40) { if (!N.prints.length) N.of = null; return; }
-  const goes = t > N.until, far = gapTo(N.d, me.dir), to = goes ? outFrom(N.d, N.f, 20) : me.dir, near = 2.3;
+  const his = calledTo(), goes = t > N.until, far = gapTo(N.d, his), to = goes ? outFrom(N.d, N.f, 20) : onItsWayTo(his), near = his === me.dir ? 2.3 : 1.3;
   // (it stops on the way, as somebody does who is not sure; and at the last it stands)
   if (!goes && far > 6 && t > N.waits + 5 + 4 * (N.prints.length % 7) / 7) N.waits = t + 1.1;
   const want = t < N.waits || !goes && far < near + (N.v > .1 ? 0 : 1.4) ? 0 : far > 24 && len(me.go) > 3 ? 6.8 : far > 9 && len(me.go) > 3 ? 4.6 : 1.25;
@@ -46886,7 +46989,7 @@ function nobodyStep(dt) {
   if (want || N.v > .1) N.f = veer(N.f, N.d, clamp(offBy(N.f, N.d, toward(N.d, to)), -2.6 * dt, 2.6 * dt));
   if (N.v < .05) return;
   const ways = [0, .5, -.5, 1, -1, 1.7, -1.7].map(q => outFrom(N.d, veer(N.f, N.d, q), N.v * dt + .02));
-  const d = ways.find(d => walkable(d) && (goes || gapTo(d, me.dir) > near - .5));
+  const d = ways.find(d => walkable(d) && (goes || gapTo(d, his) > near - .5));
   if (!d) { N.v = 0; return; }
   N.left -= gapTo(d, N.d); N.d = d; N.f = toward(d, add(d, N.f));
   if (N.left > 0) return;
@@ -47739,7 +47842,7 @@ function airAsked(says) {
 const DO = [comes, wakes, rainsNow, sunRolls, giantHears];
 // A song was right: it is told to whoever listens for it (songs), and it happens
 function sungNow(n) {
-  Object.assign(songs, { heard: n, since: time }); phrase.length = 0;
+  Object.assign(songs, { heard: n, since: time }); phrase.length = 0; recordsSong(n);
   const to = DO[n - 1]();
   if (to) sendsOff(...to);
   if (lesson.n === n && !lesson.due) lesson.done = time;
@@ -47767,7 +47870,7 @@ function fluteStep(dt) {
   // (each one that has begun since the last frame, however short it was)
   for (const k of P.fresh) {
     const i = P.hands[k];
-    learns(4096); woke.note = t;
+    learns(4096); woke.note = t; recordsNote(k);
     answersNote(k); dancesTo(i); ringNow(k, 1);
     if (foggy()) played.push({ i, at: t });
     if (!p.atmo) drumTo(i);
@@ -47792,6 +47895,2263 @@ function fluteStep(dt) {
 // and all that is seen of the songs, besides
 function songLetters(mark, f) {
   drumLetters(mark); dustLetters(mark); starLetters(mark); nobodyLetters(f); flowerLetters(mark, f);
+}
+
+// ---- the tape machine
+//
+// A small machine with two reels hangs on the strap at his left hip, and a microphone with fur on it. All that was recorded for these worlds he can take
+// with it, and carry it to another. As long as r is held he holds the microphone out to where he looks: the world steps back, and what lies before him
+// comes near, as through a long tube; the line at the bottom says what that is. So there are things to be heard that no ear hears from there: a bird in a
+// tree a hundred metres off, the brook behind the hill, the sea behind a door, what breathes under a hill; and nothing at all from where what hunts by
+// night stands, for that takes every sound.
+//
+// A sound on its way can be seen here: a row of strokes, each as high as the sound was loud when it left, by its own samples, that goes from whoever makes
+// it to whoever hears it. So a call is seen to come before it is heard. To the microphone it comes along a brown tape; and with some three seconds of it
+// that is full.
+//
+// What there is to be taken, by the name it has on a tape. says: what the line calls it; of: which recording it is; pace: how many times as fast as it went
+// that is played; top: where its highs are taken off, Hz; rests: how long it is from one call to the next, s, or nothing for what goes on and on; loud:
+// how loud it is besides the others
+const ON_TAPE = {
+  robin: { says: 'a robin', of: 'robin', rests: [1.2, 2.6] },
+  lark: { says: 'a lark', of: 'lark', rests: [1.4, 3] },
+  thrush: { says: 'a thrush', of: 'thrush', rests: [1.1, 2.6] },
+  vireo: { says: 'a vireo', of: 'vireo', rests: [1.2, 2.6] },
+  sparrow: { says: 'a sparrow', of: 'sparrow', rests: [1, 2.4] },
+  low: { says: 'the herd, lowing', of: 'low', pace: .95, rests: [1.4, 3.2] },
+  calf: { says: 'the herd, calling', of: 'calf', rests: [1.3, 3] },
+  bugle: { says: 'your animal', of: 'bugle', rests: [2, 4] },
+  crane: { says: 'cranes', of: 'crane', rests: [1, 2.4] },
+  heron: { says: 'a heron', of: 'crane', pace: .62, rests: [1.6, 3] },
+  raven: { says: 'a raven', of: 'raven', rests: [.7, 1.9] },
+  plover: { says: 'a plover', of: 'plover', rests: [.9, 2.2] },
+  wings: { says: 'wings, in the grass', of: 'wings', pace: 1.15, rests: [1.6, 3], loud: .5 },
+  cricket: { says: 'a cricket', of: 'cricket', rests: [.35, .9] },
+  loon: { says: 'a loon, far out', of: 'loon', rests: [1.6, 3.2] },
+  bear: { says: 'something growling', of: 'bear', pace: .8, rests: [1.6, 3] },
+  brook: { says: 'the brook', of: 'stream', pace: .8, loud: .6 },
+  falls: { says: 'the waterfall', of: 'fall', pace: .85, loud: .6 },
+  surf: { says: 'the surf', of: 'surf', loud: .7 },
+  rain: { says: 'the rain', of: 'rain', loud: .7 },
+  fire: { says: 'a fire', of: 'fire', loud: .7 },
+  lava: { says: 'the lava', of: 'fire', pace: .45, top: 900, loud: .9 },
+  wind: { says: 'the wind', of: 'wind', top: 2600, loud: .8 },
+  wood: { says: 'the wood', of: 'trees', loud: .8 },
+  ice: { says: 'the ice, singing', of: 'lake', pace: .9, rests: [.8, 2.2], loud: 1.5 },
+  crystal: { says: 'a crystal', of: 'box', rests: [1.1, 2] },
+  bell: { says: 'a bell', of: 'bell', rests: [.8, 2.4] },
+  swing: { says: 'a swing', of: 'rope', pace: .95, rests: [.9, 1.5] },
+  tree: { says: 'the old tree', of: 'creak', pace: .8, rests: [.6, 2] },
+  steam: { says: 'steam', of: 'steam', rests: [.8, 2] },
+  ship: { says: 'the ship, creaking', of: 'creak', pace: 1.25, rests: [1.2, 3], loud: .6 },
+  flute: { says: 'your flute', of: '' }
+};
+const LISTENS = {
+  short: .22,        // let go of within that, r was a press and not a hold, s
+  begins: .12,       // so long after it goes down he holds the microphone out, s
+  goes: .3,          // how long the world takes to step back, s
+  wide: [26, 7],     // how far beside where he looks something may lie to be heard at all, and to be heard whole, degrees
+  room: 4,           // from how near by it is wider than that, m
+  full: 3,           // how much of a sound fills a tape, s
+  slips: .45,        // how long he may have lost it in between, s
+  lag: .55,          // how long a sound is on its way along the tape, s (and as long again as it would take through the air)
+  most: 3,           // how many of them are to be heard at once
+  marks: 40,         // how many numbers there are for how loud a recording is, a second
+  loud: .36,         // how loud what is near is
+  back: [.14, .2, 620] // how much is left of the world meanwhile, and of its wind, and where its highs are taken off, Hz
+};
+// The machine, and he with it.
+// how: '' it hangs on his strap; 'hears' he holds the microphone out; 'tune' it takes what he plays on the flute; since: from when on
+const recorder = {
+  of: null,           // the world it is on
+  how: '',
+  since: -9,
+  down: null,         // r is down: since when, and by what (takesHold())
+  out: 0,             // how far he holds the microphone out, 0 to 1
+  way: [0, 0, 1],     // where to
+  list: [],           // what is to be heard there, the loudest first (soundsAbout())
+  hole: 0,            // how much of all that is taken away by what hunts there, 0 to 1
+  looked: -9,         // when that was last looked at
+  voices: new Map(),  // those that are heard just now, by their names (nearVoice())
+  on: null,           // the one that is heard best, by its name
+  got: 0,             // how much of it he has, s
+  lost: 0,            // and for how long he has not heard it, s
+  had: '',            // the last one that is on a tape already, as long as he holds on to it
+  over: null,         // how the tape goes over the land between (tautOver()), and as it is to go
+  overs: null,
+  tape: null,         // the tape in the machine (newTape())
+  tune: null,         // what he plays while it is on: { from, notes, songs }
+  turned: 0,          // how far the reels have turned, radians
+  spins: 0,           // and how fast they turn
+  full: 0,            // how much of the tape is on the right reel, 0 to 1
+  clacks: -9,         // when the machine last clacked
+  eye: 0,             // how far its green eye is open, 0 to 1
+  worn: false,        // whether he has ever used it: from then on it is to be seen at his hip
+  called: -9          // when something last called near him (play())
+};
+// Whether he can as he is: on his feet or sitting, on an animal, on the giant's back; not with both hands at something else
+function mayHear() {
+  const m = me, h = m.hang, at = acting();
+  if (mode !== 'walk' || menu.open || ui.journal || ui.chart || yonder.looks || m.slide || kite.open || passage.from || hunt.how === 'has' || homeward.on)
+    return false;
+  if (at && !['flute', 'cower', 'hears', 'catches'].includes(at)) return false;
+  return h ? h.stands && !h.air && !h.over && !(h.lunge > 0) : !(planet.sea && heightAt(m.dir) < -1 && m.h < -.5);
+}
+// r goes down
+function takesHold(by) {
+  const R = recorder;
+  if (R.down) return;
+  if ((R.stands || R.winds) && (mode === 'walk' || mode === 'fly') && !menu.open && !ui.journal) {
+    // (it stands somewhere: it comes back)
+    R.down = { since: time, by };
+    windsBack();
+    return;
+  }
+  if (!mayHear()) return;
+  R.down = { since: time, by };
+  if (pipe.out || stopsOpen()) {
+    // (he has the flute in his hands: it is that which is taken)
+    if (R.tune) endsTune();
+    else beginsTune();
+    return;
+  }
+  Object.assign(R, { how: 'hears', since: time, on: null, got: 0, lost: 0, had: '', looked: -9, full: 0 });
+  acts('hears');
+}
+// and comes up again
+function letsUp(by) {
+  const R = recorder, D = R.down;
+  if (!D || D.by !== by) return;
+  const short = time - D.since < LISTENS.short;
+  R.down = null;
+  // (what he plays is taken till he stops; or, if r was held all the while, till that is let go)
+  if (R.tune && !short && R.tune.notes.length) endsTune();
+  if (R.how !== 'hears') return;
+  stopsHearing();
+  // (there is nothing in it yet: that it has to be held is said again)
+  if (short && !setsItDown() && !R.tape) R.again = time;
+}
+function stopsHearing() {
+  const R = recorder;
+  Object.assign(R, { how: '', since: time, on: null, got: 0 });
+  if (acting() === 'hears') acts('');
+}
+addEventListener('keydown', e => {
+  if (typedOf(e) === 'r' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) takesHold('key');
+});
+addEventListener('keyup', e => { if (typedOf(e) === 'r') letsUp('key'); });
+addEventListener('blur', () => { if (recorder.down) letsUp(recorder.down.by); });
+
+// ---- what there is to be heard where he looks
+//
+// How much of what lies m metres off comes through, by how far beside the middle it lies (on: the cosine of that)
+function tubed(on, m) {
+  const near = smooth(LISTENS.room * 4, LISTENS.room, m), [w0, w1] = LISTENS.wide, cosOf = a => Math.cos(((a + 40 * near) * Math.PI) / 180);
+  return smooth(cosOf(w0), cosOf(w1), on);
+}
+// The places far out on the water where there is a loon after sunset, a few on a world with a sea, the same every time
+function loonsHere() {
+  const p = planet, all = [];
+  if (p.loons) return p.loons;
+  if (p.sea === 1 && p.K.label !== 'arid')
+    for (let i = 0; i < 700 && all.length < 14; i++) {
+      const y = 1 - (2 * (i + .5)) / 700, a = i * 2.39996, r = Math.sqrt(1 - y * y), d = [r * Math.cos(a), y, r * Math.sin(a)], e = levelAt(d)[0];
+      if (heightAt(d) > -1.6 || all.some(q => gapTo(q, d) < 150)) continue;
+      // (not so far out that nobody on land hears it)
+      if ([0, 1, 2, 3, 4, 5, 6, 7].some(k => heightAt(outFrom(d, veer(e, d, k * .785), 75)) > .5)) all.push(d);
+    }
+  return (p.loons = all);
+}
+// What is heard through a door that is shut: what there is by its fellow, half round the world
+function behindIt(q) {
+  if (q.hears) return q.hears;
+  const o = q.to, near = m => [0, 1, 2, 3, 4, 5, 6, 7].map(k => outFrom(o.d, veer(o.f, o.d, k * .785), m)),
+    wet = [14, 30, 55].some(m => near(m).some(d => heightAt(d) < 0)), brook = (planet.streams || []).some(S => S.at.some(a => isNear(a.d, o.d, 40))),
+    wood = planet.trees.some(t => isNear(norm(t.pos), o.d, 18));
+  return (q.hears = planet.sea && wet ? (planet.sea > 1 ? 'lava' : 'surf') : brook ? 'brook' : wood ? 'wood' : 'wind');
+}
+// All that there is, each as { id: a name of its own, what: which of ON_TAPE, at: where, from the middle of the world, far: how far off, much: how much of
+// it comes through, rate: how much faster it is played }, the loudest first
+function soundsAbout() {
+  const p = planet, eye = cam.pos, F = cam.fwd, up = norm(eye), sun = dot(up, sunDir()), label = p.K.label, out = [], way = toward(up, add(up, F));
+  const put = (id, what, at, loud, most = 140, more = null) => {
+    const v = sub(at, eye), far = len(v), w = far > most ? 0 : tubed(far > .3 ? dot(v, F) / far : 1, far);
+    if (w > .02) out.push({ id, what, at, far, much: (w * loud * smooth(most, most * .75, far)) / (1 + far / 110), rate: 1, ...more });
+  };
+  recorder.hole = 0;
+  // (where there is no air there is nothing to be heard)
+  if (!p.atmo) return out;
+  birdsAbout(put, eye, F, sun);
+  watersAbout(put, up, way);
+  livesAbout(put, up, sun);
+  thingsAbout(put, up, sun);
+  const T = town, S = sleeper, voice = VOICES[label];
+  if (T.of && T.ready && T.fire && T.lit > .1) put('fire', 'fire', onGround(T.fire.d, .5), .9, 130);
+  if (rains() && shower.now > .15) put('rain', 'rain', add(eye, mul(norm(add(F, mul(up, .5))), 12)), .34 * shower.now);
+  // the giant: its breath, or that of the hill it sleeps under
+  if (S && voice && !S.roams && S.pose && S.woke !== null && !S.still) put('giant', 'giant', S.pose.head, 1.3, 330, { voice });
+  else if (S && voice && !S.roams && S.woke === null) put('sleeper', 'giant', onGround(S.d, 6), 1.1, 260, { voice, sleeps: true });
+  // and always the wind, but in the fog
+  if (!foggy()) put('wind', 'wind', add(eye, mul(F, 30)), .07 + .012 * breeze(), 1e9);
+  // (but where it stands that takes what is to be heard there is none of all that)
+  if (hunter.at) {
+    const v = sub(hunter.at, eye), far = len(v);
+    if (far < 90) {
+      const hole = tubed(dot(v, F) / far, far);
+      recorder.hole = hole;
+      for (const q of out) q.much *= 1 - hole;
+    }
+  }
+  return out.sort((a, b) => b.much - a.much).slice(0, 6);
+}
+// The trees, the crystals and the water round about, looked out of all there are when he has gone some way: each with its number
+const roundAbout = { of: null, at: [0, 0, 0], trees: [], gems: [], water: [] };
+function looksRound() {
+  const A = roundAbout, p = planet, c = cam.pos;
+  if (A.of === p.beacons && len(sub(A.at, c)) < 12) return A;
+  const near = (all, at, m) => {
+    const out = [];
+    all.forEach((q, i) => {
+      const v = at(q), x = v[0] - c[0], y = v[1] - c[1], z = v[2] - c[2];
+      if (x * x + y * y + z * z < m * m) out.push([q, i]);
+    });
+    return out;
+  };
+  return Object.assign(A, {
+    of: p.beacons,
+    at: [...c],
+    trees: near(p.trees, t => t.pos, 142),
+    gems: sortHere() === CRYSTAL ? near(p.spikes, t => t.pos, 72) : [],
+    water: (p.streams || [])
+      .map((S, i) => [
+        near(
+          S.at.map(q => [q, mul(q.d, p.R + q.level + .3)]),
+          q => q[1],
+          162
+        ).map(([q]) => q),
+        i
+      ])
+      .filter(([all]) => all.length)
+  });
+}
+// the birds of a wood, one in every sixth tree by day, and the wood itself
+function birdsAbout(put, [x, y, z], F, sun) {
+  const label = planet.K.label, sings = sun > -.04 && label !== 'frozen' && label !== 'arid' && shower.now < .4, mid = [0, 0, 0];
+  let many = 0;
+  looksRound().trees.forEach(([t, i]) => {
+    const a = t.pos[0] - x, b = t.pos[1] - y, c = t.pos[2] - z, far = Math.sqrt(a * a + b * b + c * c);
+    if (far > 130 || a * F[0] + b * F[1] + c * F[2] < .88 * far) return;
+    if (far < 60) {
+      many++;
+      for (let k = 0; k < 3; k++) mid[k] += t.pos[k];
+    }
+    if (sings && chanceOf(i * 7.31 + 2) < .16) put(`tree ${i}`, SONGS[Math.floor(t.seed) % 5], add(t.pos, mul(norm(t.pos), .8 * t.h)), 1, 130);
+  });
+  if (many > 4) put('wood', 'wood', mul(mid, 1 / many), .3 * Math.min(many / 22, 1) * (.5 + breeze() / 9), 90);
+}
+// the brook, the nearest shore that way, and lava
+function watersAbout(put, up, way) {
+  const p = planet, R = p.R;
+  looksRound().water.forEach(([all, i]) => {
+    let best = null, most = 0;
+    for (const [q, at] of all) {
+      const v = sub(at, cam.pos), far = len(v), c = tubed(dot(v, cam.fwd) / (far || 1), far) / (1 + far / 60);
+      if (far < 150 && c > most) {
+        most = c; best = [q, at];
+      }
+    }
+    if (best) put(`brook ${i}`, best[0].white > .5 ? 'falls' : 'brook', best[1], .8 + .4 * Math.min(best[0].white, 1), 150);
+  });
+  const wet = heightAt(up) < 0;
+  let last = 0;
+  for (const m of p.sea ? [5, 9, 14, 20, 27, 36, 47, 60, 76, 95, 118, 145] : []) {
+    if (heightAt(outFrom(up, way, m)) < 0 === wet) {
+      last = m;
+      continue;
+    }
+    let a = last, b = m;
+    for (let i = 0; i < 5; i++) {
+      const c = (a + b) / 2;
+      if (heightAt(outFrom(up, way, c)) < 0 === wet) a = c; else b = c;
+    }
+    put('shore', p.sea > 1 ? 'lava' : 'surf', mul(outFrom(up, way, b), R + .4), .75, 150);
+    break;
+  }
+  if (p.K.veins)
+    for (let m = 3; m < 46; m *= 1.25) {
+      const d = outFrom(up, way, m);
+      if (matAt(d) === LAVA && heightAt(d) > 0) {
+        put('vein', 'lava', onGround(d, .2), .7, 60);
+        break;
+      }
+    }
+}
+// whatever lives there, and calls
+const CALLS_OF = { ravens: 'raven', covey: 'wings', waders: 'plover', heron: 'heron' };
+function livesAbout(put, up, sun) {
+  const L = living, p = planet;
+  if (L.breed)
+    L.herds.forEach((H, i) => {
+      if (dot(H.mid, up) < 0 || gapTo(H.mid, up) > 180) return;
+      // (of a herd the one he looks at)
+      let best = null, on = -2;
+      for (const b of H.beasts) {
+        const v = sub(onGround(b.d), cam.pos), c = dot(v, cam.fwd) / (len(v) || 1);
+        if (c > on && b !== me.mount) {
+          on = c; best = b;
+        }
+      }
+      if (!best) return;
+      const deep = breedOf(best).low < 130;
+      put(H.mine ? 'his' : `herd ${i}`, deep ? 'low' : H.mine ? 'bugle' : 'calf', onGround(best.d, breedOf(best).leg + .6), 1, 170, {
+        b: best,
+        rate: clamp(breedOf(best).low / (deep ? 95 : 190), .6, 1.4)
+      });
+    });
+  for (const D of wildlife.near) {
+    const b = D.all && D.all[0];
+    if (b && CALLS_OF[D.who]) put(`${D.who} ${D.lot}`, CALLS_OF[D.who], b.p || onGround(b.d, .4), .9, 110);
+  }
+  if (sun < -.04) for (const [k, v] of place.insects) if (sun < v.dusk) put(`cricket ${k}`, 'cricket', v.at, .8, 42, { rate: v.hz / 2950 });
+  if (sun < .1) loonsHere().forEach((d, i) => { if (dot(d, up) > 0) put(`loon ${i}`, 'loon', mul(d, p.R + .4), 1.1, 190); });
+  const S = skein, [name, rate] = CALLS[p.K.label] || ['', 1];
+  if (name && S.shows > .5 && S.birds && S.birds[0]) put('skein', name, S.birds[S.order ? S.order[0] : 0].p, 1.2, 420, { rate });
+}
+// and what somebody has left there
+function thingsAbout(put, up, sun) {
+  const p = planet, R = p.R, W = p.wonder;
+  for (const q of p.left || []) {
+    if (q.gone || dot(q.d, up) < 0) continue;
+    const far = gapTo(q.d, up);
+    if (q.what === 'bell' && far < 120) put(`bell ${q.i}`, 'bell', stoodAt(q, 0, 2.2, 0), .8, 120, { rate: bellNote(q) / PEAL.own });
+    else if (q.what === 'swing' && far < 50) put(`swing ${q.i}`, 'swing', stoodAt(q, 0, 2.6, 0), .6, 50);
+    else if (q.what === 'door' && far < 40 && q.to) put(`door ${q.i}`, behindIt(q), stoodAt(q, 0, 1.1, 0), 1.2, 40, { behind: true });
+  }
+  if (sortHere() === CRYSTAL) {
+    let best = null, most = 0;
+    looksRound().gems.forEach(([t, i]) => {
+      const v = sub(t.pos, cam.pos), far = len(v), c = far < 60 ? tubed(dot(v, cam.fwd) / (far || 1), far) / (1 + far / 20) : 0;
+      if (c > most) {
+        most = c; best = [t, i];
+      }
+    });
+    if (best)
+      put(`crystal ${best[1]}`, 'crystal', add(best[0].pos, mul(norm(best[0].pos), Math.min(.5 * best[0].h, 2.5))), .7, 60, {
+        rate: (note(best[1] % 5) * 2) / BOX_HZ
+      });
+  }
+  // (what the ice does is heard where he holds it to the ground, and more of it by night)
+  if (p.K.label === 'frozen') {
+    const down = dot(cam.fwd, up), m = down < -.06 ? Math.min((len(cam.pos) - R - heightAt(up)) / -down, 40) : 0,
+      d = m && norm(add(cam.pos, mul(cam.fwd, m)));
+    if (d && [ICE, SNOW].includes(matAt(d))) put('ice', 'ice', onGround(d, .05), sun < 0 ? 1.1 : .7, 60);
+  }
+  if (W && W.T && gapTo(W.d, up) < 150) {
+    if (W.T.what === 'tree') put('wonder', 'tree', onGround(W.d, 5), 1, 140);
+    else if (W.T.what === 'pipes') put('wonder', 'steam', onGround(W.d, 3), 1, 140);
+  }
+  if (ship.parked) put('ship', 'ship', ship.pos, .3, 45);
+}
+// what the line at the bottom says of one of them
+const saysOf = q => (q.what === 'giant' ? (q.sleeps ? 'something breathing' : 'the giant') : `${ON_TAPE[q.what].says}${q.behind ? ', behind a door' : ''}`);
+
+// ---- how it comes near
+//
+// How loud a recording is from one moment to the next, by its own samples, the loudest of it 1; or null while it is not there
+function heightsOf(name) {
+  const T = takes[name];
+  if (!T) return null;
+  if (T.shape) return T.shape;
+  const d = T.b.getChannelData(0), n = Math.round(T.b.sampleRate / LISTENS.marks), out = new Float32Array(Math.ceil(d.length / n));
+  let most = 1e-6;
+  for (let i = 0; i < out.length; i++) {
+    let sum = 0, k = i * n;
+    const end = Math.min(k + n, d.length), many = end - k;
+    for (; k < end; k++) sum += d[k] * d[k];
+    out[i] = Math.sqrt(sum / many); most = Math.max(most, out[i]);
+  }
+  for (let i = 0; i < out.length; i++) out[i] /= most;
+  return (T.shape = out);
+}
+// The voice V, so loud at the time t, 0 to 1. (V.said: its last call: which take, from when on, how fast; V.runs: the same of what goes on and on)
+function loudOf(V, t) {
+  if (V.notes) return pipedAt(V, t);
+  const S = V.said || V.runs, all = heightsOf(V.of);
+  if (!S) return 0;
+  const T = takes[V.of];
+  let at = (t - S.at) * S.rate;
+  if (at < 0) return 0;
+  if (V.runs) {
+    if (!all) return .4;
+    at = (at + S.from) % T.b.duration;
+  } else {
+    const [from, long] = T && T.cuts ? T.cuts[S.take] : [0, 1.2];
+    if (at > long) return 0;
+    if (!all) return .5;
+    at += from;
+  }
+  const i = at * LISTENS.marks, k = Math.min(Math.floor(i), all.length - 1);
+  return lerp(all[k], all[Math.min(k + 1, all.length - 1)], i - Math.floor(i));
+}
+// The tube: what goes into it is hollow, as down a drainpipe, and has neither its lows nor its highs. And the world, that steps back for as long: what is
+// outside goes through a filter and a gain of its own from the first time on, and so does the wind
+const tube = { ac: null, in: null, out: null, dull: null, air: null, blows: null, still: null, set: -1 };
+function laysTube() {
+  const T = tube,
+    g = v => {
+      const n = ac.createGain();
+      n.gain.value = v;
+      return n;
+    };
+  const pass = (type, hz, q, db = 0) => {
+    const f = ac.createBiquadFilter();
+    f.type = type; f.frequency.value = hz; f.Q.value = q; f.gain.value = db;
+    return f;
+  };
+  Object.assign(T, { ac, in: g(1), out: g(0), dull: pass('lowpass', 18000, -3), air: g(1), blows: g(1), still: null, set: -1 });
+  const long = ac.createDelay(.05), back = g(.3), soft = pass('lowpass', 1500, -3);
+  long.delayTime.value = .0058;
+  const mouth = T.in.connect(pass('highpass', 150, 0)).connect(pass('peaking', 1050, .9, 4));
+  mouth.connect(T.out); mouth.connect(long); long.connect(soft).connect(back).connect(long);
+  long.connect(g(.45)).connect(T.out); T.out.connect(pass('lowpass', 7200, -3)).connect(master);
+  const sent = g(.2);
+  hull.disconnect(); hull.connect(T.dull).connect(T.air).connect(master); T.air.connect(sent).connect(echo);
+  T.blows.connect(master);
+}
+// how far all of it has stepped back, k: 0 to 1
+function stepsBack(k) {
+  const T = tube;
+  if (!ac || (T.ac !== ac && !k)) return;
+  if (T.ac !== ac) laysTube();
+  // (what hunts by night has nodes of its own put in there the first time it is near: insertStill())
+  const from = stillness.ac === ac ? stillness.blows : wind;
+  if (T.still !== from) {
+    from.disconnect(); from.connect(T.blows); T.still = from;
+  }
+  if (T.set === k) return;
+  T.set = k;
+  const [air, blows, hz] = LISTENS.back, t = ac.currentTime, to = (p, v) => p.setTargetAtTime(v, t, .03);
+  to(T.air.gain, lerp(1, air, k)); to(T.blows.gain, lerp(1, blows, k)); to(T.dull.frequency, 18000 * (hz / 18000) ** k); to(T.out.gain, k);
+}
+// how much is left of the chord that is held, and of the piano (soundTick())
+const heldBack = () => 1 - .8 * recorder.out;
+// One of those that are near: its voice in the tube, by its name; begun if it was not there
+function nearVoice(q) {
+  const R = recorder, had = R.voices.get(q.id);
+  if (had) return had;
+  const K =
+    q.what === 'giant'
+      ? { of: q.voice.of, pace: q.voice.at * (q.sleeps ? .8 : 1.15), top: q.sleeps ? 520 : 1800, rests: q.sleeps ? [.6, 1] : [1.5, 3], loud: 1.4 }
+      : ON_TAPE[q.what];
+  const V = { id: q.id, of: K.of, K, g: null, s: null, said: null, runs: null, next: time + .12, since: time, much: 0, left: 0 };
+  R.voices.set(q.id, V);
+  return V;
+}
+// and a frame on: q: what is known of it just now, or nothing where it is no longer before him; most: how loud the loudest is
+function hearsIt(V, q, most, dt) {
+  const K = V.K, to = q ? (q.much / most) ** .8 * smooth(.004, .03, q.much) : 0, rate = (K.pace || 1) * (q ? q.rate : 1), t = time;
+  V.much += (to - V.much) * (1 - Math.exp(-dt * 9)); V.left = q ? 0 : V.left + dt;
+  if (canHear() && !V.g) {
+    V.g = ac.createGain(); V.g.gain.value = 0;
+    if (tube.ac !== ac) laysTube();
+    if (K.top) {
+      const f = ac.createBiquadFilter();
+      f.type = 'lowpass'; f.Q.value = -3; f.frequency.value = K.top; V.g.connect(f).connect(tube.in);
+    } else V.g.connect(tube.in);
+  }
+  if (V.g) V.g.gain.setTargetAtTime(V.much * LISTENS.loud * (K.loud || 1), ac.currentTime, .05);
+  const lag = q ? lagOf(q.far) : LISTENS.lag, T = takes[V.of];
+  if (!K.rests) {
+    // (it has been going on all the while: he hears it from where it has got to)
+    if (!V.runs) V.runs = { at: t - 9, from: T ? Math.random() * T.b.duration : 0, rate };
+    if (V.g && T && !V.s) runsOn(V, V.g);
+    return;
+  }
+  if (!q || t < V.next) return;
+  // a call: it is seen to set out, and heard as it is there
+  const long = callsOnce(V, rate, V.g, 1, lag);
+  V.next = t + long + lerp(...K.rests, Math.random());
+  if (q.b && !q.b.busy && t > q.b.flee) {
+    q.b.mode = 'look'; q.b.until = t + lag + long;
+  }
+}
+// One call of the voice V, into the node `to` (or nowhere), wait seconds from now. How long that is
+function callsOnce(V, rate, to, loud = 1, wait = 0, bends = null) {
+  const T = takes[V.of], many = T && T.cuts ? T.cuts.length : 1;
+  let one = 0;
+  if (to && play(V.of, loud, { at: ac.currentTime + wait, rate, to, bends })) one = T.last;
+  V.said = { at: time + wait, take: one < many ? one : 0, rate };
+  return (T && T.cuts ? T.cuts[V.said.take][1] : 1.2) / rate;
+}
+// and what goes on and on, from where it has got to
+function runsOn(V, to, loud = 1, bends = null) {
+  const T = takes[V.of], s = (V.s = ac.createBufferSource()), g = (V.gain = ac.createGain()), t = ac.currentTime, long = T.b.duration;
+  s.buffer = T.b; s.loop = true; s.playbackRate.value = V.runs.rate; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(T.loud * loud, t + .06);
+  if (bends) bends.connect(s.playbackRate);
+  s.connect(g).connect(to); s.start(0, (((time - V.runs.at) * V.runs.rate + V.runs.from) % long + long) % long);
+}
+const lagOf = far => LISTENS.lag + Math.min(far / 343, .6);
+function letsGoVoice(V) {
+  recorder.voices.delete(V.id);
+  if (V.s) V.s.stop();
+  if (V.g) V.g.disconnect();
+}
+
+// ---- one frame of it
+function recorderStep(dt) {
+  const R = recorder, t = time;
+  // (another world, or the title over this one: all of it is put away)
+  if (R.of !== planet.beacons || (mode === 'title' && (R.how || R.out || R.tune || R.stands || R.winds))) {
+    for (const V of [...R.voices.values()]) letsGoVoice(V);
+    if (R.how || R.tune) stopsHearing();
+    comesHome();
+    Object.assign(R, { of: planet.beacons, out: 0, list: [], tune: null, down: null, looked: -9, clacks: -9, called: -9 }); stepsBack(0);
+  }
+  if (!(dt > 0) || mode === 'title' || mode === 'loading') return;
+  if (R.sent && mode === 'walk') findsIt();
+  if (R.since > t || R.clacks > t || R.called > t) R.since = R.clacks = R.called = -9;
+  // (whatever has taken his hands from it)
+  if ((R.how === 'hears' || R.tune) && !mayHear()) {
+    R.down = null;
+    if (R.tune) endsTune();
+    if (R.how === 'hears') stopsHearing();
+  }
+  if (R.stands) standsOn(dt);
+  if (R.winds) windsOn(dt);
+  const on = R.how === 'hears' && t - R.since >= LISTENS.begins, there = R.stands || (R.winds && R.winds.S);
+  if (!on && !R.out && !R.tune && !R.voices.size && !R.spins && !R.eye && !there) return;
+  if (on) {
+    if (acting() !== 'hears') acts('hears');
+    R.way = cam.fwd; R.worn = true;
+    tune.next = Math.max(tune.next, t + 6);
+    if (tune.ends > t) hush();
+    listensOn(dt);
+  }
+  R.out = clamp(R.out + (on ? dt : -dt) / LISTENS.goes, 0, 1);
+  if (R.out && !me.mount && !me.hang && !STILL.matches) me.wide += (-1.3 * smooth(0, 1, R.out) - me.wide) * (1 - Math.exp(-dt * 14));
+  stepsBack(smooth(0, 1, R.out));
+  if (!on) for (const V of [...R.voices.values()]) {
+    hearsIt(V, null, 1, dt);
+    if (V.left > .7) letsGoVoice(V);
+  }
+  if (R.tune) takesTune();
+  // the reels, and the eye
+  const takes_ = (on && !!R.on && R.had !== R.on && R.got > 0) || !!R.tune, V = R.voices.get(R.on);
+  if (!there) R.spins += ((takes_ ? 3.4 : 0) - R.spins) * (1 - Math.exp(-dt * (takes_ ? 9 : 14)));
+  if (!there && !takes_ && R.spins < .02) R.spins = 0;
+  R.turned += R.spins * dt;
+  R.eye += ((there && !there.over ? loudOf(there.V, t) : V ? loudOf(V, t) : R.tune && pipe.key >= 0 ? .8 : 0) - R.eye) * (1 - Math.exp(-dt * 20));
+  if (!on && !R.tune && R.eye < .01) R.eye = 0;
+}
+// He listens: what there is before him is looked for again and again, the loudest of it heard, and the best of that taken
+function listensOn(dt) {
+  const R = recorder, t = time;
+  if (t - R.looked > .12) {
+    R.looked = t; R.list = soundsAbout();
+    // (he keeps to the one he has, unless another is clearly louder)
+    const old = R.list.find(q => q.id === R.on), best = R.list[0];
+    const now = old && best && old.much * 1.35 > best.much ? old : best && best.much > .012 ? best : null;
+    if (now && now.id !== R.on) {
+      if (R.got < .3 || R.lost > LISTENS.slips || !old) Object.assign(R, { on: now.id, got: 0, lost: 0, full: 0, had: '' });
+    } else if (!now) R.on = null;
+    const its = R.list.find(q => q.id === R.on);
+    if (its) R.overs = tautOver(its.at, mikeAt());
+    if (!its || its.id !== R.overOf) R.over = null;
+    R.overOf = its && its.id;
+  } else for (const q of R.list) if (q.b) q.at = onGround(q.b.d, breedOf(q.b).leg + .6);
+  if (R.overs) R.over = R.over ? R.over.map((v, i) => v + (R.overs[i] - v) * (1 - Math.exp(-dt * 7))) : R.overs;
+  const most = Math.max(...R.list.map(q => q.much), .02), heard_ = R.list.slice(0, LISTENS.most);
+  for (const q of heard_) hearsIt(nearVoice(q), q, most, dt);
+  for (const V of [...R.voices.values()]) if (!heard_.some(q => q.id === V.id)) {
+    hearsIt(V, null, 1, dt);
+    if (V.left > .7) letsGoVoice(V);
+  }
+  const q = R.list.find(q => q.id === R.on), V = R.voices.get(R.on);
+  if (!q || !V || q.much < .4 * most) {
+    R.lost += dt;
+    if (R.lost > LISTENS.slips) R.got = R.full = 0;
+    return;
+  }
+  R.lost = 0;
+  if (R.had === q.id || (R.picked ?? -9) >= R.since || !(V.runs ? t - V.since > lagOf(q.far) * .5 : V.said && t > V.said.at)) return;
+  R.got += dt; R.full = R.got / LISTENS.full;
+  if (R.got >= LISTENS.full) {
+    R.had = q.id; R.full = 1; learns(1048576);
+    newTape({ what: q.what, rate: V.K.pace ? V.K.pace * q.rate : q.rate, of: V.of, says: saysOf(q), top: V.K.top });
+  }
+}
+// The machine clacks: it is on the tape
+function clack(hard = 1) {
+  recorder.clacks = time;
+  if (!canHear()) return;
+  play('latch', .3 * hard, { rate: 1.75, hz: 4200, to: master }); play('clop', .14 * hard, { rate: 2.1, hz: 3600, to: master, at: ac.currentTime + .02 });
+}
+
+// ---- the tapes
+//
+// Each is what is on it (what, of, rate, top; or of the flute its notes), what it is called (says), and which world it is from and when. All are kept, the
+// last of them last; what he takes twice on one world lies over what was there.
+const TAPES = 'planet.txt/tapes', tapes = { all: [] };
+const isNote = n => Array.isArray(n) && n.every(Number.isFinite), isPart = (v, most) => Number.isInteger(v) && v >= 0 && v < most;
+function isTape(q) {
+  if (!q || typeof q !== 'object' || !['what', 'says', 'world', 'seed'].every(k => typeof q[k] === 'string') || !(q.at > 0)) return false;
+  if (q.what === 'flute')
+    return (
+      Number.isFinite(q.key) &&
+      [q.notes, q.songs].every(all => Array.isArray(all) && all.every(isNote)) &&
+      q.notes.length > 0 &&
+      q.notes.every(([k, i, at, long]) => isPart(k, 5) && isPart(i, 5) && at >= 0 && long > 0)
+    );
+  return (
+    q.rate > .1 &&
+    q.rate < 9 &&
+    (q.what === 'giant' ? Object.values(VOICES).some(V => V.of === q.of) : Object.hasOwn(ON_TAPE, q.what) && ON_TAPE[q.what].of === q.of)
+  );
+}
+const isSame = (a, b) => a.what === b.what && a.seed === b.seed && a.at === b.at && a.says === b.says;
+function readsTapes() {
+  try {
+    const all = JSON.parse(localStorage.getItem(TAPES) || '[]');
+    // (one that is known already stays the one it is: the machine has it, or what hunts by night)
+    if (Array.isArray(all)) tapes.all = all.filter(isTape).map(q => {
+      const had = tapes.all.find(o => isSame(o, q));
+      if (had) had.gone = q.gone;
+      return had || q;
+    });
+  } catch (e) {
+    /* no storage, or nothing sensible in it */
+  }
+}
+readsTapes();
+recorder.worn = tapes.all.length > 0; recorder.tape = tapes.all[tapes.all.length - 1] || null;
+function keepsTapes() {
+  try { localStorage.setItem(TAPES, JSON.stringify(tapes.all)); } catch (e) { /* not kept, then */ }
+}
+function newTape(q) {
+  readsTapes(); // (another tab may have some since)
+  const T = { ...q, world: planet.words ? planet.words.name : planet.name, seed: planet.seed, at: Math.floor(Date.now() / 1000) };
+  tapes.all = tapes.all.filter(o => o.what === 'flute' || !(o.what === T.what && o.seed === T.seed && o.says === T.says)); tapes.all.push(T);
+  recorder.tape = T; recorder.took = time; keepsTapes(); clack();
+  return T;
+}
+
+// He plays, and it takes that: which key, which note that is, when, and for how long; and the songs in it
+function beginsTune() {
+  Object.assign(recorder, { tune: { from: time, notes: [], songs: [], on: false }, full: 0, worn: true }); clack(.6); learns(8388608);
+  // (the note he is at is the first of it)
+  if (noteSounds()) recordsNote(pipe.key);
+}
+function recordsNote(k) {
+  const Q = recorder.tune;
+  if (!Q) return;
+  const n = Q.notes.length, last = Q.notes[n - 1], at = Math.max(pipe.since - Q.from, 0);
+  if (last && Q.on) last[3] = Math.max(at - last[2], .08);
+  if (n < 160) {
+    Q.notes.push([k, pipe.hands[k], at, .25]); Q.on = true;
+  }
+}
+const recordsSong = n => { const Q = recorder.tune; if (Q) Q.songs.push([n, time - Q.from]); };
+// a frame of it: how long the last note is, and whether he has put the flute away
+function takesTune() {
+  const Q = recorder.tune, n = Q.notes.length, last = Q.notes[n - 1], a = time - Q.from;
+  recorder.full = Math.min(a / 45, 1);
+  if (last && Q.on) {
+    last[3] = Math.max(Math.min(a, pipe.key < 0 ? pipe.last - Q.from : a) - last[2], .1);
+    if (pipe.key < 0) Q.on = false;
+  }
+  if (!(pipe.out || stopsOpen()) || a > 45 || a < 0) endsTune();
+}
+function endsTune() {
+  const R = recorder, Q = R.tune;
+  R.tune = null;
+  // (a note or two are no tune)
+  if (!Q || Q.notes.length < 3) return void clack(.5);
+  const from = Q.notes[0][2], cut = v => +Math.max(v - from, 0).toFixed(2);
+  newTape({
+    what: 'flute',
+    of: '',
+    says: 'your flute',
+    key: planet.key,
+    notes: Q.notes.map(([k, i, at, long]) => [k, i, cut(at), +long.toFixed(2)]),
+    songs: Q.songs.map(([n, at]) => [n, cut(at)])
+  });
+}
+
+// ---- how he holds it
+//
+// (DOES) The microphone out to where he looks, at the end of his arm, his right shoulder before; the other hand at the flap of his cap, over his ear
+DOES.hears = (B, s, T) => {
+  const k = smooth(0, 1, recorder.out), t = s.t, w = STILL.matches ? 0 : 1, [x, y, z] = inHisAxes(B, recorder.way),
+    yaw = clamp(Math.atan2(x, z), -1.2, 1.2);
+  if (!k) return;
+  const turn = (yaw * .85 - .62) * k, c = Math.cos(turn), n = Math.sin(turn), was = [T[HIS.chest], T[HIS.chest + 2]];
+  T[HIS.chest] = was[0] * c + was[1] * n;
+  T[HIS.chest + 2] = was[1] * c - was[0] * n;
+  T[HIS.spine] += .05 * k;
+  T[HIS.spine + 2] += (.04 - .08 * y) * k;
+  // (rather to his right than ahead, so that it is seen from behind him; and up as far as he looks up)
+  const C = chestOf(T), S = fromChest(C, BONES.shoulder, -.03, 0), breath = .006 * Math.sin(t * 1.7), a = yaw + .8,
+    out = .5 * Math.cos(.8 * Math.asin(clamp(y, -1, 1)));
+  mixV(T, HIS.hands + 3, [S[0] + out * Math.sin(a), S[1] + .06 + .42 * y + breath, S[2] + out * Math.cos(a)], k);
+  mixV(T, HIS.elbows + 3, [.4, -1, -.35], k);
+  mixV(T, HIS.hands, fromChest(C, -.115, .2 + .004 * w * Math.sin(t * 2.1), .05), k);
+  mixV(T, HIS.elbows, [-1, -.15, .12], k);
+  T[HIS.grips + 1] = lerp(T[HIS.grips + 1], .95, k);
+  T[HIS.grips] = lerp(T[HIS.grips], .1, k);
+  T[HIS.eyes + 1] -= .06 * k;
+};
+// (followed()) and the eye comes nearer meanwhile, over his right shoulder
+const comesClose = ([far, high]) => {
+  const k = smooth(0, 1, recorder.out) * (recorder.how === 'hears' ? 1 : .5);
+  return k ? [lerp(far, far > 4.5 ? far * .86 : 2.7, k), high] : [far, high];
+};
+const asideOf = () => (recorder.how === 'hears' ? 2.1 : 1);
+// (onScreen()) the light goes to where what he hears best is, and the rest of the picture stands back. [where on the screen, how much]
+const litAt_ = [0, 0, 0];
+function heldTo() {
+  const R = recorder, B = brought, L = litAt_;
+  if (B.much || !R.out || mode !== 'walk') {
+    L[0] = B.x; L[1] = B.y; L[2] = B.much;
+    return L;
+  }
+  const q = R.list.find(q => q.id === R.on), at = q && q.id !== 'wind' ? onPicture(q.at) : null, W = gl.drawingBufferWidth,
+    H = gl.drawingBufferHeight, sees = at && at[2] > .5, x = sees ? clamp(at[0] / W, .15, .85) : .5, y = sees ? clamp(1 - at[1] / H, .2, .8) : .52,
+    k = 1 - Math.exp(-6 * clamp(time - (R.lit_ ?? -9), 0, .1));
+  R.lit_ = time;
+  if (R.out < .1) R.lights = null;
+  R.lights = R.lights ? [lerp(R.lights[0], x, k), lerp(R.lights[1], y, k)] : [x, y]; L[0] = R.lights[0];
+  L[1] = R.lights[1]; L[2] = .32 * smooth(0, 1, R.out);
+  return L;
+}
+
+// ---- how the machine is built
+//
+// A flat case covered in leather with a brass plate on it, two reels that do not match, the one of tin and the other of brass, a cloth over the horn that it
+// speaks through, a handle of rope, and a green eye. Where one corner was broken it is bound with string. (put: a piece, as dresses() has it; o: the middle of
+// it, from the eye; X, Y, Z: to its right, up, and out of its face; k: how large; full: how much is on the right reel)
+const CASED = {
+  case: '#5d3a24',
+  edge: '#38241a',
+  plate: '#8d7140',
+  tin: '#c3c0b4',
+  brass: '#b98d45',
+  band: '#3f2519',
+  cloth: '#93815c',
+  eye: '#58ff9a',
+  cord: '#cdb98a',
+  fur: '#8d8069',
+  stick: '#23201e'
+};
+for (const k of Object.keys(CASED)) CASED[k] = linear(hex(CASED[k]));
+const OF_CASE = 236, OF_PLATE = 237, OF_REEL = 238, OF_BAND = 239, OF_MIKE = 240;
+function laysMachine(put, o, X, Y, Z, k, { full = 0, turned = 0, eye = 0, near = true } = {}) {
+  const C = CASED, at = (x, y, z) => off3(o, X, x * k, Y, y * k, Z, z * k), thin = mul(Z, .64), flat = mul(Z, .86);
+  for (const y of [.052, -.052]) put(at(-.095, y, 0), .062 * k, at(.095, y, 0), .062 * k, C.case, OF_CASE, thin);
+  put(at(-.1, 0, .002), .07 * k, at(.1, 0, .002), .07 * k, C.case, OF_CASE, thin);
+  put(at(-.09, .024, .02), .066 * k, at(.09, .024, .02), .066 * k, C.plate, OF_PLATE, flat);
+  // the reels: what is wound on each, and over it the reel itself, with three holes in it
+  for (const j of [-1, 1]) {
+    const x = j * .075, much = j > 0 ? full : 1 - full, r = Math.sqrt(lerp(.0007, .0034, much)), a = j * .4 + turned * (j > 0 ? 1.06 : .94);
+    put(at(x, .03, .032), (r + .004) * k, at(x, .03, .034), (r + .004) * k, C.band, OF_BAND, flat);
+    put(at(x, .03, .041), .062 * k, at(x, .03, .042), .062 * k, j < 0 ? C.tin : C.brass, OF_REEL, mul(Z, .92));
+    if (near) for (let i = 0; i < 3; i++) {
+      const w = a + i * 2.0944, q = at(x + .034 * Math.cos(w), .03 + .034 * Math.sin(w), .049);
+      put(q, .017 * k, q, .017 * k, C.edge, OF_BAND, flat);
+    }
+    const hub = at(x, .03, .052);
+    put(hub, .013 * k, hub, .013 * k, C.edge, OF_BAND, flat);
+  }
+  // (the horn behind its cloth, the head the tape runs over, and the eye)
+  put(at(-.055, -.066, .034), .031 * k, at(.02, -.066, .034), .031 * k, C.cloth, OF_REEL, flat);
+  put(at(.05, -.052, .036), .016 * k, at(.066, -.052, .036), .016 * k, C.brass, OF_BAND, thin);
+  const e = at(.103, -.068, .04);
+  put(e, .017 * k, e, .017 * k, C.edge, OF_PLATE, flat);
+  put(at(.103, -.068, .046), (.007 + .006 * eye) * k, at(.103, -.068, .047), (.007 + .006 * eye) * k, C.eye, OF_REEL, undefined, .25 + .75 * eye, LAVA);
+  if (!near) return;
+  const h = [at(-.085, .1, 0), at(-.05, .142, 0), at(.05, .142, 0), at(.085, .1, 0)];
+  for (let i = 0; i < 3; i++) put(h[i], .0085 * k, h[i + 1], .0085 * k, C.cord, OF_BAND);
+  for (const z of [-.02, .01]) put(at(-.158, -.075, z), .007 * k, at(-.118, -.112, z), .007 * k, C.cord, OF_BAND);
+}
+// where the microphone is, its middle and which way it points: in his hand, or before his own eyes
+function mikeAt() {
+  const R = recorder, w = R.way, B = him;
+  if (isSeen() && B.J && B.of === planet.seed) return add(B.J.W[1], mul(w, .15));
+  const right = norm(cross(cam.fwd, cam.up)), k = smooth(0, 1, R.out);
+  return off3(cam.pos, cam.fwd, .62, right, .19, cam.up, -.13 - .3 * (1 - k));
+}
+// (lifeNow()) All that is to be seen of it
+function laysRecorder(seen) {
+  const R = recorder, B = him, C = CASED;
+  if (mode !== 'walk' || !(R.worn || R.out)) return;
+  const own = !seen && !isSeen() && !reel.eyes, far = seen ? len(sub(B.J.top, cam.pos)) : 1, thin = far * .0011, k = smooth(0, 1, R.out),
+    g = B.u || cam.up;
+  const put = (a, ra, b, rb, col, part, flat, glow = 0, mat = SHIP) =>
+    piece(a, Math.max(ra, thin), b, Math.max(rb, thin), col, part, B.lit, glow, mat, g, -1e5, 0, flat);
+  if (seen && !R.stands && !R.winds) {
+    // on his strap: flat against his hip, and up where he sees it as he holds the other
+    const J = B.J, t = B.t, bob = STILL.matches ? 0 : .012 * Math.sin(t * 2.3) + .05 * clamp(-(B.rose || 0), -1, 1);
+    const n = norm(off3(EVEN, J.hx, -lerp(.92, .6, k), J.hy, lerp(.16, .62, k) + bob, J.hz, -lerp(.35, .5, k))), Y = square(J.hy, n),
+      o = sub(off3(J.hip, J.hx, -lerp(.185, .225, k), J.hy, lerp(-.035, .03, k), J.hz, lerp(-.02, .05, k)), cam.pos);
+    laysMachine(put, o, cross(Y, n), Y, n, lerp(.8, 1, k), { full: R.full || (R.tape ? .5 : 0), turned: R.turned, eye: R.eye, near: far < 14 });
+    // (what it hangs on)
+    const sh = sub(off3(J.top, J.cx, .07, J.cy, .06, J.cz, .06), cam.pos), hangs = off3(o, Y, .1, n, 0, EVEN, 0);
+    put(sh, .012, hangs, .012, C.edge, OF_BAND);
+  }
+  if (!k || !(seen || own)) return;
+  // the microphone: a stick, and on it a cover of fur against the wind; and its cord
+  const w = R.way, m = sub(mikeAt(), cam.pos), shake = STILL.matches ? 0 : .004 * Math.sin(time * 17), tip = add(m, mul(w, .07)), size = own ? .8 : 1;
+  put(add(m, mul(w, -.15)), .013 * size, m, .014 * size, C.stick, OF_MIKE);
+  put(m, .04 * size, tip, .036 * size, C.fur, OF_MIKE, undefined, 0, FUR);
+  put(add(m, mul(w, .035)), (.046 + shake) * size, add(m, mul(w, .04)), (.045 + shake) * size, C.fur, OF_MIKE, undefined, 0, FUR);
+  if (seen) {
+    const J = B.J, a = sub(J.W[1], cam.pos), b = sub(off3(J.hip, J.hx, -.12, J.hy, .1, J.hz, .1), cam.pos);
+    let last = a;
+    for (let i = 1; i <= 6; i++) {
+      const s = i / 6, q = add(mix3(a, b, s), mul(B.u, -.62 * s * (1 - s)));
+      put(last, .006, q, .006, C.stick, OF_MIKE); last = q;
+    }
+  }
+}
+
+// ---- a sound on its way
+//
+// How high over the line between them the way from a to b goes: like a thread pulled taut over the land that lies between, at so many places evenly along
+// it, m
+const OVERS = 20;
+function tautOver(a, b) {
+  const R = planet.R, sea = planet.sea ? 0 : -1e9, far = len(sub(b, a)), up = Array.from({ length: OVERS + 1 }, (_, i) => {
+    const p = mix3(a, b, i / OVERS);
+    return i && i < OVERS ? Math.max(R + Math.max(groundAt(norm(p)), sea) + .7 * smooth(0, .3, Math.min(i, OVERS - i) / OVERS) - len(p), 0) : 0;
+  });
+  // (from each corner of it to the one that is steepest from there)
+  for (let i = 0; i < OVERS; ) {
+    let to = i + 1, most = -1e9;
+    for (let k = i + 1; k <= OVERS; k++) {
+      const rise = (up[k] - up[i]) / (k - i);
+      if (rise >= most) {
+        most = rise; to = k;
+      }
+    }
+    for (let k = i + 1; k < to; k++) up[k] = up[i] + most * (k - i);
+    i = to;
+  }
+  // (its corners taken off, and a little slack)
+  for (let n = 0; n < 2; n++) for (let i = 1, was = up[0]; i < OVERS; i++) {
+    const now = up[i];
+    up[i] = Math.max(now, (was + 2 * now + up[i + 1]) / 4); was = now;
+  }
+  return up.map((v, i) => v + .02 * Math.min(far, 60) * Math.sin((Math.PI * i) / OVERS));
+}
+// The way from a to b, in n steps that are of about one length in the picture: each [where, how far along, 0 to 1]; none where all of it is behind him
+function strandWay(a, b, over, n, own = 0) {
+  if (dot(sub(a, cam.pos), cam.fwd) < 0 && dot(sub(b, cam.pos), cam.fwd) < 0) return [];
+  const c = cam.pos, z0 = Math.max(len(sub(a, c)), .4), z1 = Math.max(len(sub(b, c)), .4), even = Math.abs(z0 - z1) < .2 * z0,
+    up = norm(mix3(a, b, .5)), side = norm(cross(sub(b, a), up)), long = len(sub(b, a)), sways = STILL.matches ? 0 : Math.min(.05 * long, .3),
+    out = [];
+  for (let i = 0; i <= n; i++) {
+    const u = i / n, s = even ? u : (z0 - 1 / lerp(1 / z0, 1 / z1, u)) / (z0 - z1), ends = Math.min(12 * s * (1 - s), 1),
+      k = Math.min(Math.floor(s * OVERS), OVERS - 1);
+    out.push([
+      off3(
+        mix3(a, b, s),
+        up,
+        lerp(over[k], over[k + 1], s * OVERS - k) + .3 * sways * ends * Math.sin(s * long * .5 + time * 1.9 + own),
+        side,
+        sways * ends * Math.sin(s * long * .37 - time * 1.4 + own),
+        EVEN,
+        0
+      ),
+      s
+    ]);
+  }
+  return out;
+}
+// (lifeNow()) the brown tape it comes along
+function laysBand() {
+  const R = recorder, q = R.list.find(q => q.id === R.on);
+  if (R.how !== 'hears' || !q || q.id === 'wind' || !R.out || !R.over) return;
+  const c = cam.pos, n = 24, W = strandWay(q.at, add(mikeAt(), mul(R.way, .1)), R.over, n), k = smooth(.3, 1, R.out), up = norm(c);
+  R.strand = W;
+  for (let i = 0; i + 1 < W.length; i++) {
+    const a = sub(W[i][0], c), b = sub(W[i + 1][0], c), fa = len(a), fb = len(b);
+    if (dot(b, cam.fwd) < .1) continue;
+    const on = norm(sub(b, a)), eye = norm(square(mul(a, -1), on)), turn = STILL.matches ? .5 : .75 * Math.sin(W[i][1] * 11 + time * 1.1),
+      n = add(mul(eye, Math.cos(turn)), mul(cross(on, eye), Math.sin(turn)));
+    const wide = f => Math.max(.021 * k, f * .0008);
+    piece(a, wide(fa), b, wide(fb), CASED.band, OF_BAND, 1, .02, SHIP, up, -1e5, 0, mul(n, .85));
+  }
+}
+// and the strokes along it, square to the way it goes in the picture. loud(s): how loud what is so far along the way was as it left, 0 to 1; W: that way
+// (strandWay()); tall: how many rows of the picture the loudest goes out from the middle, near by
+// (inks: from what is quiet to what is loud; the four signs they are made of; over: how far out of the picture they are still drawn, points)
+const STROKES = {
+  inks: Array.from({ length: 9 }, (_, i) => mix3([.8, .62, .42], [1, .97, .88], i / 8)),
+  signs: [...".-|'"].map(c => GLYPH_OF.get(c)),
+  over: 70
+};
+// from where to where, 0 to 1, on its way from a to b it is within the picture, which is so many points across, and some over that
+function spanIn(a, b, most) {
+  const { over } = STROKES, d = b - a;
+  if (Math.abs(d) < 1e-3) return a < -over || a > most + over ? [1, 0] : [0, 1];
+  const u = (-over - a) / d, v = (most + over - a) / d;
+  return [Math.max(Math.min(u, v), 0), Math.min(Math.max(u, v), 1)];
+}
+function strandLetters(W, f, loud, tall, shows = 1) {
+  const { cw, ch } = view, at = W.map(([p]) => onPicture(p, f)), [dot_, dash, bar_, tick] = STROKES.signs;
+  let left = 0;
+  for (let i = 0; i + 1 < at.length; i++) {
+    const [x0, y0, z0, f0] = at[i], [x1, y1, z1, f1] = at[i + 1];
+    if (z0 < .35 || z1 < .35) continue;
+    const steep = Math.abs(y1 - y0) > 1.25 * Math.abs(x1 - x0), l = steep ? Math.abs(y1 - y0) : Math.hypot(x1 - x0, y1 - y0),
+      step = steep ? ch * .8 : Math.max(cw * .95, 5), [xs, xe] = spanIn(x0, x1, letters.wide), [ys, ye] = spanIn(y0, y1, letters.high),
+      from = Math.max(xs, ys) * l, to = Math.min(xe, ye) * l;
+    if (left < from) left += Math.ceil((from - left) / step) * step;
+    for (; left < to; left += step) {
+      const u = left / l, far = lerp(f0, f1, u) - .15, a = loud(lerp(W[i][1], W[i + 1][1], u)),
+        h = a ** .65 * tall * lerp(.7, 1, smooth(40, 5, far)) * (steep ? 1.5 : 1), x = Math.round(lerp(x0, x1, u)), y = Math.round(lerp(y0, y1, u)),
+        ink = STROKES.inks[Math.round(Math.min(a * 1.4, 1) * 8)], deep_ = 1 - Math.exp(-far / 120) - .01,
+        k = shows * lerp(.5, 1, Math.min(a * 3.5, 1)), n = Math.floor(h + .45);
+      setLetter(x, y, far, deep_, a < .05 ? dot_ : steep || h < .5 ? dash : bar_, ink, k, -1, 0, 1);
+      for (let r = 1; r <= n; r++) {
+        const part = Math.min(h + .8 - r, 1), ends = part < .7;
+        if (steep) {
+          const by = Math.round(r * cw * .96);
+          setLetter(x + by, y, far, deep_, ends ? dot_ : dash, ink, k * part, -1, 0, 1);
+          setLetter(x - by, y, far, deep_, ends ? dot_ : dash, ink, k * part, -1, 0, 1);
+        } else {
+          const by = Math.round(r * ch * .92);
+          setLetter(x, y - by, far, deep_, ends ? tick : bar_, ink, k * part, -1, 0, 1);
+          setLetter(x, y + by, far, deep_, ends ? dot_ : bar_, ink, k * part, -1, 0, 1);
+        }
+      }
+    }
+    if (left < l) left += Math.ceil((l - left) / step) * step;
+    left -= l;
+  }
+}
+function recorderLetters(f) {
+  const R = recorder, t = time, V = R.voices.get(R.on), q = R.list.find(q => q.id === R.on);
+  goesOut(f); backLetters(f); puddleLetters(f);
+  if (R.how === 'hears' && V && q && q.id !== 'wind' && R.strand) {
+    const lag = lagOf(q.far);
+    strandLetters(R.strand, f, s => loudOf(V, t + (1 - s) * lag) * V.much, 4.6, smooth(.4, 1, R.out));
+  }
+}
+// (drawOver()) What the line at the bottom says meanwhile; whether there is anything
+function recorderLine(cols, low) {
+  const R = recorder;
+  if (ui.journal || ui.chart) return false;
+  if (R.tune && !lesson.n) {
+    put(Math.floor((cols - 10) / 2), low, 'your flute', 9);
+    return true;
+  }
+  const once = saysOnce();
+  if (once) {
+    const k = once[1] || (pad_.on ? 'up' : touched ? 'tape' : 'r'), x = Math.floor((cols - k.length - once[0].length - 2) / 2);
+    put(x, low, k, 11); put(x + k.length + 2, low, once[0], 9);
+    return true;
+  }
+  if (R.how !== 'hears' || R.out < .5) return false;
+  const q = R.list.find(q => q.id === R.on),
+    says = R.hole > .55 ? 'nothing at all' : q ? saysOf(q) : planet.atmo ? 'nothing' : 'no air, and not a sound', has = q && R.had === q.id,
+    more = has ? '  on tape' : '', x = Math.floor((cols - says.length - more.length) / 2);
+  put(x, low, says, has || !q || q.much > .05 ? 9 : 10);
+  if (has) put(x + says.length + 2, low, 'on tape', 11);
+  fiveLine(cols, low);
+  return true;
+}
+
+// ---- he sets it down, and it plays
+//
+// r, pressed shortly, and he puts the machine on the ground before him. It plays what it has, over and over, with the colour a small tape has: narrow, a
+// little unsteady, and with some hiss; and as long as there is tape on the left reel. Pressed again, from however far, the tape winds itself up, backwards
+// and fast, and the machine comes back to his hip along it. So there is always one, and it is never lost.
+//
+// What it plays goes out as strokes, to whoever hears it (S.ears): he is one of them, as long as he is near.
+const PLAYED = {
+  ahead: [1.15, .85, 1.45, 1.8], // how far before him he may put it, m (and rather to his right, where it is seen past him)
+  goes: .4,          // how long that takes, s
+  large: 1.4,        // how much larger it is there than on his hip
+  leads: .5,         // how much of the tape is bare before the first sound, s
+  lasts: 60,         // how long a tape is, s
+  rests: 1.35,       // how much longer the rests between two calls are than as he took them
+  loud: 1.05,        // how loud it is
+  sees: 34,          // how far off he may be for that to be seen to come to him, m
+  fast: 90,          // how fast it goes out, as it is seen, m/s
+  back: [.6, .011, 2.3], // how long it takes to come back: that, and so much longer for every metre, and never more, s
+  round: [.16, 5],   // it comes in a bow, from his right, where he does not stand before it: so much of the way to one side, and never more, m
+  hurry: 5           // how many times as fast the tape goes past as it winds itself up
+};
+Object.assign(recorder, {
+  stands: null,      // the machine where it stands (setsItDown()), or null
+  winds: null,       // the same on its way back: { S, since, secs, from, over }
+  again: -9          // when he last pressed r with nothing in it to be played
+});
+// the voice of what is on a tape (hearsIt(), loudOf())
+const kindOf = T => (T.what === 'giant' ? { of: T.of, rests: [1.5, 3], loud: 1.3 } : ON_TAPE[T.what]);
+const voiceOf = T => ({ id: 'tape', of: T.of, K: kindOf(T), said: null, runs: null, notes: T.notes || null, s: null, next: 0 });
+
+// ---- the sound of a small machine
+//
+// what goes into it comes out of a horn no larger than a hand: neither lows nor highs, a little too loud for it, and its pitch wavers with the reels
+const speaker = { ac: null, in: null, out: null, low: null, pan: null, bends: null, hiss: null, to: null, looked: -9 };
+function laysSpeaker() {
+  const Q = speaker,
+    g = v => {
+      const n = ac.createGain();
+      n.gain.value = v;
+      return n;
+    };
+  const pass = (type, hz, q, db = 0) => {
+    const f = ac.createBiquadFilter();
+    f.type = type; f.frequency.value = hz; f.Q.value = q; f.gain.value = db;
+    return f;
+  };
+  const wave = (hz, much) => {
+    const o = ac.createOscillator();
+    o.frequency.value = hz; o.connect(g(much)).connect(Q.bends); o.start();
+  };
+  Object.assign(Q, { ac, in: g(1), out: g(0), low: pass('lowpass', 6000, -3), pan: ac.createStereoPanner(), bends: g(1), hiss: g(0), to: null });
+  const full = ac.createWaveShaper();
+  full.curve = Float32Array.from({ length: 513 }, (_, i) => Math.tanh((i / 256 - 1) * 1.7) / 1.7);
+  Q.in
+    .connect(pass('highpass', 270, 0))
+    .connect(pass('peaking', 1750, .8, 5))
+    .connect(pass('lowpass', 4200, 0))
+    .connect(full)
+    .connect(Q.out);
+  // (slowly with each round of a reel, and quickly with the wheel that draws the tape along)
+  wave(.61, .0042); wave(.97, .0021); wave(6.3, .0013);
+  const s = ac.createBufferSource();
+  s.buffer = hiss; s.loop = true; s.playbackRate.value = .7;
+  s.connect(pass('bandpass', 3300, .5))
+    .connect(Q.hiss)
+    .connect(Q.out);
+  s.start(); Q.out.connect(Q.low).connect(Q.pan);
+}
+// how it is heard from where he is: at, where it is; on: whether the tape runs
+function heardAt(at, on) {
+  const Q = speaker, t = ac.currentTime, to = planet.atmo ? outside : master;
+  if (Q.to !== to) {
+    Q.pan.disconnect(); Q.pan.connect(to); Q.to = to;
+  }
+  if (Math.abs(time - Q.looked) < .05) return;
+  Q.looked = time;
+  const far = len(sub(at, cam.pos)), goes = (p, v) => p.setTargetAtTime(v, t, .04);
+  // (where there is no air the cord of his cap brings it, as near as far)
+  const left = recorder.stands ? 1 - (recorder.stands.taken || 0) ** 2 : 1;
+  goes(Q.out.gain, (planet.atmo ? 1 / (1 + far / 9) : .3) * PLAYED.loud * left);
+  goes(Q.low.frequency, planet.atmo ? 1100 + 6000 / (1 + far / 34) : 2600);
+  goes(Q.pan.pan, planet.atmo ? Math.sin(bearing(at)) * .8 * Math.min(far / 3, 1) : 0); goes(Q.hiss.gain, on ? .016 : 0);
+}
+
+// ---- down, and on
+//
+// Where before him it can stand: [the place, how high the ground is]
+function spotBefore() {
+  const m = me, wet = planet.sea ? .12 : -1e9;
+  for (const far of PLAYED.ahead)
+    for (const a of [.62, .85, .4, 1.1, .1, -.5, -1, 1.6, -1.6]) {
+      const d = outFrom(m.dir, veer(m.fwd, m.dir, a), m.mount ? far + 1 : far), h = floorAt(d);
+      if (h > wet && matAt(d) !== LAVA && Math.abs(h - floorAt(m.dir)) < .8 && !housed(d, .2) && !UPRIGHT.has(matAt(d))) return [d, h];
+    }
+  return [outFrom(m.dir, m.fwd, .5), Math.max(floorAt(m.dir), planet.sea ? .05 : -1e9)];
+}
+function setsItDown() {
+  const R = recorder, m = me, T = R.tape;
+  if (R.stands || R.winds || !T || !mayHear()) return false;
+  const up = m.hang ? norm(m.hang.body) : m.dir, from = add(cam.pos, add(mul(hipOf(), 1), EVEN)),
+    S = {
+      d: up,
+      h: 0,
+      hold: null,
+      of: null,
+      f: mul(m.fwd, -1),
+      from,
+      since: time,
+      T,
+      V: voiceOf(T),
+      began: time + PLAYED.goes + PLAYED.leads,
+      over: false,
+      clacked: false,
+      lit: 1,
+      sun: 1,
+      see: -9,
+      ears: [],
+      next: 0,
+      pass: 0,
+      stops: null
+    };
+  if (m.hang) {
+    // (on a giant it goes where that goes)
+    S.hold = holdAt(off3(m.hang.body, up, -1.05, m.fwd, .85, EVEN, 0)); S.of = sleeper;
+  } else [S.d, S.h] = spotBefore();
+  R.stands = S; S.ends = S.began + PLAYED.lasts; acts('sets', len(m.go) < .8 && !m.mount ? .75 : .3, footOf(S));
+  learns(2097152);
+  if (planet.atmo && canHear()) play('flap', .12, { rate: .8, hz: 2600 });
+  return true;
+}
+// where the machine hangs, from his eye
+function hipOf() {
+  const B = him, J = B.J;
+  if (isSeen() && J && B.of === planet.seed) return sub(off3(J.hip, J.hx, -.2, J.hz, .02, EVEN, 0), cam.pos);
+  return off3(EVEN, cam.up, -.75, norm(cross(cam.fwd, cam.up)), -.2, EVEN, 0);
+}
+// the place on the ground it stands on, from the middle of the world; which way is up there; and where the horn of it is
+const footOf = S => (S.hold ? placeOf(S.hold) : mul(S.d, planet.R + S.h)), upOf = S => (S.hold ? norm(footOf(S)) : S.d);
+const hornOf = S => add(footOf(S), mul(upOf(S), .24));
+// (DOES) He goes down on one knee, and there it is
+DOES.sets = (B, s, T, dt) => { if (s.secs > .5) DOES.pet(B, s, T, dt); };
+// the other hand at his hip: he has it again
+DOES.catches = (B, s, T) => {
+  const k = smooth(0, .1, s.t - s.since) * smooth(.4, .2, s.t - s.since);
+  T[1] -= .05 * k;
+  mixV(T, HIS.hands, [-.3, .92, .06], k); mixV(T, HIS.elbows, [-1, .1, -.6], k); T[HIS.grips] = lerp(T[HIS.grips], .9, k);
+};
+// A frame of it as it stands there
+function standsOn(dt) {
+  const R = recorder, S = R.stands, t = time, age = t - S.since;
+  if (age < 0) return void comesHome();
+  if (S.hold && (!sleeper || sleeper !== S.of || !sleeper.pose || !dream.on)) return windsBack();
+  // (whoever has flown off has it with him)
+  if (mode !== 'walk' && len(sub(footOf(S), cam.pos)) > 140) return void comesHome();
+  if (!S.clacked && age > PLAYED.goes) {
+    S.clacked = true; clack(.8 / (1 + len(sub(footOf(S), cam.pos)) / 9));
+  }
+  const runs = !S.over && age > PLAYED.goes, hears = canHear();
+  if (hears) {
+    if (speaker.ac !== ac) laysSpeaker();
+    heardAt(hornOf(S), runs);
+  } else if (ac && speaker.ac === ac) speaker.out.gain.setTargetAtTime(0, ac.currentTime, .04); // (somebody looks at another window)
+  if (runs) playsOn(S, hears);
+  if (runs && t > S.began && !S.over) heardBy(S, dt);
+  R.spins += ((runs ? 2.6 : 0) - R.spins) * (1 - Math.exp(-dt * 8));
+  // (one that plays on and on is turned over at its end)
+  const u = Math.max((t - S.began) / PLAYED.lasts, 0);
+  R.full = S.ends < Infinity ? Math.min(u, 1) : Math.abs(((u + 1) % 2) - 1);
+  if (!runs && R.spins < .02) R.spins = 0;
+}
+// What it plays just now
+function playsOn(S, hears) {
+  const V = S.V, T = S.T, K = V.K, t = time, rate = T.rate || 1, to = hears ? speaker.in : null;
+  if (t > S.ends && !(V.said && t < V.said.at + 3) && !(V.notes && t < S.pass + S.long)) return stopsPlaying(S);
+  if (t < S.began) return void (V.notes && hears && tunesUp(T));
+  if (V.notes) return pipesOn(S, hears);
+  if (!K.rests) {
+    if (!V.runs) V.runs = { at: S.began, from: 0, rate };
+    if (to && takes[V.of] && !V.s) runsOn(V, to, K.loud || 1, speaker.bends);
+    return;
+  }
+  if (t < V.next || t > S.ends) return;
+  const long = callsOnce(V, rate, to, K.loud || 1, 0, speaker.bends);
+  V.next = t + long + lerp(...K.rests, Math.random()) * PLAYED.rests + (S.answered || 0);
+}
+// The tape is at its end, or somebody has stopped it
+function stopsPlaying(S) {
+  S.over = true; nobodyHears(S);
+  if (S.V.s) fadesOut(S.V);
+  clack(.7 / (1 + len(sub(footOf(S), cam.pos)) / 9));
+}
+function fadesOut(V) {
+  const { s, gain: g } = V;
+  V.s = V.gain = null; g.gain.setTargetAtTime(0, ac.currentTime, .03);
+  setTimeout(() => { s.stop(); g.disconnect(); }, 400);
+}
+// His own flute, as it was: at the pitch of the world it was played on. The notes are worked out a little at a time while the tape is still bare
+const pitchOf = (T, i) => 110 * 2 ** ((T.key + [10, 12, 15, 17, 19][i]) / 12);
+function tunesUp(T) {
+  if (reedy.ac !== ac) bored();
+  for (const i of new Set(T.notes.map(n => n[1]))) if (!cutOf(pitchOf(T, i), 1, .004)) return false;
+  return true;
+}
+function pipesOn(S, hears) {
+  const T = S.T, t = time, N = T.notes, last = N[N.length - 1];
+  if (!S.pass || t > S.pass + S.long) {
+    if (hears && !tunesUp(T)) return;
+    S.long = last[2] + last[3] + 3.2; S.passes = (S.passes || 0) + 1; S.pass = S.V.at = t; S.next = S.song = 0;
+  }
+  for (; S.next < N.length && t >= S.pass + N[S.next][2]; S.next++) {
+    const [, i, , long] = N[S.next];
+    if (hears) pipes(pitchOf(T, i), long, speaker.in, .5, S.next > 0 && N[S.next][2] - N[S.next - 1][2] - N[S.next - 1][3] < .05);
+  }
+}
+// one note of it, so many seconds long, into the node `to`
+function pipes(hz, long, to, vol, slur, pace = 1) {
+  const W = cutOf(hz, 1, 0, true), s = reedSource(W[Math.floor(Math.random() * W.length)]), g = ac.createGain(), t = ac.currentTime;
+  s.playbackRate.value = pace; speaker.bends.connect(s.playbackRate); s.connect(g).connect(to);
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + (slur ? .03 : .006)); g.gain.setTargetAtTime(0, t + long, .04);
+  s.start(t, slur ? REED.leads : 0); s.stop(t + long + .4);
+}
+// how loud that was, by the notes: soft at the beginning of each, and gone at its end
+function pipedAt(V, t) {
+  const at = t - (V.at ?? 1e9);
+  if (at < 0) return 0;
+  for (const [, i, from, long] of V.notes)
+    if (at >= from && at < from + long + .12)
+      return (.5 + .1 * i) * smooth(-.02, .07, at - from) * smooth(long + .12, long - .02, at - from) * (.86 + .14 * Math.sin((at - from) * 31));
+  return 0;
+}
+
+// ---- and back
+//
+function windsBack() {
+  const R = recorder, S = R.stands;
+  if (!S) return;
+  const from = hornOf(S), far = len(sub(from, cam.pos)), [least, each, most] = PLAYED.back;
+  if (S.V.s) fadesOut(S.V);
+  nobodyHears(S); R.stands = null;
+  R.winds = {
+    S,
+    since: time,
+    secs: Math.min(least + each * far, most),
+    from,
+    over: null,
+    looked: -9,
+    at: from,
+    side: mul(norm(cross(cam.fwd, cam.up)), Math.min(PLAYED.round[0] * far, PLAYED.round[1]))
+  };
+  learns(4194304); clack(.5); takesTheirs(S);
+  if (canHear()) squeals(S, R.winds.secs);
+}
+// The tape goes past backwards, faster and faster, and slower again at the end
+function squeals(S, secs) {
+  const V = S.V, T = takes[V.of], t = ac.currentTime;
+  if (speaker.ac !== ac) laysSpeaker();
+  if (V.notes) {
+    const N = V.notes.slice(-16).reverse(), each = secs / N.length;
+    N.forEach((n, k) =>
+      soon(k * each, () => {
+        if (canHear()) pipes(pitchOf(S.T, n[1]), each * .7, speaker.in, .16, true, 3.4);
+      })
+    );
+    return;
+  }
+  if (!T) return;
+  if (!T.back) {
+    const d = T.b.getChannelData(0), n = Math.min(d.length, Math.round(T.b.sampleRate * 4)), b = (T.back = ac.createBuffer(1, n, T.b.sampleRate)),
+      o = b.getChannelData(0);
+    for (let i = 0; i < n; i++) o[i] = d[n - 1 - i];
+  }
+  const s = ac.createBufferSource(), g = ac.createGain(), fast = PLAYED.hurry;
+  s.buffer = T.back; s.loop = true; s.playbackRate.setValueAtTime(1.6, t);
+  s.playbackRate.linearRampToValueAtTime(fast, t + secs * .55);
+  s.playbackRate.linearRampToValueAtTime(fast * .5, t + secs); g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(T.loud * .5, t + .05); g.gain.setValueAtTime(T.loud * .5, t + secs - .06);
+  g.gain.linearRampToValueAtTime(0, t + secs); s.connect(g).connect(speaker.in); s.start(t); s.stop(t + secs + .02);
+}
+// where it is on its way, u: 0 to 1
+function windsAt(W, u) {
+  const to = add(cam.pos, hipOf()), s = u * u * (3 - 2 * u), k = Math.min(Math.floor(s * OVERS), OVERS - 1), up = norm(W.from),
+    over = W.over ? lerp(W.over[k], W.over[k + 1], s * OVERS - k) : 0;
+  const p = add(mix3(W.from, to, s), off3(EVEN, up, over + .5 * Math.sin(Math.PI * s), W.side, Math.sin(Math.PI * s) * (1 - .35 * s), EVEN, 0)),
+    d = norm(p), low = planet.R + Math.max(groundAt(d), planet.sea ? 0 : -1e9) + .4 * Math.sin(Math.PI * s);
+  return len(p) < low ? mul(d, low) : p;
+}
+function windsOn(dt) {
+  const R = recorder, W = R.winds, u = (time - W.since) / W.secs;
+  if (u < 0 || mode !== 'walk' && mode !== 'fly') return void comesHome();
+  if (time - W.looked > .2) {
+    W.looked = time; W.over = tautOver(W.from, add(cam.pos, hipOf()));
+  }
+  W.at = windsAt(W, Math.min(u, 1));
+  if (canHear() && speaker.ac === ac) heardAt(W.at, true);
+  R.spins = -26 * smooth(0, .25, u); R.full = Math.max(R.full - (2 * dt) / W.secs, 0);
+  if (u < 1) return;
+  comesHome(); clack(); buzz(.2, .5, 70);
+  // (r held all the while: he listens with it at once)
+  if (R.down && mayHear()) Object.assign(R, { how: 'hears', since: time, on: null, got: 0, lost: 0, had: '', looked: -9, full: 0 });
+  else if (mode === 'walk' && !acting()) acts('catches', .4);
+}
+// it is on his strap again
+function comesHome() {
+  const R = recorder;
+  if (R.stands) {
+    nobodyHears(R.stands);
+    if (R.stands.theirs) takesTheirs(R.stands);
+  }
+  if (R.stands && R.stands.V.s) fadesOut(R.stands.V);
+  Object.assign(R, { stands: null, winds: null, spins: 0, full: 0 });
+  if (speaker.ac && speaker.ac === ac) speaker.hiss.gain.setTargetAtTime(0, ac.currentTime, .02);
+}
+
+// ---- how it is seen there
+//
+// (lifeNow()) the machine on the ground, or on its way back with the tape before it
+function laysStanding() {
+  const R = recorder, W = R.winds, S = R.stands || (W && W.S), c = cam.pos, t = time;
+  if (!S || mode === 'title') return;
+  const up = upOf(S), foot = footOf(S), a = clamp((t - S.since) / PLAYED.goes, 0, 1), e = smooth(0, 1, a),
+    k = lerp(1, PLAYED.large, W ? Math.max(1 - 2 * ((t - W.since) / W.secs), 0) : e);
+  let o = W ? W.at : add(mix3(S.from, add(foot, mul(up, .155 * PLAYED.large)), e), mul(up, .25 * Math.sin(Math.PI * a)));
+  const far = len(sub(o, c)), thin = far * .0011;
+  if (far > 260 || (far > 4 && dot(sub(o, c), cam.fwd) < 0)) return;
+  if (t > S.see || S.see > t + 2) {
+    S.see = t + .5; S.sun = S.hold ? 1 : sunOn(S.d, .3);
+  }
+  S.lit += (S.sun - S.lit) * .1;
+  // (it faces him, leaning back a little; and tumbles as it flies)
+  const f = square(S.f, up), lean = W ? -9 * (t - W.since) : .3 * e, Z = add(mul(f, Math.cos(lean)), mul(up, Math.sin(lean))),
+    Y = add(mul(up, Math.cos(lean)), mul(f, -Math.sin(lean))), X = cross(Y, Z);
+  const n = S.hold ? up : bedFaces(S.d), gw = S.hold || W ? -1e5 : dot(n, sub(foot, c));
+  o = sub(o, c);
+  const put = (p, ra, q, rb, col, part, flat, glow = 0, mat = SHIP) =>
+    piece(p, Math.max(ra, thin), q, Math.max(rb, thin), col, part, S.lit, glow, mat, n, gw, 0, flat);
+  laysMachine(put, o, X, Y, Z, k, { full: R.full, turned: R.turned, eye: R.eye, near: far < 22 });
+  // (a stick behind it, that it leans on)
+  if (!W && far < 22) put(off3(o, Y, .02, Z, -.05, EVEN, 0), .012, off3(o, up, -.2 * e, f, -.17 * e, EVEN, 0), .01, CASED.stick, OF_BAND);
+  // by night the eye of it is seen from far off
+  const dark = smooth(.1, -.12, dot(up, sunDir())), glows = dark * (.25 + .75 * R.eye) * (S.over ? .3 : 1);
+  S.glows = glows > .03 ? [add(off3(o, X, .103 * k, Y, -.068 * k, Z, .09 * k), c), .1 + .012 * far, glows] : null;
+  if (W) laysReturn(W);
+}
+// (before the lamps of the place are dealt out: where it was a frame ago)
+function machineGlows() {
+  const R = recorder, S = R.stands || (R.winds && R.winds.S);
+  if (S && S.glows) yonder.airs.push([sub(S.glows[0], cam.pos), S.glows[1], [.2, 1, .5], .5 * S.glows[2], 0, 1]);
+}
+// the tape it comes back along, from him to it
+function laysReturn(W) {
+  const c = cam.pos, u = (time - W.since) / W.secs, n = 22, up = norm(c);
+  let last = null;
+  W.strand = [];
+  for (let i = 0; i <= n; i++) {
+    const v = lerp(clamp(u, 0, 1), 1, i / n), p = windsAt(W, v), a = sub(p, c),
+      sway = STILL.matches ? 0 : .1 * Math.sin(v * 40 + time * 30) * Math.sin((Math.PI * i) / n), q = add(a, mul(cam.right, sway));
+    W.strand.push([add(q, c), 1 - i / n]);
+    if (last && dot(q, cam.fwd) > .1) {
+      const fa = len(last), fb = len(q), on = norm(sub(q, last)), eye = norm(square(mul(last, -1), on));
+      piece(last, Math.max(.02, fa * .0008), q, Math.max(.02, fb * .0008), CASED.band, OF_BAND, 1, .02, SHIP, up, -1e5, 0, mul(eye, .85));
+    }
+    last = q;
+  }
+}
+// What goes out from it, as strokes: to each that hears it; and where nobody does it goes off into the air, and is lost there
+function goesOut(f) {
+  const R = recorder, S = R.stands, V = S && S.V, t = time;
+  if (R.winds && R.winds.strand)
+    strandLetters(
+      R.winds.strand,
+      f,
+      s => (R.winds.S.V.notes ? .5 : loudOf(R.winds.S.V, R.winds.S.began + ((s * 9 + t * PLAYED.hurry) % 20))) + .15,
+      2.6,
+      1
+    );
+  if (!S || S.over || t < S.began) return;
+  const from = hornOf(S), up = upOf(S), his = len(sub(from, cam.pos)), all = S.ears.filter(e => !e.gone);
+  if (his < PLAYED.sees && his > 1.2) sendsTo(S, S.mine || (S.mine = { at: () => earOf() }), from, f, smooth(PLAYED.sees, PLAYED.sees * .6, his));
+  for (const e of all) sendsTo(S, e, from, f, 1);
+  if (all.length) return;
+  const [e0, g0] = levelAt(up);
+  for (let k = 0; k < 3; k++) {
+    const a = k * 2.094 + .35 * Math.sin(t * .3 + k), to = off3(from, e0, 4.2 * Math.cos(a), g0, 4.2 * Math.sin(a), up, 1.5 + .5 * k);
+    strandLetters(strandWay(from, to, LEVEL_, 9, k * 2), f, s => loudOf(V, t - s * .28) * (1 - s) ** .6, 2.2, .8);
+  }
+}
+const LEVEL_ = new Array(OVERS + 1).fill(0);
+// the flap over his ear; or his own eye, a little to the side of it
+const earOf = () =>
+  isSeen() && him.J ? off3(him.J.head, him.J.dx, .1, EVEN, 0, EVEN, 0) : off3(cam.pos, cam.up, -.5, norm(cross(cam.fwd, cam.up)), .32, cam.fwd, .5);
+// one strand of it to the ear e; and how long it is under way there, s
+const wayTime = far => .16 + Math.min(far / PLAYED.fast, 1.6);
+function sendsTo(S, e, from, f, shows) {
+  const to = e.at(), t = time, far = len(sub(to, from)), lag = wayTime(far);
+  if (!(t - e.looked < .4) || t < e.looked) {
+    e.looked = t; e.overs = tautOver(from, to);
+  }
+  e.over = e.over ? e.over.map((v, i) => v + (e.overs[i] - v) * .12) : e.overs;
+  const left = 1 - (S.taken || 0) ** 2;
+  strandLetters(
+    strandWay(from, to, e.over, Math.min(12 + Math.round(far / 4), 30), e.own || 0),
+    f,
+    s => loudOf(S.V, t - s * lag) * left,
+    3,
+    shows * (e.shows ?? 1)
+  );
+}
+// (recorderLine()) what is said of it the first time: that it can be set down, and that it comes back. [words, and the key where it is not that alone] or null
+const callsNow = () => time - recorder.called < 6 && time >= recorder.called;
+function saysOnce() {
+  const R = recorder, t = time, S = R.stands;
+  if (R.how || R.winds || mode !== 'walk') return null;
+  if (acting() === 'flute' && !S && !R.tune && !lesson.n && R.worn && !(opts.taught & 8388608) && t - pipe.since < 6) return ['take that on tape'];
+  if (acting()) return null;
+  if (S && S.theirs && t > S.began + 6 && len(sub(footOf(S), cam.pos)) < 16) return ['take it along'];
+  // (firstTime() says it to all but those with a phone)
+  if (touched && !(opts.taught & 1048576) && callsNow() && mayHear()) {
+    R.told = R.told > 0 ? R.told : t;
+    if (t - R.told > 5) learns(1048576);
+    return ['catch a sound', 'hold tape'];
+  }
+  if (!R.tape && t - R.again < 3.5 && t >= R.again) return ['catch a sound', touched ? 'hold tape' : pad_.on ? 'hold up' : 'hold r'];
+  if (!S && R.tape && R.took && t - R.took < 9 && t >= R.took && !(opts.taught & 2097152) && mayHear()) return ['set it down, and it plays'];
+  if (S && !(opts.taught & 4194304) && (S.over || len(sub(footOf(S), cam.pos)) > 14)) return ['it comes back'];
+  return null;
+}
+
+// ---- what hears it answers
+//
+// A tape is played, and somebody takes it for the thing itself. A call of its own kind: the herd lifts its heads, one of them answers, and they come and look
+// for whoever that was, and there is nobody; so they make do with him. Small birds are down from the trees about it, and sing back at it. A loon is
+// answered from the far shore, and comes nearer each time, till one that is real has heard it, too. Before a growl everything that runs runs, and what hunts
+// by night keeps away as from a light. But by night any other sound draws that: it goes to the machine instead of him, stands over it, and takes the
+// sound; and then there is nothing on that tape. (It has it, and one can have it back: who hits it with a light hears it.) Where ice sings, or a bell is
+// struck, the crystals round about have it from one another and light up; where there are none the bells of the place answer. On a world without water the
+// animals come to the sound of a brook, and look for it, and dig; and there is some. His own flute does what it does when he plays it, and he has his
+// hands free, or plays over it. And where there is no air, and nothing that lives, prints come up out of the dust, and stand before it, and listen.
+//
+// EARS: who minds what, and how; this is the one place for more. minds(T): whether it is something to it that such a tape is played on this world just now;
+// begins(S): what comes of it as the machine S plays (a scene: whatever it has to remember, and hears: where its ears are, for the sound to be seen to go
+// there, each of them a function), or null where there is nobody just then (it is asked again after a while); calls(Q, S): the tape has just called;
+// step(Q, S, dt): a frame of it; ends(Q, S): the tape is at its end, or the machine is gone
+const EARS = {};
+const onWhat = (...all) => T => all.includes(T.what);
+const isGrowl = T => !!T && (T.what === 'bear' || (T.what === 'giant' && T.of === 'bear'));
+const HEARING = {
+  asks: 2.4,         // how often it is looked for somebody who minds it, s
+  herd: 130,         // from how far off a herd hears one of its own, m
+  dry: 170,          // and from how far off, where it is dry, the sound of water
+  birds: 95,         // how far off the tree is they come out of
+  growl: 24,         // how far what hunts by night keeps from a growl, m
+  runs: 95,          // and how far off whatever runs from it hears it
+  hunts: 80,         // from how far off that which hunts hears any other
+  takes: 5,          // how long it stands there till it has all of the sound, s
+  gems: 46,          // how far a crystal may stand to have it from the machine
+  over: 200          // and how far off bells answer
+};
+// does something as if he stood at the place d (what the flute does goes by where he is)
+function asIfAt(d, what) {
+  const was = me.dir;
+  me.dir = d;
+  try {
+    return what();
+  } finally {
+    me.dir = was;
+  }
+}
+// A frame of all who hear the machine S
+function heardBy(S, dt) {
+  const t = time;
+  if (!S.scenes) Object.assign(S, { scenes: [], asked: -9, told: 0 });
+  if (S.work) {
+    const t0 = performance.now();
+    while (S.work && performance.now() - t0 < 1) if (S.work.next().done) S.work = S.asked = null;
+  }
+  if (!(t - S.asked < HEARING.asks) || S.asked === null) {
+    S.asked = t;
+    for (const who of Object.keys(EARS)) {
+      // (what plays on a giant is heard by that alone)
+      if ((S.hold && who !== 'flute' && who !== 'giant') || S.scenes.some(q => q.who === who) || !EARS[who].minds(S.T, S)) continue;
+      const Q = EARS[who].begins(S);
+      if (Q) S.scenes.push(Object.assign(Q, { who, since: t }));
+    }
+  }
+  const called = S.V.said && S.V.said.at !== S.told;
+  if (called) S.told = S.V.said.at;
+  S.answered = 0;
+  for (const Q of S.scenes) {
+    const E = EARS[Q.who];
+    if (called && E.calls) E.calls(Q, S);
+    if (E.step) E.step(Q, S, dt);
+    if (Q.waits) S.answered = Math.max(S.answered, Q.waits);
+  }
+  S.ears = S.scenes.filter(Q => Q.hears && !Q.deaf).flatMap(Q => Q.ears || (Q.ears = Q.hears.map((at, k) => ({ at, own: Q.since + 2 * k }))));
+}
+function nobodyHears(S) {
+  for (const Q of S.scenes || []) if (EARS[Q.who].ends) EARS[Q.who].ends(Q, S);
+  S.scenes = []; S.ears = [];
+}
+// Somebody answers: a call of its own, from where it is, wait seconds from now, seen on its way to the machine or to whoever it is meant for. rate: how
+// fast it is played, vol: how loud
+const sentBack = [];
+function answersBack(from, to, what, rate, vol, wait = 0) {
+  const K = ON_TAPE[what], V = { id: 'back', of: K.of, K, said: null, runs: null }, at = from(), far = len(sub(at, cam.pos));
+  const long = callsOnce(V, rate, soundsNow() ? placed(at, .85) : null, vol / (1 + far / 26), wait);
+  sentBack.push({ from, to, V, till: time + wait + long + 1.8, own: 9 * Math.random() });
+  if (sentBack.length > 12) sentBack.shift();
+  return long;
+}
+function backLetters(f) {
+  const t = time;
+  for (let i = sentBack.length - 1; i >= 0; i--) if (t > sentBack[i].till || sentBack[i].till > t + 30) sentBack.splice(i, 1);
+  for (const Q of sentBack) {
+    const a = Q.from(), b = Q.to(), far = len(sub(a, b)), lag = wayTime(far);
+    if (t < Q.V.said.at - .05) continue;
+    if (!(t - Q.looked < .5)) {
+      Q.looked = t; Q.over = tautOver(a, b);
+    }
+    strandLetters(strandWay(a, b, Q.over, Math.min(12 + Math.round(far / 4), 30), Q.own), f, s => loudOf(Q.V, t - s * lag), 3.6, 1);
+  }
+}
+
+// ---- the herd
+//
+// (SHOWS) Up to four of them, the boldest first. It listens, and answers; then it comes, trotting, and stops at every call, and comes on; and has its nose at
+// the machine, and starts back as that calls. It goes round it, looks behind it, and calls itself. The others stand about, and look here and there. After a
+// while it is him they look at, and from then on they trust him.
+// Q: S: the machine; near: since when the first is there; done: since when they have given up; water: that it is water they come for (thirsts)
+const seeksIt = {
+  does(b, k, Q, B, dt, u) {
+    const S = Q.S, d = S.d, t = time, gone = recorder.stands !== S || S.over, far = gapTo(b.d, d),
+      said = S.V.said ? t - S.V.said.at : S.V.runs ? 1 : 9, calls = said > 0 && said < 1.1;
+    b.pricks = 1; b.look = d;
+    // (at the end of the tape they give up, but where they have begun to dig)
+    if (!Q.done && ((gone && !(Q.water && Q.near && t - Q.near < 48)) || (Q.near ? t - Q.near > (Q.water ? 60 : 17) : u > (Q.water ? 56 : 40))))
+      Q.done = t;
+    if (Q.done) return givesUp(b, k, Q, B, dt, t - Q.done);
+    // its head is up; it has heard something
+    if (u < 1.5 + .5 * k) {
+      easesNeck(b, 1, 5, dt);
+      if (!k && u > .9 && !Q.answers && !Q.water) {
+        Q.answers = true; Q.told = t + 1.6;
+        answersBack(
+          () => crownOf(b, .9),
+          () => hornOf(S),
+          breedOf(b).low < 130 ? 'low' : 'calf',
+          pitchFor(b),
+          .5
+        );
+      }
+      return goesOwnWay(b, B, null, 0, dt, toward(b.d, d));
+    }
+    if (Q.water && Q.near) return digsFor(b, k, Q, B, dt, t - Q.near);
+    // each to a place of its own about it; and rather not between it and him
+    const his = mode === 'walk' ? toward(d, me.dir) : b.f, a = k ? [0, 1.15, -1.25, 2.3][k] : 0, stop = k ? 3.6 + .5 * k : nosesTo(b, B) * .92,
+      side = Q.sides || (Q.sides = [0, 1, 2, 3].map(() => null)), to0 = side[k] || (side[k] = veer(toward(d, b.d), d, k ? a * .5 : 0)),
+      round = !k && Q.near && !Q.water ? 1.5 * smooth(4, 9, t - Q.near) : 0,
+      spot = outFrom(d, round ? veer(to0, d, round * (dot(his, to0) > 0 ? 1 : -1)) : to0, stop), gap = gapTo(b.d, spot);
+    if (!k && far < stop + 1 && !Q.near) Q.near = t;
+    if (gap > .5) {
+      // (it stands still as long as that calls)
+      const waits = calls && far > 7 && Math.sin(t * .9 + k) > .1;
+      easesNeck(b, waits ? 1 : far < 9 ? .55 : .8, 3, dt);
+      const on = comesAbout(S, b.d, spot);
+      return goesOwnWay(
+        b,
+        B,
+        waits ? null : on === spot ? roundThem(b, Q, toward(b.d, on)) : toward(b.d, on),
+        far > 26 ? 7.4 : far > 12 ? 4.4 : far > 6 ? 2 : 1,
+        dt,
+        gap < 3 ? toward(b.d, d) : null,
+        on !== spot
+      );
+    }
+    if (k) {
+      // (and where is it, then?)
+      const w = Math.sin(t * .55 + k * 2);
+      b.look = w > .3 ? d : outFrom(b.d, veer(b.f, b.d, w < -.4 ? 1.3 : -1.3), 12); easesNeck(b, .95, 3, dt);
+      return goesOwnWay(b, B, null, 0, dt, toward(b.d, d));
+    }
+    if (calls && said < .5 && !(t - Q.starts < 3)) {
+      Q.starts = t; leapsUp(b, 2.4);
+    }
+    const back = t - Q.starts < .7, dares = clamp((t - Q.near) / 7, .1, 1), at = add(hornOf(S), mul(b.f, -.22 * (1 - dares)));
+    if (back) backsOff(b, B, 2.2, dt);
+    else {
+      reachesFor(b, at, 4, dt); goesOwnWay(b, B, null, 0, dt, toward(b.d, d));
+    }
+    holdsSo(
+      b,
+      dt,
+      poseWith({ neck: back ? 1 : .22, reached: back ? 0 : .9, ears: 1, cocks: calls ? .5 : 0, nods: back ? 0 : .08 * Math.sin(u * 9) })
+    );
+    b.look = null;
+    if (!back && t - (Q.blew || 0) > 4.2) {
+      Q.blew = t; blowsOut(b, .6);
+    }
+    // (it calls itself, right before it)
+    if (!Q.told || t > Q.told + 6.5) {
+      Q.told = t;
+      answersBack(
+        () => crownOf(b, .9),
+        () => hornOf(S),
+        breedOf(b).low < 130 ? 'low' : 'calf',
+        pitchFor(b),
+        .34,
+        .2
+      );
+    }
+  }
+};
+Object.defineProperty(SHOWS, 'seeksIt', { value: seeksIt });
+const pitchFor = b => clamp(breedOf(b).low / (breedOf(b).low < 130 ? 95 : 190), .55, 1.45) * (.95 + .1 * (b.bold || .5));
+// The land about the machine, by how far one has to walk from each place to come to it: worked out from there outward, a little with every frame.
+// (far: that, m, for a field of so many places each way; under 0 where nobody can walk, or nobody has got to yet. may: whether whoever comes can go there)
+const PATHS = { many: 79, each: 2 };
+function* pathsTo(S, may = goesOver) {
+  const { many: n, each: c } = PATHS, F = (S.paths = { d: S.d, axes: levelAt(S.d), far: new Float32Array(n * n).fill(-1), done: false, may }),
+    mid = (n * n - 1) / 2, line = [mid], known = new Int8Array(n * n),
+    beside = [
+      [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]
+    ];
+  const open = j => (known[j] || (known[j] = may(plotAt(F, j)) ? 2 : 1)) > 1;
+  // (it costs more close by what is in the way: they are long, and catch on corners)
+  const tight = (u, v) => beside.some(([a, b]) => u + a >= 0 && v + b >= 0 && u + a < n && v + b < n && !open((v + b) * n + u + a));
+  F.far[mid] = 0;
+  for (let q = 0; q < line.length; q++) {
+    if (q % 16 === 15) yield;
+    const i = line[q], x = i % n, y = (i - x) / n;
+    beside.forEach(([a, b], k) => {
+      const u = x + a, v = y + b, j = v * n + u;
+      if (u < 0 || v < 0 || u >= n || v >= n || !open(j)) return;
+      const m = F.far[i] + c * (k > 3 ? 1.414 : 1) * (tight(u, v) ? 2.2 : 1);
+      if (F.far[j] >= 0 && F.far[j] <= m + .01) return;
+      F.far[j] = m; line.push(j);
+    });
+  }
+  F.done = true;
+}
+const plotAt = (F, i) => {
+  const { many: n, each: c } = PATHS, x = i % n;
+  return outFrom(F.d, add(mul(F.axes[0], (x - (n - 1) / 2) * c), mul(F.axes[1], ((i - x) / n - (n - 1) / 2) * c)), 1);
+};
+function plotOf(F, d) {
+  const { many: n, each: c } = PATHS, v = mul(sub(d, F.d), planet.R / c), x = Math.round(dot(v, F.axes[0]) + (n - 1) / 2),
+    y = Math.round(dot(v, F.axes[1]) + (n - 1) / 2);
+  return x < 0 || y < 0 || x >= n || y >= n ? -1 : y * n + x;
+}
+// what b makes for on its way to a place by the machine: that, or some steps on along the shortest way there
+const openFor = (a, b, may) => {
+  const n = Math.ceil(gapTo(a, b) / 1.2);
+  for (let k = 1; k <= n; k++) if (!may(norm(mix3(a, b, k / n)))) return false;
+  return true;
+};
+function comesAbout(S, d, to) {
+  const F = S.paths, n = PATHS.many;
+  let i = F ? plotOf(F, d) : -1;
+  if (i < 0 || F.far[i] < 5) return to;
+  const from = i;
+  for (let step = 0; step < 7; step++) {
+    let best = i;
+    for (const j of [i + 1, i - 1, i + n, i - n, i + n + 1, i + n - 1, i - n + 1, i - n - 1]) if (F.far[j] >= 0 && F.far[j] < F.far[best]) best = j;
+    if (best === i || (step > 1 && !openFor(d, plotAt(F, best), F.may))) break;
+    i = best;
+  }
+  return i === from || F.far[i] < 4 ? to : plotAt(F, i);
+}
+// There is nobody. They look at each other, and at him; and the first of them comes some steps over to him
+function givesUp(b, k, Q, B, dt, u) {
+  const his = mode === 'walk' && gapTo(b.d, me.dir) < 75;
+  b.pricks = .4; b.reach = null; b.look = u < 1.4 ? (Q.who[(k + 1) % Q.who.length] || b).d : his ? me.dir : null; easesNeck(b, u < 4 ? .95 : .6, 3, dt);
+  if (u < dt * 1.5 && !k) blowsOut(b, 1);
+  if (his && u > 1.4 && !b.friend) b.friend = true;
+  if (his && !k && u > 2 && !Q.greets) {
+    Q.greets = true; says(b, 1, 1.05);
+  }
+  const far = gapTo(b.d, me.dir), comes = his && !k && u > 2.4 && far > 6 && !Q.water;
+  goesOwnWay(b, B, comes ? roundThem(b, Q, toward(b.d, me.dir)) : null, 1.5, dt, his && u > 1.4 ? toward(b.d, me.dir) : null);
+  if (u > (comes ? 14 : 5 + k)) Q.long = Math.min(Q.long, time - Q.since);
+}
+// where the herd is that hears it: the nearest that is not his and can get there; and it is set on its way
+function setsThemOn(S, reach, water) {
+  if (!living.breed || !planet.atmo) return null;
+  // (first it is worked out who can get there)
+  if (!S.paths) S.work = pathsTo(S);
+  if (S.work) return null;
+  const F = S.paths,
+    gets = H => {
+      const i = plotOf(F, H.mid);
+      return i < 0 ? gapTo(H.mid, S.d) + 30 : F.far[i] < 0 ? 1e9 : F.far[i];
+    };
+  const H = living.herds.filter(H => !H.mine && isNear(H.mid, S.d, reach) && gets(H) < 1.7 * reach).sort((a, b) => gets(a) - gets(b))[0];
+  if (!H || !goesOver(S.d) || hunter.near > .3) return null;
+  const who = H.beasts
+    .filter(b => b !== me.mount && !b.kid && !b.busy && !b.leaves && b !== petting.b && time > b.flee)
+    .sort((a, b) => b.bold - a.bold)
+    .slice(0, 4);
+  if (!who.length) return null;
+  // (all heads go up: looksAtOne())
+  H.fell = { L: null, d: S.d, t: time, went: true };
+  for (const b of H.show ? H.show.who : []) {
+    b.roll = 0; b.wets = false; b.reach = null; b.posed = b.posed || .001;
+  }
+  H.show = { who, at: S.d, H, what: 'seeksIt', since: time, long: 1e4, S, water, near: 0, done: 0 };
+  Object.assign(goesOn_, { on: H, next: time + 100 }); H.goal = outFrom(S.d, toward(S.d, H.mid), 9);
+  H.until = time + 80;
+  return { H, show: H.show, hears: who.slice(0, 2).map(b => () => mouthOf(b)) };
+}
+EARS.herd = {
+  minds: onWhat('low', 'calf', 'bugle'),
+  begins: S => setsThemOn(S, HEARING.herd, false),
+  step(Q) { if (Q.H.show !== Q.show) Q.deaf = true; }
+};
+
+// ---- water, where there is none
+//
+// They come as they come to one of their own; and there is only the sound. The first of them puts its nose to the ground, and paws it, and again; and water
+// comes up. (Nobody knows whether it was there before.) They drink, and it stays for as long as they do and a good while after
+const puddle = { of: null, d: null, since: -9, wide: 0, till: -9 };
+EARS.thirsty = {
+  minds: T => planet.K.label === 'arid' && ['brook', 'falls', 'rain', 'surf'].includes(T.what),
+  begins: S => setsThemOn(S, HEARING.dry, true),
+  step(Q) { if (Q.H.show !== Q.show) Q.deaf = true; }
+};
+const puddleNow = () => (puddle.of === planet.beacons ? puddle.wide * smooth(puddle.till, puddle.till - 25, time) : 0);
+function digsFor(b, k, Q, B, dt, u) {
+  const S = Q.S, d = S.d, P = puddle, t = time;
+  if (!Q.digs) Q.digs = outFrom(d, veer(toward(d, Q.who[0].d), d, .75), 2.4);
+  const at = Q.digs, w = Q.sides[k] || toward(at, b.d), wet = P.d === at ? puddleNow() : 0,
+    spot = outFrom(at, k ? w : toward(at, b.d), wet > .3 ? .55 * wet + nosesTo(b, B) * .95 : k ? 3.6 + .4 * k : nosesTo(b, B) * .55),
+    gap = gapTo(b.d, spot);
+  if (P.d === at && wet > .3) P.wide = Math.min(P.wide + dt * .05, 1.7);
+  if (gap > (b.wets ? .8 : .4)) {
+    easesNeck(b, .5, 3, dt); b.wets = false;
+    const on = comesAbout(S, b.d, spot);
+    return goesOwnWay(
+      b,
+      B,
+      on === spot ? roundThem(b, Q, toward(b.d, on)) : toward(b.d, on),
+      gap > 5 ? 3 : 1.1,
+      dt,
+      gap < 2 ? toward(b.d, at) : null,
+      on !== spot
+    );
+  }
+  goesOwnWay(b, B, null, 0, dt, toward(b.d, at));
+  if (wet > .3) {
+    // (it drinks, and looks up, and drinks)
+    const up = Math.sin(u * .5 + k * 2.1) > .75;
+    b.wets = true; b.look = up ? me.dir : null;
+    if (!up) reachesFor(b, onGround(outFrom(at, toward(at, b.d), .3 * wet), .3 * b.size), 5, dt);
+    holdsSo(b, dt, poseWith({ neck: up ? .8 : .12, reached: up ? 0 : 1, ears: .5, lids: up ? 0 : .3 }));
+    if (!up && b.reached > .9 && Math.random() < dt * .9) {
+      Q.sip = t; fromIt(b, 'wade', .05, { rate: 1.7, hz: 2600 });
+    }
+    return;
+  }
+  if (k) {
+    easesNeck(b, .7, 3, dt);
+    return;
+  }
+  // (its nose along the ground; and it digs)
+  const v = u % 5.2, digs = v > 1.7 && v < 4.4, beat = Math.sin((v - 1.7) * 7.2), was = Math.sin((v - dt - 1.7) * 7.2);
+  b.look = null;
+  if (!digs) reachesFor(b, onGround(at, .35 * b.size), 4, dt);
+  holdsSo(
+    b,
+    dt,
+    poseWith({ neck: digs ? .5 : .1, reached: digs ? 0 : .9, paw: digs ? Math.max(beat, 0) : 0, ears: .8, nods: digs ? .15 : .1 * Math.sin(u * 8) })
+  );
+  if (digs && beat > .5 && was <= .5) {
+    Q.dug = (Q.dug || 0) + 1; brushes(b); thumps(b);
+    const ink = coatOf(at)
+      .slice(0, 3)
+      .map(v => .14 + .82 * v ** (1 / 2.2));
+    for (let i = 0; i < 12; i++)
+      bitOff(
+        onGround(outFrom(at, veer(b.f, at, 6.28 * Math.random()), .3 * Math.random()), .08),
+        add(mul(b.f, -1.5 - 2 * Math.random()), mul(at, .8 + 1.8 * Math.random())),
+        ".':,"[i & 3],
+        ink,
+        .8,
+        0,
+        5
+      );
+    if (Q.dug === 9) {
+      Object.assign(P, { of: planet.beacons, d: at, since: t, wide: .32, till: t + 110 }); Q.near = Math.min(Q.near, t);
+      fromIt(b, 'wade', .4, { rate: 1.2 });
+      answersBack(
+        () => crownOf(b, .9),
+        () => onGround(Q.H.mid, 1.5),
+        breedOf(b).low < 130 ? 'low' : 'calf',
+        pitchFor(b),
+        .4,
+        .8
+      );
+    }
+  }
+}
+// (lifeNow(), and in letters) the water there: a few flat patches that run into each other, and the sky in the middle of them, on earth that is dark with wet.
+// each patch: where, from the middle, how wide, how much longer than that, and which way; all for a puddle of 1 m
+const PUDDLED = [
+  [.1, .05, .62, .5, .4], [-.42, .2, .42, .5, 1.5], [.3, -.42, .4, .6, 2.6]
+], WETS = { water: [.055, .155, .175], sky: [.26, .36, .355] };
+function laysPuddle() {
+  const w = puddleNow(), P = puddle;
+  if (w < .05) return;
+  const o = sub(onGround(P.d, .03), cam.pos), n = bedFaces(P.d), far = len(o), [e, g] = levelAt(P.d);
+  if (far > 160 || dot(o, cam.fwd) < -3) return;
+  const patch = (x, z, m, long, turn, up, col, mat) => {
+    const c = long * m * Math.cos(turn), s = long * m * Math.sin(turn);
+    piece(
+      off3(o, e, x * w - c, g, z * w - s, n, up - .06),
+      m,
+      off3(o, e, x * w + c, g, z * w + s, n, up - .06),
+      m,
+      col,
+      OF_PLATE,
+      1,
+      0,
+      mat,
+      n,
+      -1e5,
+      0,
+      mul(n, 1 - .062 / m)
+    );
+  };
+  const earth = coatOf(P.d)
+    .slice(0, 3)
+    .map(v => v * .34);
+  PUDDLED.forEach(([x, z, m, long, turn], i) => {
+    patch(x, z, m * w * 1.16 + .12, long, turn, 0, earth, CLOTH);
+    patch(x, z, m * w, long, turn, .012 + .002 * i, WETS.water, SHIP);
+    patch(x * .9, z * .9, m * w * .66, long, turn + .3, .022 + .002 * i, WETS.sky, SHIP);
+  });
+}
+function puddleLetters(f) {
+  const w = puddleNow(), P = puddle, t = time;
+  if (w < .05 || len(sub(mul(P.d, planet.R), cam.pos)) > 90) return;
+  const [e, g] = levelAt(P.d), n = Math.round(46 * w);
+  for (let i = 0; i < n; i++) {
+    const a = i * 2.4 + .12 * Math.sin(t * .7 + i), r = w * .94 * Math.sqrt((i + .5) / n), shines = .5 + .5 * Math.sin(t * 1.9 - r * 5 + i * .9);
+    const [x, y, z, far] = onPicture(onGround(outFrom(P.d, add(mul(e, Math.cos(a)), mul(g, Math.sin(a))), r), .06), f);
+    if (z > .4) letter(Math.round(x), Math.round(y), far - .1, shines > .75 ? '~' : '-', mix3([.3, .62, .8], [.92, .98, 1], shines), .35 + .6 * shines, x, y);
+  }
+}
+
+// ---- small birds
+//
+// They come out of the nearest tree one after another, and are down round the machine; each at a place of its own, hopping, their heads to one side. To
+// every call one or two of them sing back. When it stops they wait for a moment, and are off into the tree again
+SEEN_TO.singers = 130; ORDER.push('singers');
+EARS.birds = {
+  minds: T => [...SONGS, 'plover', 'raven'].includes(T.what) && planet.atmo > 0 && !foggy() && dot(me.dir, sunDir()) > -.06 && shower.now < .4,
+  begins(S) {
+    const near = planet.trees
+      .filter(t => isNear(norm(t.pos), S.d, HEARING.birds) && !isNear(norm(t.pos), S.d, 7))
+      .map(t => [gapTo(norm(t.pos), S.d) + 26 * Math.random(), t]);
+    const t = near.length ? near.sort((a, b) => a[0] - b[0])[0][1] : null, r = Math.random, label = planet.K.label,
+      dark = !t || label === 'frozen' || label === 'arid' || S.T.what === 'raven';
+    // (where there are no trees it is those that live there, out of the air)
+    const way = veer(levelAt(S.d)[0], S.d, 6.28 * r()), far = outFrom(S.d, way, 60), from = t || { pos: onGround(far, 14), r: 3, h: 6 },
+      n = dark ? 5 : 9;
+    const D = {
+      who: 'singers',
+      at: S.d,
+      n,
+      lot: r(),
+      r,
+      all: null,
+      again: 1e9,
+      calm: 0,
+      runs: true,
+      S,
+      from,
+      t0: time,
+      kind: dark ? 'crow' : 'finch',
+      over: 0
+    };
+    D.all = Array.from({ length: n }, (_, i) => singerFrom(D, i)); wildlife.fixed.push(D); wildlife.near.push(D);
+    return { D, hears: [0, 1].map(k => () => (D.all.filter(b => b.mode === 'down')[k] || D.all[k] || { p: onGround(S.d, 2) }).p) };
+  },
+  calls(Q, S) {
+    const D = Q.D, down = D.all.filter(b => b.mode === 'down');
+    Q.waits = down.length ? 1 : 0;
+    // (one of those that are there, and another after it)
+    for (let k = 0; k < Math.min(down.length, 2); k++) {
+      const b = down[Math.floor(Math.random() * down.length)], wait = .5 + .9 * k + .3 * Math.random(), what = D.kind === 'crow' ? 'raven' : S.T.what;
+      if (k && Math.random() < .35) continue;
+      b.sings = time + wait;
+      answersBack(
+        () => b.p,
+        () => hornOf(S),
+        what,
+        D.kind === 'crow' ? .95 + .2 * b.own : 1.02 + .3 * b.own,
+        .4,
+        wait
+      );
+    }
+  },
+  ends(Q) {
+    Q.D.over = time + .9;
+  }
+};
+function singerFrom(D, i) {
+  const r = Math.random, t = D.from, d = norm(t.pos), [e, g] = levelAt(d), a = i * 2.4 + r(), out = add(mul(e, Math.cos(a)), mul(g, Math.sin(a))),
+    small = D.kind === 'finch', w = veer(levelAt(D.at)[0], D.at, i * 2.4 + .6 * r()),
+    stand = [1.3, 1.9, 2.6].map(m => outFrom(D.at, w, m + (i % 3) * .55)).find(q => openTo(q)) || D.at;
+  return newOne(D, i, {
+    d,
+    kind: D.kind,
+    K: BIRDS[D.kind],
+    c: plumed(D.kind),
+    lay: layBird,
+    mode: 'waits',
+    goes: time + .5 + i * .45 + .5 * r(),
+    out,
+    p: add(t.pos, add(mul(d, (.5 + .35 * r()) * t.h), mul(out, .4 * t.r))),
+    vel: [0, 0, 0],
+    f: toward(d, D.at),
+    u: d,
+    g: d,
+    h: heightAt(d),
+    least: .9,
+    dip: 0,
+    fold: 0,
+    flap: 1,
+    beat: 6 * r(),
+    size: small ? 2 + .35 * r() : 1.5,
+    to: stand,
+    way: out,
+    cruise: 2.5 + 3 * r(),
+    sings: -9,
+    hops: time + 3 * r()
+  });
+}
+ACTS.singers = (D, dt) => {
+  const t = time, S = D.S, off = D.over && t > D.over, comes = mode === 'walk' && !me.mount ? me.dir : null;
+  for (const b of D.all) {
+    if (b.mode === 'waits') {
+      if (off) b.gone = true;
+      else if (t > b.goes) fliesUp(b, norm(add(b.out, toward(b.d, b.to))), 2.2, 4);
+      continue;
+    }
+    if (b.mode === 'up') {
+      if (flits(b, dt)) {
+        b.mode = 'down'; b.v = 0; b.f = toward(b.d, D.at); stands(b, dt);
+      }
+      lights(b, dt);
+      continue;
+    }
+    if (b.mode === 'leaves') {
+      const top = add(D.from.pos, mul(norm(D.from.pos), D.from.h * (.35 + .5 * b.own)));
+      b.least = 1.2; wings(b, top, FLIES[b.kind][1] * (.9 + .3 * b.own), dt); shades(b); lights(b, dt);
+      if (len(sub(b.p, top)) < 1.2 + .4 * D.from.r || t - b.since > 14) b.gone = true;
+      continue;
+    }
+    // (he walks right in among them, or it is over)
+    if ((off && t > D.over + 1.4 * b.own) || (comes && gapTo(b.d, comes) < (len(me.go) > 3 ? 4.5 : 1.3))) {
+      fliesUp(b, norm(add(toward(b.d, norm(D.from.pos)), mul(b.out, .5))), 3.6, 4); b.mode = 'leaves';
+      heard(b.p, 'wings', .07, { rate: 1.5 });
+      continue;
+    }
+    // down there: a hop now and then, and its head to one side; singing it draws itself up
+    if (t > b.hops) {
+      b.hops = t + .5 + 2.2 * Math.random(); b.hop = t;
+      const m = gapTo(b.d, D.at), w = veer(toward(b.d, D.at), b.d, (m < 1 ? 2.4 : 1.1) * (Math.random() - .5) * 2),
+        to = outFrom(b.d, w, .16 + .12 * Math.random());
+      if (openTo(to) && gapTo(to, D.at) > .8 && gapTo(to, D.at) < 4.2) b.goesTo = to;
+    }
+    const u = (t - b.hop) / .22, sings = t > b.sings && t < b.sings + 1.1;
+    if (u < 1 && b.goesTo) b.d = norm(mix3(b.d, b.goesTo, Math.min(dt * 14, 1)));
+    stands(b, dt);
+    b.p = add(b.p, mul(b.d, (u < 1 ? .1 * Math.sin(Math.PI * u) : 0) * b.size + (sings ? .02 * Math.sin(t * 40) : 0)));
+    b.f = norm(add(mul(b.f, 1 - Math.min(dt * 5, 1)), mul(toward(b.d, D.at), Math.min(dt * 5, 1))));
+    b.turn = sings ? 0 : .7 * Math.sin(Math.floor(t * 1.4 + b.own * 9) * 2.3);
+    b.dip = lerp(b.dip, sings ? -.5 : 0, Math.min(dt * 12, 1)); lights(b, dt);
+  }
+  D.all = D.all.filter(b => !b.gone);
+  if (recorder.stands !== S && !D.over) D.over = t + .4;
+  if (!D.all.length) dropDen(D);
+};
+
+// ---- the loon
+//
+// On a world with a sea. The first answer is from so far off that it is hardly there; and with every call it is nearer. When the tape stops it calls
+// once more by itself. And then it is answered, from the other side of the water, by one that is no tape
+EARS.loon = {
+  minds: T => T.what === 'loon' && planet.sea === 1,
+  begins(S) {
+    // (over the water he looks at, if there is any, and rather to his right, or he stands before it)
+    let best = null;
+    for (let k = 0; k < 60; k++) {
+      const a = ((k % 12) - 5.5) * .26 * (1 + Math.floor(k / 12) * .4), m = 70 + 26 * (k % 5) + 9 * Math.floor(k / 12),
+        d = outFrom(S.d, veer(me.fwd, S.d, a), m), wet = [0, 12, 24].every(q => heightAt(outFrom(d, me.fwd, q)) < -1);
+      const c = Math.abs(a - .2) * 30 + Math.abs(m - 130) * .4;
+      if (wet && (!best || c < best.c)) best = { c, d };
+    }
+    if (!best) return null;
+    const Q = { d: best.d, n: 0, hears: [() => mul(Q.d, planet.R + .5)] };
+    return Q;
+  },
+  calls(Q, S) {
+    const at = Q.d, far = gapTo(at, S.d), wait = 1.3 + Math.min(far / 343, .5), from = () => mul(at, planet.R + .5);
+    Q.n++; Q.waits = 2.6; answersBack(from, () => hornOf(S), 'loon', .97 + .05 * Math.random(), .75, wait);
+    // (nearer, as long as there is water before it)
+    const to = outFrom(at, toward(at, S.d), 16);
+    if (Q.n > 1 && gapTo(to, S.d) > 26 && [0, 8].every(m => heightAt(outFrom(to, toward(to, S.d), m)) < -1))
+      soon(wait + 1.6, () => {
+        Q.d = to;
+      });
+    for (let k = 0; k < 3; k++) soon(wait + .5 * k, () => wildlife.rings.push({ d: at, t: time, high: planet.R + .02, big: .7 }));
+  },
+  ends(Q, S) {
+    if (!Q.n) return;
+    const one = Q.d, other = outFrom(one, toward(S.d, one), 90), a = () => mul(one, planet.R + .5), b = () => mul(other, planet.R + .5);
+    soon(2.4, () => answersBack(a, b, 'loon', 1, .7)); soon(5.6, () => answersBack(b, a, 'loon', .92, .8));
+    soon(8.2, () => {
+      answersBack(a, b, 'loon', 1.02, .7); answersBack(b, a, 'loon', .93, .7, .7);
+    });
+  }
+};
+
+// ---- a growl
+EARS.runs = {
+  minds: isGrowl,
+  begins: () => ({}),
+  calls(Q, S) {
+    const d = S.d;
+    for (const H of living.breed ? living.herds : [])
+      if (!H.mine && isNear(H.mid, d, HEARING.runs)) for (const b of H.beasts) if (b !== me.mount && gapTo(b.d, d) < HEARING.runs + 10) startles(b, H, d);
+    for (const F of living.flocks) if (isNear(F.home, d, HEARING.runs)) flockStep(F, [[d, 2 * HEARING.runs]]);
+    for (const D of wildlife.near) if (D.who === 'covey' && D.all && isNear(D.at, d, 60)) coveyUp(D);
+    // (and the birds out of a tree, once)
+    const t = !Q.flown && planet.trees.filter(t => isNear(norm(t.pos), d, 60))[0];
+    if (t) {
+      Q.flown = true; goUp(t, t, treesOff(norm(t.pos)), 12);
+    }
+    turnRound(d); Q.at = time;
+  }
+};
+// (dreads(), lifeStep()) what is afraid of it, as long as it plays: nobody comes near; and what hunts by night has it for a light (lightsBy())
+const growls = () => { const S = recorder.stands; return S && !S.over && isGrowl(S.T) && time > S.began ? S : null; };
+
+// ---- ice, and a bell
+//
+// Each crystal has it as soon as the sound is there, the near ones first; it lights up, and gives its own note (relayStep()). Where there are none,
+// bells answer
+EARS.gems = {
+  minds: T => ['ice', 'bell', 'crystal'].includes(T.what) && sortHere() === CRYSTAL,
+  begins(S) {
+    const near = planet.spikes
+      .filter(t => isNear(norm(t.pos), S.d, HEARING.gems))
+      .sort((a, b) => dot(norm(b.pos), S.d) - dot(norm(a.pos), S.d))
+      .slice(0, 14);
+    // (it is seen to go to some of them, each another way)
+    const some = [];
+    for (const t of near)
+      if (some.length < 4 && some.every(o => Math.abs(offBy(toward(S.d, norm(o.pos)), S.d, toward(S.d, norm(t.pos)))) > .5)) some.push(t);
+    return near.length ? { near, n: 0, hears: some.map(t => () => add(t.pos, mul(norm(t.pos), Math.min(.5 * t.h, 3)))) } : null;
+  },
+  calls(Q, S) {
+    const each = Q.n++ % 2 ? .07 : .02, steps = Q.near.map((t, k) => [t, .1 + gapTo(norm(t.pos), S.d) / 26 + each * k, (k + 2 * Q.n) % 10]);
+    relay.of = planet.spikes;
+    relay.runs.push({ since: time, steps: steps.sort((a, b) => a[1] - b[1]), next: 0, L: { pale: false }, ends: 2.4, gives: true });
+    Q.waits = 1.2;
+  }
+};
+EARS.bells = {
+  minds: T => T.what === 'bell' && sortHere() !== CRYSTAL && planet.atmo > 0,
+  begins(S) {
+    const near = bellsHere().filter(q => dot(q.d, S.d) > 0 && gapTo(q.d, S.d) < HEARING.over).sort((a, b) => dot(b.d, S.d) - dot(a.d, S.d)).slice(0, 4);
+    return near.length ? { near, hears: near.map(q => () => stoodAt(q, 0, 2.2, 0)) } : null;
+  },
+  calls(Q, S) {
+    Q.waits = 1.8;
+    Q.near.forEach((q, i) => {
+      const wait = .9 + gapTo(q.d, S.d) / 170 + .35 * i;
+      soon(wait, () => { q.push = (q.push || 0) + 1.3; q.lights = time; strike(q, .4, 0, gapTo(q.d, norm(cam.pos))); });
+    });
+  }
+};
+// the giant hears its own voice: from under its hill, or from wherever it goes, and it answers; and those of the village look round to whatever it is
+EARS.giant = {
+  minds: T => T.what === 'giant' && !!sleeper && !sleeper.roams && !sleeper.still && planet.atmo > 0,
+  begins: () => ({ hears: [() => (sleeper && sleeper.woke !== null && sleeper.pose ? sleeper.pose.head : onGround(sleeper ? sleeper.d : me.dir, 8))] }),
+  calls(Q, S) {
+    const [its] = Q.hears, at = its(), far = len(sub(at, footOf(S))), wait = 1.2 + Math.min(far / 343, 1.5);
+    Q.waits = 4;
+    soon(wait, () => {
+      if (!sleeper || (!sleeper.pose && sleeper.woke !== null)) return;
+      groan(its(), .5, 4); quake = { t: time, by: .012 / (1 + len(sub(its(), cam.pos)) / 60) };
+      const V = VOICES[planet.K.label];
+      sentBack.push({
+        from: its,
+        to: () => hornOf(S),
+        V: { of: V.of, K: {}, said: { at: time, take: 0, rate: V.at }, runs: null },
+        till: time + 7,
+        own: 1
+      });
+    });
+  }
+};
+EARS.folk = {
+  minds: () => !!town.of && town.ready,
+  begins: S => (gapTo(town.at, S.d) < 45 && dot(town.at, S.d) > 0 ? { next: 0 } : null),
+  step(Q, S) {
+    if (time < Q.next) return;
+    Q.next = time + 7; turnRound(S.d);
+  }
+};
+EARS.wheels = {
+  minds: onWhat('wind', 'wood'),
+  begins: S => {
+    const q = yonder.near.find(q => q.what === 'wheels' && isNear(q.d, S.d, 60));
+    return q ? { q, next: 0, hears: [() => stoodAt(q, 0, 1, 0)] } : null;
+  },
+  step(Q, S) {
+    if (time < Q.next) return;
+    Q.next = time + 3; whirls(Q.q, S.d);
+  }
+};
+
+// ---- his own animal
+//
+// (watchesHand()) It goes up to the machine and stands before it, its ears up, and with every call its head is on the other side. Whether it is at that
+function listensToo(b, B, far, dt) {
+  const S = recorder.stands, V = S && S.V;
+  if (
+    !S ||
+    S.over ||
+    S.hold ||
+    time < S.began ||
+    isGrowl(S.T) ||
+    far > 34 ||
+    gapTo(b.d, S.d) > 30 ||
+    (pal.moves && far > 8) ||
+    me.mount ||
+    isHunted() ||
+    !goesOver(S.d)
+  )
+    return false;
+  const spot = S.its || (S.its = outFrom(S.d, veer(toward(S.d, b.d), S.d, .3), nosesTo(b, B) * 1.12)), gap = gapTo(b.d, spot);
+  b.pricks = 1; b.look = S.d;
+  if (gap > (S.sits ? 1.2 : .45) && makesFor(b, B, spot, 3.4, dt)) {
+    S.sits = false; easesNeck(b, .7, 3, dt);
+    return true;
+  }
+  // (to one side, and to the other; and now and then it looks round at him)
+  if (loudOf(V, time) > .15 && !(time - S.cocked < 1.6)) {
+    S.cocked = time; S.side = -(S.side || 1);
+  }
+  S.sits = true;
+  if (Math.sin(time * .43) > .86) b.look = me.dir;
+  holdsSo(b, dt, poseWith({ neck: .6, ears: 1, cocks: .46 * (S.side || 0) * smooth(3.4, 2.4, time - (S.cocked || -9)), nods: .06, tails: .2 }));
+  goesOwnWay(b, B, null, 0, dt, toward(b.d, S.d));
+  return true;
+}
+
+// ---- his flute, from the machine
+//
+// What a note does, and a song, it does there as here. A song only the first time round, or the rain would stop again that it has brought
+EARS.flute = {
+  minds: onWhat('flute'),
+  begins: () => ({ n: 0, song: 0, pass: 0 }),
+  step(Q, S) {
+    const N = S.T.notes, V = S.V, t = time;
+    if (S.pass !== Q.pass) Object.assign(Q, { pass: S.pass, n: 0, times: (Q.times || 0) + 1 });
+    if (!S.pass) return;
+    const at = t - S.pass;
+    for (; Q.n < N.length && at >= N[Q.n][2]; Q.n++) {
+      const [k, i] = N[Q.n];
+      woke.note = t;
+      if (k < planet.beacons.length && pipe.hands[k] !== undefined)
+        asIfAt(S.d, () => {
+          answersNote(k); dancesTo(i);
+          if (!planet.atmo) drumTo(i);
+        });
+    }
+    if (woke.dance && pipedAt(V, t) > 0) woke.heard = t;
+    if (Q.times > 1 || gapTo(S.d, me.dir) > 220 || mode !== 'walk') return;
+    // (one that he does not know yet does nothing; but what somebody has sent him does, all but the giant's)
+    const most = Math.max(mine(), S.T.sent ? 4 : 0);
+    for (const songs_ = S.T.songs || []; Q.song < songs_.length && at >= songs_[Q.song][1]; Q.song++)
+      if (songs_[Q.song][0] <= most) asIfAt(S.d, () => sungNow(songs_[Q.song][0]));
+  }
+};
+
+// ---- where nothing lives
+//
+// Somebody comes (nobodyComes()), and stands before the machine as long as it plays, and one of its feet goes with it; and goes again
+EARS.nobody = {
+  minds: () => !planet.atmo && !foggy(),
+  begins(S) {
+    if (!S.paths) S.work = pathsTo(S, walkable);
+    if (time - S.began < 4 || S.work) return null;
+    const N = nobody, F = S.paths, had = N.of === planet.beacons && N.d && gapTo(N.d, S.d) < 60, i = had ? plotOf(F, N.d) : -1;
+    if (i < 0 || F.far[i] < 0) {
+      // (from somewhere it can walk from, and rather from before him)
+      const from = [];
+      F.far.forEach((far, k) => {
+        if (far > 24 && far < 44) from.push(k);
+      });
+      const d = from.length
+        ? [0, 1, 2, 3, 4, 5]
+            .map(() => plotAt(F, from[Math.floor(Math.random() * from.length)]))
+            .sort((a, b) => dot(toward(me.dir, b), me.fwd) - dot(toward(me.dir, a), me.fwd))[0]
+        : null;
+      if (!d) return null;
+      asIfAt(S.d, nobodyComes); Object.assign(N, { d, f: toward(d, S.d), prints: [], v: 0, left: 0 });
+    }
+    N.hears = S; N.until = time + 300;
+    return { hears: [() => onGround(N.d || S.d, 1.4)], was: 1, taps: -9 };
+  },
+  step(Q, S) {
+    const N = nobody, t = time, loud = loudOf(S.V, t), beats = loud > .3 && Q.was <= .3 && t - Q.taps > .35;
+    Q.was = loud;
+    if (!beats || N.hears !== S || !N.d || N.v > .1 || gapTo(N.d, S.d) > 5) return;
+    // (the toe of it comes down where it has stood all the while, and there is a little dust)
+    const toe = outFrom(outFrom(N.d, cross(N.f, N.d), .13), N.f, .2), ink = dustOf(toe, .7, .9);
+    Q.taps = t;
+    for (let k = 0; k < 6; k++) {
+      const v = add(mul(toe, .5 + .5 * Math.random()), mul(veer(N.f, toe, 3 * (Math.random() - .5)), .5 + .4 * Math.random()));
+      thrown.push({ p: onGround(toe, .05), v, d: toe, t, long: .8 + .4 * Math.random(), c: ['.', '.', '.'], ink, own: false, hold: .02, falls: 1.7 });
+    }
+    if (canHear() && gapTo(N.d, me.dir) < 12) puff(74, .9, .05, .004, .1, master);
+  },
+  ends() {
+    nobody.hears = null; nobody.until = Math.min(nobody.until, time + 2.5);
+  }
+};
+// (nobodyStep()) the place it goes to: his, or that of the machine
+const calledTo = () => (nobody.hears && recorder.stands === nobody.hears ? nobody.hears.d : me.dir);
+const onItsWayTo = his => (his === me.dir ? his : comesAbout(nobody.hears, nobody.d, his));
+// and in the fog the one that looks for somebody has heard somebody
+EARS.seeker = {
+  minds: () => foggy() && !!sleeper && !!sleeper.roams,
+  begins(S) {
+    const L = { d: S.d, p: hornOf(S), from: hornOf(S), again: false, left: 99, plays: () => recorder.stands === S && !S.over };
+    // (from wherever it is, as it hears the fifth song)
+    asIfAt(S.d, itComes); HEEDS.seeker.lands(L, 'land');
+    return lured.L === L ? { L, hears: [() => (sleeper && sleeper.pose ? sleeper.pose.head : hornOf(S))] } : null;
+  }
+};
+
+// ---- what hunts by night takes it
+//
+// It goes to where the sound is, whether he looks at it or not, stands over that with its neck down, and the strokes go into it, and get less, and there
+// are none; and then it is off, and for a while it has enough
+// (stalks()) whether it is at that and at nothing else
+function goesForSound(dt) {
+  const H = hunt, S = recorder.stands, t = time;
+  if (!S || S.over || t < S.began || S.hold || isGrowl(S.T) || !['comes', 'lunges'].includes(H.how) || H.hits > 1) return false;
+  const m = gapTo(H.d, S.d);
+  if (m > HEARING.hunts || dot(H.d, S.d) < 0 || litAt(S.d) > .5) return false;
+  Object.assign(H, { how: 'comes', hides: false, shows: true, turns: t + 4, deep: false });
+  if (m > 2.3) {
+    if (!(t - H.sought < .13) || t < H.sought) {
+      H.sought = t; seeksOn(S.d);
+    }
+    carriesOn(m > 9 ? STALK.quick : 2.6, dt); carriesItself(dt, 0, m < 14 && m > 5 && t % 4 < 1.4 ? .6 : 0);
+    // (there is no way to it)
+    H.vain = H.v < .2 ? (H.vain || 0) + dt : 0;
+    return H.vain < 4;
+  }
+  carriesOn(0, dt); H.f = veer(H.f, H.d, clamp(offBy(H.f, H.d, toward(H.d, S.d)), -2 * dt, 2 * dt)); carriesItself(dt, 0, 0); H.vain = 0;
+  S.taken = Math.min((S.taken || 0) + dt / HEARING.takes, 1);
+  if (S.taken >= 1) emptied(S);
+  return true;
+}
+const maw = () => drift.mouth;
+EARS.hunter = {
+  minds: T => !isGrowl(T),
+  begins: S => (hunt.how === 'comes' && hunt.d && gapTo(hunt.d, S.d) < HEARING.hunts ? { hears: [maw] } : null),
+  step(Q, S) { Q.deaf = !(hunt.how === 'comes' && hunt.d && gapTo(hunt.d, S.d) < 9); }
+};
+// There is nothing on that tape any more: the one it was has it
+function emptied(S) {
+  const R = recorder, H = hunt;
+  S.T.gone = 1; H.ate = S.T; keepsTapes(); stopsPlaying(S); nobodyHears(S); R.tape = null; S.taken = 1;
+  turnsAway(45 + 25 * Math.random()); H.bold = 0;
+}
+// (writesOn()) hit by a light, it has to let go of it
+function givesItBack() {
+  const H = hunt, T = H.ate, R = recorder;
+  if (!T) return;
+  H.ate = null; delete T.gone; keepsTapes(); R.tape = T; R.had = ''; R.returns = time;
+  if (ON_TAPE[T.what] && T.what !== 'flute') {
+    const at = add(H.at || cam.pos, mul(H.d || me.dir, 1.4));
+    answersBack(() => at, () => add(cam.pos, hipOf()), T.what, T.rate || 1, .8, .25);
+  }
 }
 
 // ---- screen
@@ -49268,7 +51628,7 @@ function onScreen({ p, u }, ink) {
   gl.uniform2f(u.uRes, gl.drawingBufferWidth, gl.drawingBufferHeight);
   gl.uniform2f(u.uTextCell, tgrid.cw, tgrid.ch);
   gl.uniform1f(u.uVeil, Math.max(menu.veil, faints(), hunt.night));
-  gl.uniform3f(u.uHeld, brought.x, brought.y, brought.much);
+  gl.uniform3fv(u.uHeld, heldTo());
   gl.uniform2f(u.uCell, view.cw, view.ch); gl.uniform2f(u.uSlip, view.ox, view.oy);
   gl.uniform2f(u.uGrid, view.across, view.down);
   gl.uniform2f(u.uAtlasGrid, 16, atlasRows());
@@ -49295,6 +51655,7 @@ const TOUCHES = [
   ['on foot', ['left', 'walk'],
     ['right', 'look'],
     ['tap', 'throw a light there'],
+    ['tape', 'held, catch a sound'],
     ['sit', 'keep still and one may come'],
     ['slide', 'at a run or on a slope'],
     ['jump', 'or leap, or lunge'],
@@ -49323,6 +51684,7 @@ const padHelp = () => [
     [named('x'), 'pet, ride, climb, board; by a light, call the ship'],
     ['r1', 'take hold, or throw a light'],
     ['r1', 'held, and see where to'],
+    ['up', 'held, catch a sound; pressed, it plays'],
     ['r3', 'your own eyes, or from behind']],
   ['anywhere', ['start', 'menu'],
     ['select', 'chart of the planet'],
@@ -49341,6 +51703,7 @@ const KEYS = [
     ['w a s d', 'walk'],
     ['shift', 'run'],
     ['click', 'throw a light; held, see where to'],
+    ['r', 'held, catch a sound; pressed, it plays'],
     ['space', 'jump, and held in the air, glide'],
     ['c', 'sit, and the day goes by'],
     ['c', 'slide, at a run or on a slope'],
@@ -49348,12 +51711,12 @@ const KEYS = [
     ['v', 'your own eyes, or from behind']],
   ['anywhere', ['esc', 'menu'],
     ['tab', 'chart of the planet'],
-    ['j', 'memory card'],
+    ['j', 'memory card, tapes'],
     ['n', 'another world'],
     ['t', "today's world"],
     ['m', 'sound']],
   ['', ['p', 'save the view as a text file'],
-    ['l', 'link to this place and moment'],
+    ['l', 'link to this place and moment, tape and all'],
     ['x', 'the render under the text'],
     ['- =', 'size of the characters'],
     ['i', 'frame rate']],
@@ -49520,7 +51883,7 @@ function drawText() {
   // One status line along the bottom, the way an editor does it. It holds still: each part has a place as wide as the
   // most it shows in play, a number set to the right of its own, so nothing on the line moves as it gains a digit.
   if (menu.open) {
-    pad.style.visibility = 'hidden'; stopsDrawn();
+    pad.style.visibility = 'hidden'; stopsDrawn(); knobDrawn();
     return drawMenu(cols, bar);
   } // (nothing to press under it that is not seen)
   if (!opts.line) return drawOver(cols, bar);
@@ -49638,7 +52001,7 @@ function drawOver(cols, bar) {
     if (!yard.mute) put((cols - now.length) / 2, low0, now, 10);
   }
   if (!opts.line && mode === 'title' && !ui.journal && yard.open > .6) drawTitle(cols, Math.min(low0, ui.padRow - 2));
-  if (!(playing && songLine(cols, Math.min(low0, ui.padRow - 2))) && !opts.line && playing)
+  if (!(playing && (recorderLine(cols, Math.min(low0, ui.padRow - 2)) || songLine(cols, Math.min(low0, ui.padRow - 2)))) && !opts.line && playing)
     drawPrompt(cols - 2 * craftWide(cols, 20), Math.min(low0, ui.padRow - 2));
   if (ui.chart && playing)
     // (all of it over the flute's places)
@@ -49647,7 +52010,7 @@ function drawOver(cols, bar) {
   // The touch buttons: a pane of smoked glass with the label in it, drawn over the place each one is,
   // in the accent while it is held
   pad.style.visibility = playing && !ui.journal && !stopsOpen() ? '' : 'hidden'; // (nothing to fly or walk with yet, or the journal is open, or the flute)
-  stopsDrawn();
+  stopsDrawn(); knobDrawn();
   if (pad.style.display === 'flex') {
     const k = gl.drawingBufferWidth / innerWidth;
     for (const b of [...(playing && !ui.journal && !stopsOpen() ? pad.children : []), ...pad2.children]) {
@@ -49663,8 +52026,10 @@ function drawOver(cols, bar) {
               ? ''
               : me.seated || (me.slide && !kite.open)
                 ? 'stand'
-                : kite.open || slidable()
-                  ? 'slide'
+                : atScope()
+                  ? yonderDoes()
+                  : kite.open || slidable()
+                    ? 'slide'
                   : 'sit'
             : walks && b.dataset.k === ' '
               ? me.hang
@@ -50281,7 +52646,7 @@ function saves() {
 }
 function openCard() {
   if (mode === 'loading') return;
-  Object.assign(card, { pick: planet.seed, row: 0, since: performance.now(), opened: performance.now(), drag: null, held: null, shown: null });
+  Object.assign(card, { pick: planet.seed, row: 0, since: performance.now(), opened: performance.now(), drag: null, held: null, shown: null, tapes: false });
   ui.journal = true; ui.help = ui.chart = false;
   keys.clear(); fingers.clear(); stick.x = stick.y = look.x = look.y = 0;
   letMouse();
@@ -50305,6 +52670,7 @@ function visit(giant) {
 }
 // a key while it is open; whether it was one for it
 function cardKey(k) {
+  if (card.tapes || k === 'r') return tapeKey(k);
   const by = { arrowleft: -1, a: -1, arrowright: 1, d: 1, arrowup: -card.across, w: -card.across, arrowdown: card.across, s: card.across }[k];
   if (by) {
     const list = saves(), i = list.findIndex(w => w.seed === card.pick), to = i + by;
@@ -50323,6 +52689,8 @@ function cardTap(e) {
     hit = card.spots.find(s => x >= s[0] && x < s[2] && y >= s[1] && y < s[3]);
   if (!hit) return;
   const [, , , , what, seed] = hit;
+  if (what === 'tapes') return opensTapes();
+  if (card.tapes) return tapeTap(what, seed);
   if (what === 'save') {
     if (seed === card.pick) visit(false);
     else choose(seed);
@@ -50331,7 +52699,10 @@ function cardTap(e) {
   else visit(what === 'giant');
 }
 // a finger drawn up or down, or the wheel, moves the rows of places
-function cardMove(rows) { card.row = clamp(card.row + rows, 0, card.rows || 0); card.held = card.pick; }
+function cardMove(rows) {
+  if (card.tapes) return void tapeKey(rows > 0 ? 's' : 'w');
+  card.row = clamp(card.row + rows, 0, card.rows || 0); card.held = card.pick;
+}
 // (a trackpad sends many small turns of the wheel, a mouse few large ones: a row to every 60 of them)
 let wheeled = 0;
 addEventListener('wheel', e => {
@@ -50528,6 +52899,7 @@ function largeHigh(cols, bar, globe) {
 }
 const globeRows = (cols, bar) => Math.min(12, Math.floor((largeHigh(cols, bar, true) - 1) / 2));
 function drawCard(cols, bar) {
+  if (card.tapes) return drawTapes(cols, bar);
   const list = saves(), top = ui.padTop < 1e8 ? ui.padTop : 2, slim = cols < 62, flat = !slim && bar < 38, end = bar - 1;
   if (!list.some(w => w.seed === card.pick)) card.pick = planet.seed;
   const w = list.find(q => q.seed === card.pick), here = w.seed === planet.seed, whole = w.found > 0 && w.found === w.of, at = list.indexOf(w);
@@ -50568,6 +52940,7 @@ function drawCard(cols, bar) {
   const does = [
     ...(here ? [] : [[pad_.on ? named('a') : 'enter', 'go there', 'go']]),
     ...(whole ? [[pad_.on ? named('x') : 'g', 'meet its giant', 'giant']] : []),
+    ...(tapes.all.length ? [[pad_.on ? 'r1' : 'r', 'tapes', 'tapes']] : []),
     ...(planet.seed === today() || pad_.on ? [] : [['t', "today's world", 't']]),
     ...(touched ? [['', 'back', 'back']] : [])
   ];
@@ -50637,6 +53010,281 @@ function laySign() {
   living.n = 0;
   layFigure(smallOf(S.w), S.w.kind, Math.PI + .5 + t * .4, 3, 1, 15, 8, 1, 24);
   drawFigures(light);
+}
+
+// ---- the tapes, on the card
+//
+// r on the memory card, and there they lie: a paper label each. What it is, which world it is from, and when; and under that, small, where it was taken down
+// on Earth, and by whom (SOUNDS.md has it so, and the page of each). For all of them are ours. Enter puts one into the machine.
+//
+// By the name of the recording: what it is there, and where from
+const EARTH = {
+  robin: 'an American robin, Yellowstone, Jennifer Jerrett',
+  lark: 'a western meadowlark, Yellowstone, Jennifer Jerrett',
+  thrush: "a Townsend's solitaire, Yellowstone, Jennifer Jerrett",
+  vireo: 'a warbling vireo, Yellowstone, Jennifer Jerrett',
+  sparrow: 'a savannah sparrow, Yellowstone, Jennifer Jerrett',
+  low: 'a bison, Yellowstone, 14 September 2005, Shan Burson',
+  calf: 'an elk calf, Yellowstone, 16 November 2005, Shan Burson',
+  bugle: 'an elk, Yellowstone, Neal Herbert',
+  crane: 'a sandhill crane, Yellowstone, Shan Burson',
+  raven: 'a raven, Yellowstone, David Restivo',
+  plover: 'a killdeer, Yellowstone, Peter Comley',
+  wings: 'a ruffed grouse, Yellowstone, Jennifer Jerrett',
+  cricket: 'a European field cricket, albertogalka',
+  loon: 'a common loon, Yellowstone, Jennifer Jerrett',
+  bear: 'two grizzlies at a carcass, Yellowstone, Jennifer Jerrett',
+  stream: 'a stream, close, HECKFRICKER',
+  fall: 'a waterfall, close, Tom_Kaszuba',
+  surf: 'waves, up close, amholma',
+  rain: 'rain on tree leaves, modusmogulus',
+  fire: 'the Maple Fire, Yellowstone, Jennifer Jerrett',
+  wind: 'the Lower Geyser Basin, Yellowstone, Peter Comley',
+  trees: 'wind and pines, Ozigosi',
+  lake: 'the ice of Yellowstone Lake, Jennifer Jerrett',
+  box: 'a hand crank music box, moodyfingers',
+  bell: 'the bell of Daitokuji temple, Kyoto, nahmandub',
+  rope: 'a wooden swing, fsharpinfinity',
+  creak: 'the creak of bold trees, Oleh.Ibrahimov',
+  steam: 'a steam vent, the Dragon\'s Mouth, Yellowstone, David Restivo'
+};
+const earthOf = T => (T.gone ? 'there is nothing on it. what hunts by night has that' : T.what === 'flute' ? 'nowhere on Earth' : EARTH[T.of] || '');
+// (card.tapes: whether it is they that are to be seen, card.tape: the one he is at, tapeRow: the first row of them that is in the picture, tapesAcross: how
+// many lie side by side)
+const LABEL = { wide: 38, high: 7, apart: 4, under: 2 };
+// the newest first
+const labels_ = () => tapes.all.slice().reverse();
+function opensTapes() {
+  const all = labels_();
+  Object.assign(card, { tapes: true, tape: Math.max(all.indexOf(recorder.tape), 0), tapeRow: 0, since: performance.now() });
+}
+// a key while they are to be seen, or r on the card: whether it was one for it
+function tapeKey(k) {
+  const all = labels_(), n = card.tapesAcross || 1;
+  if (!card.tapes) {
+    if (k !== 'r' || !all.length) return false;
+    opensTapes();
+    return true;
+  }
+  if (k === 'r' || k === 'escape') {
+    card.tapes = false;
+    return true;
+  }
+  const by = { arrowleft: -1, a: -1, arrowright: 1, d: 1, arrowup: -n, w: -n, arrowdown: n, s: n }[k];
+  if (by) card.tape = clamp(card.tape + by, 0, all.length - 1);
+  else if (k === 'enter' || k === ' ' || k === 'f') putsIn(all[card.tape]);
+  else if (/^[1-9]$/.test(k)) card.tape = Math.min(+k, all.length) - 1;
+  else return ['c', 'q', 'e', 'g'].includes(k);
+  return true;
+}
+// one goes into the machine (which winds back first, if it stands somewhere)
+function putsIn(T) {
+  if (!T || T.gone) return false;
+  const R = recorder;
+  if (R.stands || R.winds) comesHome();
+  Object.assign(R, { tape: T, worn: true, full: 0 }); clack();
+  return true;
+}
+// While he has it in his hand the last five that have something on them are on 1 to 5
+const lastFive = () => labels_().filter(T => !T.gone).slice(0, 5);
+addEventListener('keydown', e => {
+  const k = digit(e), R = recorder;
+  if (k < 0 || e.repeat || R.how !== 'hears' || menu.open || ui.journal) return;
+  const T = lastFive()[k];
+  if (T && putsIn(T)) R.picked = time;
+});
+// (recorderLine()) and the line over that at the bottom says which
+function fiveLine(cols, low) {
+  const all = lastFive(), R = recorder;
+  if (all.length < 2 || touched) return;
+  const says = all.map((T, i) => `${i + 1} ${T.says}`);
+  while (says.join('   ').length > cols - 6 && says.length > 2) says.pop();
+  let x = Math.floor((cols - says.join('   ').length) / 2);
+  says.forEach((s, i) => {
+    put(x, low - 2, s, all[i] === R.tape ? 9 : 10); x += s.length + 3;
+  });
+}
+// The page itself: each lies a little askew of the others, as somebody has put them down, and the one he is at is in the light
+function drawTapes(cols, bar) {
+  const all = labels_(), top = ui.padTop < 1e8 ? ui.padTop : 2, slim = cols < 62, wide = slim ? cols - 8 : LABEL.wide, { apart, high, under } = LABEL;
+  const across = (card.tapesAcross = Math.max(1, Math.floor((cols - 8 + apart) / (wide + apart)))), y0 = top + 3,
+    down = Math.max(1, Math.floor((bar - 3 - y0 + under) / (high + under)));
+  card.spots = []; card.places = []; card.large = null; card.tape = clamp(card.tape, 0, Math.max(all.length - 1, 0));
+  card.shown = card.shown || saves().find(w => w.seed === planet.seed); card.level = .8;
+  const row = Math.floor(card.tape / across), rows = Math.ceil(all.length / across);
+  card.tapeRow = clamp(card.tapeRow, Math.max(row - down + 1, 0), Math.min(row, Math.max(rows - down, 0)));
+  put(3, top, 'tapes', 11);
+  all.slice(card.tapeRow * across, (card.tapeRow + down) * across).forEach((T, i) => {
+    const n = i + card.tapeRow * across, on = n === card.tape, ink = on ? 14 : 15, r = hashStr(`${T.at} ${T.says}`) >>> 0,
+      x = 4 + (i % across) * (wide + apart) + (slim ? 0 : (r % 3) - 1), y = y0 + Math.floor(i / across) * (high + under) + (slim ? 0 : (r >>> 3) % 2);
+    const says = [T.says, `${T.world}, ${dayOf(T.at)}`], earth = wrap(earthOf(T), wide - 4).slice(0, 2);
+    for (let j = 0; j < high; j++) put(x, y + j, ' '.repeat(wide), ink);
+    // (a line ruled across, as there is on such labels)
+    put(x + 2, y + 1, says[0].slice(0, wide - 4), ink); put(x + 2, y + 2, says[1].slice(0, wide - 4), ink);
+    put(x + 2, y + 3, '-'.repeat(wide - 4), ink); earth.forEach((l, j) => put(x + 2, y + 4 + j, l, ink));
+    if (T === recorder.tape) put(x - 2, y + 1, '>', 11);
+    card.spots.push([x, y, x + wide, y + high, 'tape', n]);
+  });
+  const does = touched
+    ? [
+        ['', 'put it in', 'in'], ['', 'worlds', 'worlds']
+      ]
+    : [
+        [pad_.on ? named('a') : 'enter', 'into the machine', 'in'],
+        [pad_.on ? named('b') : 'r', 'worlds', 'worlds']
+      ];
+  let x = 3;
+  for (const [k, what, go] of does) {
+    if (k) put(x, bar - 1, k, 11);
+    const at = x + (k ? k.length + 2 : 0);
+    put(at, bar - 1, what, touched ? 11 : 9); card.spots.push([x - 1, bar - 2, at + what.length + 1, bar + 1, go]);
+    x = at + what.length + 4;
+  }
+}
+// a finger, or the mouse, on one of them: once to choose it, and again to put it in
+function tapeTap(what, n) {
+  if (what === 'worlds') card.tapes = false;
+  else if (what === 'in' || n === card.tape) putsIn(labels_()[card.tape]);
+  else card.tape = n;
+}
+
+// ---- a tape for somebody
+//
+// While the machine stands there and plays his flute, the link to the place has the tune in it, and where the machine is: which finger, which note, how long
+// after the one before it, and how long it was, in twentieths of a second. Whoever opens it finds the machine standing there and playing, over and over;
+// and r has it come to him, and the tape with it. (What he has only taken from the world goes the same way: that is no more than its name.)
+const SENT = { notes: 72, songs: 8, each: 20, long: 150 };
+const inTwo = v => clamp(Math.round(v), 0, 1295).toString(36).padStart(2, '0');
+function tapeLink() {
+  const S = recorder.stands, T = S && S.T;
+  if (!T || T.gone || S.hold || (T.what !== 'flute' && !Object.hasOwn(ON_TAPE, T.what))) return '';
+  const [e, g] = levelAt(S.d), at = [...S.d.map(v => v.toFixed(4)), Math.round((Math.atan2(dot(S.f, g), dot(S.f, e)) * 180) / Math.PI)].join('_');
+  if (T.what !== 'flute') return `&tape=${T.what}_${at}_${Math.round((T.rate || 1) * 100)}`;
+  let was = 0;
+  const notes = T.notes.slice(0, SENT.notes).map(([k, i, from, long]) => {
+    const now = Math.round(from * SENT.each), one = String.fromCharCode(97 + 5 * k + i) + inTwo(now - was) + inTwo(long * SENT.each);
+    was = now;
+    return one;
+  });
+  return `&tape=${T.key}_${at}_${notes.join('')}_${(T.songs || []).slice(0, SENT.songs).map(([n, from]) => n + inTwo(from * SENT.each)).join('')}`;
+}
+// What such a link says, or null where it says nothing that makes sense: { d, a: where, and which way it faces, T: the tape }
+function tapeFrom(says) {
+  const m = /^(-?\d{1,2}|[a-z]{3,8})_(-?\d(?:\.\d{1,4})?)_(-?\d(?:\.\d{1,4})?)_(-?\d(?:\.\d{1,4})?)_(-?\d{1,4})_(.*)$/.exec(String(says).slice(0, 700));
+  if (!m) return null;
+  const v = [m[2], m[3], m[4]].map(Number), what = m[1], T = { world: '', seed: '', at: Math.floor(Date.now() / 1000), sent: 1 };
+  if (!(Math.hypot(...v) > .5)) return null;
+  const there = { d: norm(v), a: ((+m[5] % 360) * Math.PI) / 180, T };
+  if (/^[a-z]/.test(what)) {
+    if (!Object.hasOwn(ON_TAPE, what) || what === 'flute' || !/^\d{2,3}$/.test(m[6])) return null;
+    const K = ON_TAPE[what];
+    Object.assign(T, { what, of: K.of, says: K.says, top: K.top, rate: clamp(+m[6] / 100, .3, 2.5) });
+    return there;
+  }
+  const q = /^((?:[a-y][0-9a-z]{4}){1,72})_((?:[1-5][0-9a-z]{2}){0,8})$/.exec(m[6]), key = +what;
+  if (!q || Math.abs(key) > 24) return null;
+  let at = 0;
+  const notes = q[1].match(/.{5}/g).map(s => {
+    const c = s.charCodeAt(0) - 97;
+    at += parseInt(s.slice(1, 3), 36) / SENT.each;
+    return [Math.floor(c / 5), c % 5, +at.toFixed(2), Math.max(parseInt(s.slice(3), 36) / SENT.each, .05)];
+  });
+  if (at > SENT.long) return null;
+  const songs_ = (q[2].match(/.{3}/g) || []).map(s => [+s[0], parseInt(s.slice(1), 36) / SENT.each]);
+  Object.assign(T, { what: 'flute', of: '', says: "somebody's flute", key, notes, songs: songs_ });
+  return there;
+}
+// (recorderStep()) whoever was sent here is there: and there it stands. (Not in a wall, or under water, whatever the link says)
+function findsIt() {
+  const R = recorder, Q = tapeFrom(R.sent);
+  R.sent = '';
+  if (!Q) return;
+  const T = Object.assign(Q.T, { world: planet.words ? planet.words.name : planet.name, seed: planet.seed }), [e, g] = levelAt(Q.d);
+  let d = Q.d;
+  if (UPRIGHT.has(matAt(d)) || housed(d, .2) || (planet.sea && floorAt(d) < .02) || gapTo(d, me.dir) > 400) [d] = spotBefore();
+  const S = {
+    d,
+    h: floorAt(d),
+    hold: null,
+    of: null,
+    f: add(mul(e, Math.cos(Q.a)), mul(g, Math.sin(Q.a))),
+    from: mul(d, planet.R + floorAt(d) + .2),
+    since: time - 1,
+    T,
+    V: voiceOf(T),
+    began: time + 2.2,
+    ends: Infinity,
+    over: false,
+    clacked: true,
+    lit: 1,
+    sun: 1,
+    see: -9,
+    ears: [],
+    next: 0,
+    pass: 0,
+    theirs: true
+  };
+  Object.assign(R, { stands: S, winds: null, worn: true });
+  // (he stands before it, and sees it, wherever whoever sent him was)
+  const m = me,
+    sees = q =>
+      gapTo(q, d) > 2 && gapTo(q, d) < 12 && walkable(q) && !housed(q, .4) && !(planet.sea && heightAt(q) < .1) && !hidden(onGround(q, EYE), hornOf(S));
+  if (!sees(m.dir)) {
+    const spot = [4.5, 3.4, 6].flatMap(far => [.3, -.3, .8, -.8, 1.4, -1.4, 2.2].map(a => outFrom(d, veer(S.f, d, a), far))).find(sees);
+    if (spot) {
+      m.dir = spot; m.h = floorAt(spot);
+    }
+  }
+  m.fwd = toward(m.dir, d); m.pitch = -.1; him.at = null;
+  say(T.what === 'flute' ? 'somebody has left a tune here' : 'somebody has left a tape here', 7);
+}
+// (windsBack(), comesHome()) he takes it along: it is one of his from then on
+function takesTheirs(S) {
+  const T = S.T;
+  if (!T.sent || tapes.all.includes(T)) return;
+  readsTapes();
+  tapes.all = tapes.all.filter(o => !(o.sent && o.what === T.what && JSON.stringify(o.notes) === JSON.stringify(T.notes) && o.seed === T.seed));
+  tapes.all.push(T); recorder.tape = T; keepsTapes();
+}
+
+// ---- on a phone
+//
+// One small button beside that of the flute. It is there once something has called near him, and from then on: a finger on it is what r is
+const knob = { box: null, high: -1 };
+function knobDrawn() {
+  const Q = knob, R = recorder,
+    shown =
+      touched &&
+      mode === 'walk' &&
+      !ui.journal &&
+      !menu.open &&
+      !!(R.how || R.stands || R.winds || ((R.worn || opts.taught & 1048576 || callsNow()) && mayHear()));
+  if (!Q.box) {
+    if (!shown) return;
+    Q.box = document.createElement('div');
+    Q.box.style.cssText = 'touch-action:none;-webkit-tap-highlight-color:transparent;position:fixed;display:none;left:86px;width:66px;height:38px';
+    Q.box.setAttribute('role', 'button'); Q.box.setAttribute('aria-label', 'tape'); document.body.appendChild(Q.box);
+    Q.box.addEventListener(
+      'touchstart',
+      e => {
+        e.preventDefault(); startAudio(); takesHold('touch');
+      },
+      { passive: false }
+    );
+    for (const what of ['touchend', 'touchcancel']) Q.box.addEventListener(what, () => letsUp('touch'));
+  }
+  const how = shown ? 'block' : 'none';
+  if (Q.box.style.display !== how) Q.box.style.display = how;
+  if (!shown) return;
+  const high = (stopsOpen() ? 92 : 44) + lifted_();
+  if (Q.high !== high) {
+    Q.high = high; Q.box.style.bottom = `${high}px`;
+  }
+  const k = gl.drawingBufferWidth / innerWidth, r = Q.box.getBoundingClientRect(), x0 = Math.round((r.left * k) / tgrid.cw),
+    x1 = Math.round((r.right * k) / tgrid.cw), y0 = Math.round((r.top * k) / tgrid.ch), y1 = Math.round((r.bottom * k) / tgrid.ch),
+    style = R.down ? 4 : 12, says = R.stands ? 'back' : R.tune ? 'stop' : 'tape';
+  for (let y = y0; y < y1; y++) put(x0, y, ' '.repeat(x1 - x0), style);
+  put(Math.floor((x0 + x1 - says.length) / 2), Math.floor((y0 + y1 - 1) / 2), says, style);
 }
 
 // ---- what is made ready
@@ -51322,7 +53970,7 @@ function frame(now) {
     playTune();
     fogOpens(real);
     felt_();
-    answersStep(dt);
+    answersStep(dt); recorderStep(dt);
     filmed(dt); watches(dt); glimStep(dt);
     seesFrom(1);
     drawScene();
