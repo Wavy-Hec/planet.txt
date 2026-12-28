@@ -10228,7 +10228,11 @@ const TAPS =  ['enter', 'c',  'f',  'j', '',  'r1', '', '',      'tab',  'escape
 const PAGES = ['enter', 'escape', 'g', 'j', '', '', '', '',      'tab',  'escape', '',      '', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'];
 const named = k => (/054c|dualshock|dualsense|playstation|^wireless controller/i.test(pad_.id) ? { a: 'x', b: 'o', x: '[]', y: '/\\' } : { a: 'a', b: 'b', x: 'x', y: 'y' })[k];
 function padStep(dt) {
-  const G = navigator.getGamepads ? [...navigator.getGamepads()].find(g => g && g.connected && g.axes.length > 1) : null, P = pad_;
+  // (of several the one that was pressed last; until then one that is laid out as a pad is, for a keyboard can pass for one, too)
+  const P = pad_, all = navigator.getGamepads ? [...navigator.getGamepads()].filter(g => g && g.connected && g.axes.length > 1) : [],
+    laid = all.filter(g => g.mapping === 'standard'), now = [...laid, ...all].find(g => g.buttons.some(b => b.pressed));
+  if (now) P.index = now.index;
+  const G = all.find(g => g.index === P.index) || laid[0] || all[0] || null;
   if (!G) { P.was.forEach((d, i) => { if (d && HOLDS[i]) keys.delete(HOLDS[i]); if (d && STOPS.includes(i)) finger(STOPS.indexOf(i), false); }); P.was = []; P.on = false; }   // (gone, or out of power: it lets go of what it held)
   if (!G || !document.hasFocus()) { if (P.stick) stick.x = stick.y = 0; P.stick = false; return; }
   const dead = v => (Math.abs(v) < .16 ? 0 : Math.sign(v) * (Math.abs(v) - .16) / .84), [lx, ly, rx = 0, ry = 0] = G.axes.map(dead), down = G.buttons.map(b => b.pressed || b.value > .5);
@@ -10994,8 +10998,9 @@ function lowersHim(B, T, y, dt) {
     const x = ax - T[0] - (i ? 1 : -1) * K.hips, z = az - T[2];
     most = Math.min(most, ay + .015 + Math.sqrt(Math.max(leg * leg - x * x - z * z, .16)));
   }
-  const drop = y - most;
-  B.low = drop > (B.low || 0) ? drop : drop + ((B.low || 0) - drop) * Math.exp(-dt * 9);
+  // (half a knee and no more: a foot that is over an edge and finds nothing hangs. And quickly, but not at once)
+  const drop = Math.min(y - most, .42), low = B.anew ? drop : B.low || 0;
+  B.low = drop > low ? Math.min(drop, low + 5 * dt) : drop + (low - drop) * Math.exp(-dt * 9);
   return y - B.low;
 }
 // The axes of his chest as the pose has it, to his right, up and ahead of him
@@ -11300,10 +11305,33 @@ function onStone(B, x, y, r) {
   return p;
 }
 const holdsAt = (B, p) => (B.stony ? holdAt(p) : { p }), heldAt = h => h.p || placeOf(h);
+// In the middle of a leap along the stone, wx to his right and wy up: both hands out before him, one leg still where he pushed off, the other drawn up
+function stretched(B, T, wx, wy) {
+  setV(T, HIS.hip, -.06 * wx, -.2, .1); setV(T, HIS.spine, .16 * wx, .5, .04); setV(T, HIS.chest, 0, .1, 1);
+  setV(T, HIS.turn, .15 * wx, 0, 1); setV(T, HIS.eyes, .5 * wx, .7 * wy, 1);
+  for (let i = 0; i < 2; i++) {
+    const j = i ? 1 : -1, drawn = j === (wx > .3 ? 1 : wx < -.3 ? -1 : 1);
+    setV(T, HIS.hands + i * 3, j * .2 + .46 * wx, .4 + .5 * wy, .3); setV(T, HIS.elbows + i * 3, j * .8, -.75, -.35);
+    T[HIS.grips + i] = .1;
+    setV(T, HIS.balls + i * 3, j * .15 - (drawn ? .1 : .5) * wx, drawn ? -.68 : -.88 - .3 * wy, drawn ? .2 : .02);
+    setV(T, HIS.toes + i * 3, j * .25, drawn ? -.1 : -.8, 1); setV(T, HIS.knees + i * 3, j * 1.2, 0, .5);
+  }
+  T[HIS.brow] = B.brow;
+}
 MOVES.climbs = (B, s, T, dt) => {
   const r = cross(B.f, B.u), v = len(s.go), way = v > .05 ? mul(s.go, 1 / v) : EVEN, wx = dot(way, r), wy = dot(way, B.u), t = s.t, tired = 1 - (s.grip ?? 1),
     long = lerp(.8, 1.2, smooth(1.2, 4, v)), quake = STILL.matches ? 0 : smooth(.42, .85, tired) * .02;
   B.sunk = 0; B.feet = null; B.grabs = null;
+  // (a leap along the stone: all four let go, and take hold again where he comes to)
+  const landed = B.leaps && !s.leaps ? .3 : 0;
+  if (!!s.leaps !== !!B.leaps && !B.anew) {
+    B.changed = true; B.quick = s.leaps ? 18 : 13;
+  }
+  B.leaps = s.leaps;
+  if (s.leaps) {
+    B.limbs = null;
+    return stretched(B, T, wx, wy);
+  }
   if (!B.limbs || B.anew || B.stone !== sleeper) {
     B.stone = sleeper; B.crawl = 0; B.limbs = LIMBS.map(() => ({ hold: null, from: null, q: 1, at: null }));
   }
@@ -11317,7 +11345,7 @@ MOVES.climbs = (B, s, T, dt) => {
       return;
     }
     if (!l.hold && l.q >= 1 && !l.from) {
-      const p = onStone(B, h.x, h.y, r);
+      const p = onStone(B, h.x + wx * landed, h.y + wy * landed, r) || onStone(B, h.x, h.y, r);
       if (p) l.hold = holdsAt(B, p);
     }
     const was = l.hold ? heldAt(l.hold) : null, off = was ? sub(was, B.at) : null, far = off ? Math.hypot(dot(off, r) - h.x, dot(off, B.u) - h.y) : 9;
@@ -11692,7 +11720,7 @@ function yours() {
     if (h.air) return Object.assign(s, { how: 'floats', at: p, up: u, fwd: m.fwd, go, on: 'air' });
     if ((h.borne && !h.borne.hugs && !h.borne.by && h.borne.high) || h.over)
       return Object.assign(s, { how: 'air', at: off3(p, u, -.98, EVEN, 0, EVEN, 0), up: u, fwd: m.fwd, go, vr: -1, up_: .4, on: 'air' });
-    if (h.stands) {
+    if (h.feet ?? h.stands) {
       const f = sub(go, mul(u, dot(go, u))), l = len(f), at = off3(p, u, -1.08, EVEN, 0, EVEN, 0), d = bodyAt(off3(p, u, -.6, EVEN, 0, EVEN, 0))[0];
       if (reel.sits > 0) {
         s.how = 'sits'; s.sit = reel.sits;
@@ -11711,6 +11739,7 @@ function yours() {
     // (whoever hangs by one hand hangs straight down)
     return Object.assign(s, {
       how: 'climbs',
+      leaps: h.lunge > 0,
       at: p,
       up: norm(mix3(fore, u, .65 * smooth(.32, .18, m.grip))),
       fwd: mul(n, -1),
@@ -15397,7 +15426,9 @@ const UP_IN = .5,
   SITS_UP = .9; // (s; and how high his eye is over where he sits, m)
 function mount(b) {
   const own = len(me.go) > .1 ? Math.max(dot(me.go, b.f), 0) : 0;
-  becomesHis(b); me.mount = b; me.seated = false; me.sit = 0; me.rest = null; me.go = [0, 0, 0];
+  if (keepsOwn(b)) say(`${pal.kept.name} comes along`, 4);
+  else becomesHis(b);
+  me.mount = b; me.seated = false; me.sit = 0; me.rest = null; me.go = [0, 0, 0];
   me.side = dot(sub(me.dir, b.d), cross(b.f, b.d)) < 0 ? -1 : 1;
   if (!(b.trod > time - .3)) overGround(b, breedOf(b), 0);
   me.from = sub(cam.pos, backOf(b, SITS_UP));
@@ -15772,7 +15803,7 @@ const shone = (b, dt) => {
 };
 function endsPet(b) {
   // (the second time it stays with him, whichever he had before)
-  if (b.petted > 1 && !b.kid && pal.b !== b) becomesHis(b);
+  if (b.petted > (keepsOwn(b) ? 3 : 1) && !b.kid && pal.b !== b) becomesHis(b);
   petting.b = null; petting.last = b; b.petAt = time; b.busy = false; PET.asked = -1; b.mode = 'look'; b.until = time + 4;
   if (acting() === 'pet') acts('');
 }
@@ -17138,6 +17169,8 @@ function nameFrom(word, r) {
   }
 }
 const markOf = M => (M.ear ? 'the torn ear' : M.horn ? `the short ${pal.kept.kind === 'temperate' ? 'antler' : 'horn'}` : 'the white foot');
+// whether he has one already that is not this one: then b only carries him
+const keepsOwn = b => !!pal.b && pal.b !== b;
 // From now on it is his. The one he had until then goes back to the others
 function becomesHis(b) {
   const P = pal, r = mulberry(hashStr(`${planet.seed} ${b.bold}`)), B = breedOf(b), kind = Object.keys(BREEDS).find(k => BREEDS[k].kin === B.kin), what = r(),
@@ -26445,6 +26478,10 @@ function hangOn(dt) {
   let p = placeOf(h.hold);
   const up = norm(p), n = h.n = faceAt(p), flat = dot(n, up), stands = flat > (h.stands ? .5 : .62), K = S.kind, skin = skinAt(p, n);
   h.stands = stands;
+  // (his figure gets up, or down on all fours, only where that lasts: a leg is round, and flat enough to stand on for no more than a step of it)
+  if (h.feet === undefined) h.feet = stands;
+  h.wavers = stands === h.feet || h.lunge > 0 ? 0 : (h.wavers || 0) + dt;
+  if (h.wavers > (stands ? .22 : .14)) h.feet = stands;
   m.dir = up;
   // looking about, as on foot
   let right = cross(m.fwd, up);
