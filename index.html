@@ -11693,7 +11693,7 @@ function yours() {
   }
   if (M) {
     const q = seatOn(M);
-    return Object.assign(s, q, { how: 'rides', act: act === 'pet' ? '' : act, pats: act === 'pet' ? 1 : 0 });
+    return Object.assign(s, q, { how: 'rides', act: act === 'pet' ? '' : act, since: runner.since, secs: runner.secs, pats: act === 'pet' ? 1 : 0 });
   }
   if (sw) {
     const q = sw.q, a = q.turn || 0, rope = norm(add(mul(q.d, Math.cos(a)), mul(q.f, -Math.sin(a))));
@@ -21140,7 +21140,8 @@ const goer = { body: bodyOf(), rides: null, steps: 0, turn: 0, air: 0, fwd: null
 const AT_REST = { how: 'foot', go: EVEN, vr: 0, act: '', foot: 1, stride: 0, spread: 0, grade: EVEN, wet: 0, fell: 0, fellAt: -9 };
 // the animal under whoever rode: one like those that live here
 function ridden(K, s, pace, dt) {
-  const b = K.rides || (K.rides = { breed: living.breed || BREEDS.temperate, size: 1, neck: .5, flee: -1, bold: .5, lit: 1, ph: 0 }), high = len(s.at) - planet.R;
+  if (K.ridesOn !== planet.beacons) { K.ridesOn = planet.beacons; K.rides = null; }   // (what lives here is what he rides here)
+  const b = K.rides || (K.rides = { breed: living.breed || (pal.b && pal.b.breed) || dyed('temperate'), size: 1, neck: .5, flee: -1, bold: .5, lit: 1, ph: 0 }), high = len(s.at) - planet.R;
   Object.assign(b, { d: s.up, f: s.fwd, v: pace }); b.ph += 6.2832 * dt * pace / gaitOf(b, b.breed).far;
   poise(b, dt); overGround(b, b.breed, dt, high > groundAt(s.up) + .6 ? high : null); treads(b, b.breed, dt);
   return b;
