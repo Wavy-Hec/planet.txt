@@ -20,8 +20,8 @@ out of your own eyes.
 
 ![a man with silver hair and a dark cloth over nose and mouth, in a long coat the colour of bark that is red inside; behind him stands a ship built like a bird](shots/hero.jpg)
 
-What you wear is up to you: `esc`, then `wardrobe`. He tries it on where he stands, in the light and weather of that world: six
-heads of hair, five coats, and inside the coat the wings of nine moths.
+He has a wardrobe: `esc`, then `wardrobe`. He tries things on where he stands, in that world's light and weather: six heads of hair,
+five coats, and inside the coat the wings of nine moths.
 
 ![four times the same man: by night in a black coat covered in writing; from behind, holding it open, with the green wings of a moon moth inside; in fog in a long black coat with crossed belts; on snow in a parka with the white, black-spotted wings of an ermine moth](shots/wardrobe.jpg)
 
@@ -38,11 +38,11 @@ your own best way. `L` at the bottom makes a link with your run in it: whoever o
 **Glide.** Hold `space` in the air and the kite opens. A light you have read lifts you 160 metres, and hangs a road of lamps in the
 air from there to the next one.
 
-![hanging under a red kite high over a small round planet, a golden rider and a string of lamps ahead](shots/road.avif)
+![high over a small round planet, his coat thrown open into two red wings with an eye on each; ahead of him somebody made of golden light, and a string of lamps](shots/road.avif)
 
 Come down on the sea under it and your boots carry you over the water. Look up, and you leap.
 
-![running off a beach under a red kite, then over the sea at speed with a fan of spray in every turn, and a leap high over it with the planet's ring behind](shots/surf.avif)
+![he runs off a beach and throws his coat open; then over the sea on it, a fan of spray in every turn, and a leap high over the water with the planet's ring behind](shots/surf.avif)
 
 **Ride.** Walk up to a herd, not at a run. One of them stays. `F` lays a hand on it, `F` again and you are on its back. `shift` is a gallop,
 `space` a leap, and it swims. It is yours from then on: it has a name and a mark you know it by, comes along, sees what you miss, and finds you
@@ -87,6 +87,8 @@ what you did is still done when you come back.
 faster. A herder has two animals by the fire where there ought to be three. And one camp cannot sleep, because something comes for the
 fire. They say it in two lines, and you can walk past. The three camps of a world are in the same story; each knows a third of it and is
 wrong about the rest. `F` in front of anybody gets you another line of it.
+
+!["down to the big flags. that's now!", says a child with a kite on top of a snowy hill, and is off; he runs after it in his long coat, between little flags, down into a green valley](shots/kid.avif)
 
 | | |
 |---|---|
@@ -165,11 +167,11 @@ A planet comes from the seed in the address, so `?seed=dust` is the same place f
 
 | | |
 |---|---|
-| ![sitting on a headland beside a pole with two ribbons, a slender animal looking down at him, the planet's ring standing over the sea and the low sun](shots/sunset.jpg) | ![the ship standing on a meadow with its neck up, like a heron, firs in the mist behind it](shots/lander.jpg) |
+| ![sitting on a headland beside a pole with two ribbons, a slender animal looking down at him, the planet's ring standing over the sea and the low sun](shots/sunset.jpg) | ![the ship standing on a meadow on long legs, like a heron with a little flag, and he on his way to it](shots/lander.jpg) |
 | `?seed=amber` | `?seed=coral` |
 | ![tall humped animals among banded towers of rock in a desert, a beam of blue light behind them](shots/desert.jpg) | ![green curtains of aurora over the snow at night, crystals as high as towers under them, a shaggy animal beside him](shots/aurora.jpg) |
 | `?seed=dust` | `?seed=glacier` |
-| ![a banded giant planet over a plain of lava, black towers of rock before it](shots/giant.jpg) | ![white animals with long swept horns on a violet hill, the moon and a beam of yellow light behind them](shots/herd.jpg) |
+| ![a river of lava runs past him toward a black tower of rock; over it the crescent of a giant striped planet](shots/giant.jpg) | ![white animals with long swept horns on a red and violet moor, beside a beam of yellow light](shots/herd.jpg) |
 | `?seed=nova` | `?seed=tarn-7` |
 
 ## How it works
@@ -241,4 +243,6 @@ The signals and the tunes are synthesised as you play. Steps, hooves, water, win
 
 ## License
 
-MIT. The font is [DejaVu Sans Mono](https://dejavu-fonts.github.io/) Bold, cut down to ASCII and renamed, under the Bitstream Vera licence.
+MIT, but for the fonts, which are all cut down and renamed. The picture is made of [DejaVu Sans Mono](https://dejavu-fonts.github.io/)
+Bold, under the Bitstream Vera licence. The interface is written in [IBM Plex Mono](https://github.com/IBM/plex), and what people say in
+[Averia Serif Libre](https://fonts.google.com/specimen/Averia+Serif+Libre), both under the SIL Open Font License 1.1.
