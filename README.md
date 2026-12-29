@@ -20,6 +20,11 @@ out of your own eyes.
 
 ![a man with silver hair and a dark cloth over nose and mouth, in a long coat the colour of bark that is red inside; behind him stands a ship built like a bird](shots/hero.jpg)
 
+What you wear is up to you: `esc`, then `wardrobe`. He tries it on where he stands, in the light and weather of that world: six
+heads of hair, five coats, and inside the coat the wings of nine moths.
+
+![four times the same man: by night in a black coat covered in writing; from behind, holding it open, with the green wings of a moon moth inside; in fog in a long black coat with crossed belts; on snow in a parka with the white, black-spotted wings of an ermine moth](shots/wardrobe.jpg)
+
 **Fly.** The ship goes where you look, and `W` dives. It sets down only by the lights, and comes when you call it (`F`) to any you have read.
 
 ![the ship from behind, like a bird with one wing red and one white, leaning into a turn over the sea](shots/ship.jpg)
@@ -140,7 +145,7 @@ on. They sit behind the `#`, the part of an address that a browser never sends t
 | `N` `T` | another world; today's world, the same for everyone |
 | `L` `P` | copy a link to this place and moment, or to the run you just made; save the view as a text file |
 | `V` `X` `-` `=` | from behind or out of your own eyes, the picture under the text, smaller and larger characters |
-| `esc` | menu: controls, sound, music, mouse speed |
+| `esc` | menu: wardrobe, controls, sound, music, mouse speed |
 
 A controller works too (`R1` throws), and shakes when a giant walks. On a phone the left half of the screen moves you, the right half looks,
 and a quick tap there throws a light to where you tapped.
