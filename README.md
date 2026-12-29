@@ -25,6 +25,13 @@ five coats, and inside the coat the wings of nine moths.
 
 ![four times the same man: by night in a black coat covered in writing; from behind, holding it open, with the green wings of a moon moth inside; in fog in a long black coat with crossed belts; on snow in a parka with the white, black-spotted wings of an ermine moth](shots/wardrobe.jpg)
 
+You set out with the red wings. The other eight belong to moths, and each of those lives on one kind of world. At night, throw a light and
+let it lie. After a while something as wide as your two hands comes out of the dark, flies once around you and goes to it. Walk up slowly,
+hold out a hand (`F`), and what is on its wings is in your coat. Not all of them come to a light: one likes the flute, one sits down beside
+whoever sits still in the grass. The wardrobe says where to look. Every pair flies a little differently.
+
+![at night under green northern lights a pale green moth as wide as two hands circles a light on the ground and sits down by it; he kneels, it climbs onto his glove and opens its wings, and when he throws his coat open the same wings are inside](shots/moth.avif)
+
 **Fly.** The ship goes where you look, and `W` dives. It sets down only by the lights, and comes when you call it (`F`) to any you have read.
 
 ![the ship from behind, like a bird with one wing red and one white, leaning into a turn over the sea](shots/ship.jpg)

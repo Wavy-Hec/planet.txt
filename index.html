@@ -12733,6 +12733,7 @@ const STAYS = {
   listen: 2.5,
   'hang up': 1e9,
   'hold it up': 1e9,
+  'hold out a hand': 1e9,
   climb: 1e9,
   'get on': 1e9,
   'get down': 1e9,
@@ -12882,6 +12883,7 @@ function press(k) {
   if (speech.lines.length && (k === 'f' || k === 'enter') && !me.mount) return hurriesThem();
   if (k === 'f' && knocksHere()) return knocks();
   if (k === 'f' && boxHere()) return opensBox();
+  if (k === 'f' && imagoBefore()) return holdsOut();
   if (house.sheet > 0 && (k === 'f' || k === 'e' || k === ' ' || k === 'enter')) { house.turnsOver = true; return; }
   if (k === 'f' && houseDoes()) return houseUses();
   if (k === 'f' && holdsHere()) return holdsUp();
@@ -19223,6 +19225,208 @@ const LININGS = {
     }
   }
 };
+// ---- the moths he has his wings from
+//
+// But for the red ones he set out with he has none of them from the start: on each kind of world the moth lives whose they are, as wide as his two hands,
+// and it does not come to whoever goes looking for it (imagoStep()). Those that have been on his glove he has: opts.moths, by name.
+//
+// MOTH_WINGS: for each its wings before and behind, each a row of pressed rounds, one painted over the other: [from: along the wing, across it, how wide;
+// to: the same; colour], the wing being 1 long; and its body: [colour of its back, its head and shoulders, its rings]. At rest their fore wings lie back
+// over them like a roof and the hind ones cannot be seen; what startles them opens both
+const foreOf = (a, b = a) => [
+    [.14, .05, .07, .76, .1, .16, a], [.26, .16, .11, .64, .27, .15, b]
+  ],
+  hindOf = (a, b = a) => [
+    [.08, .1, .09, .44, .2, .2, a], [.1, .24, .09, .28, .4, .15, b]
+  ];
+// (barRound: a bar that goes round a hind wing so far from its root; eyeOf: an eye, ring in ring)
+const barRound = (far, r, c) =>
+  [
+    [12, 42], [42, 78]
+  ].map(([a, b]) => [...[a, b].flatMap(g => [.04 + far * Math.cos(g / 57.3), .06 + far * Math.sin(g / 57.3), r]), c]);
+const eyeOf = (l, w, r, ...of) => of.map((c, i) => [l, w, r * (1 - .27 * i), l, w, r * (1 - .27 * i), c]);
+const MOTH_WINGS = {
+  underwing: {
+    body: ['#6b665a', '#7b7566', '#514d42'],
+    fore: [
+      ...foreOf('#6e6a5b', '#7d7868'),
+      [.36, .02, .02, .4, .32, .03, '#3b382f'], [.62, .0, .02, .66, .36, .03, '#45413a'], [.5, .12, .05, .54, .14, .05, '#94907f']
+    ],
+    hind: [...hindOf('#a8321f'), ...barRound(.33, .032, '#1c1614'), ...barRound(.56, .045, '#1c1614')]
+  },
+  emperor: {
+    body: ['#8d7a74', '#5a4440', '#a08d86'],
+    fore: [
+      ...foreOf('#9a908b', '#a8808a'),
+      [.14, .04, .08, .2, .18, .07, '#54433f'], [.84, .0, .03, .74, .36, .04, '#5a4440'], [.7, .0, .025, .62, .36, .025, '#ddd1bc'],
+      [.84, .02, .035, .88, .04, .03, '#8f2f3d'],
+      ...eyeOf(.5, .13, .09, '#ddd1bc', '#1b1719', '#b5813c', '#1b1719')
+    ],
+    hind: [...hindOf('#a8717c', '#a06874'), ...barRound(.56, .04, '#5a4440'), ...eyeOf(.36, .24, .085, '#ddd1bc', '#1b1719', '#b5813c', '#1b1719')]
+  },
+  tiger: {
+    body: ['#b4501e', '#5a3422', '#1c1a1e'],
+    fore: [
+      ...foreOf('#4a2a1c'),
+      [.2, .02, .03, .28, .24, .035, '#e6d7b6'], [.46, .0, .03, .5, .34, .035, '#e6d7b6'], [.28, .24, .03, .5, .14, .035, '#e6d7b6'],
+      [.5, .14, .03, .78, .2, .035, '#e6d7b6'], [.78, .02, .025, .7, .36, .03, '#e6d7b6']
+    ],
+    hind: [
+      ...hindOf('#c4581f', '#d0702e'),
+      ...[
+        [.24, .2, .06], [.46, .16, .07], [.42, .32, .06], [.24, .42, .06]
+      ].map(([l, w, r]) => [l, w, r, l, w, r, '#1a2636'])
+    ]
+  },
+  ermine: {
+    body: ['#d29a2e', '#e6e2d8', '#17161a'],
+    fore: [
+      ...foreOf('#e0dcd0', '#d4d2ca'),
+      ...[
+        [.24, .04], [.36, .16], [.42, .02], [.52, .24], [.6, .08], [.68, .3], [.76, .16], [.84, .06], [.5, .36]
+      ].map(([l, w], i) => [l, w, .02, l + .02 + .02 * (i % 3), w, .018, '#17161a'])
+    ],
+    hind: [...hindOf('#e4e1d6'), [.42, .26, .03, .44, .27, .025, '#17161a'], [.24, .4, .02, .26, .4, .02, '#17161a']]
+  },
+  deathshead: {
+    body: ['#4f6676', '#33261f', '#c98f24'],
+    mark: '#cdb483',
+    fore: [
+      [.12, .05, .08, .9, .07, .11, '#40312a'], [.26, .14, .1, .7, .2, .12, '#33261f'], [.3, .02, .02, .34, .24, .025, '#c98f24'],
+      [.56, .0, .04, .6, .26, .04, '#7a4a2a'], [.74, .0, .018, .74, .24, .02, '#dcb767'], [.44, .08, .02, .45, .08, .02, '#d9c9a0']
+    ],
+    hind: [...hindOf('#c98f24', '#d29a30'), ...barRound(.3, .025, '#17110e'), ...barRound(.5, .045, '#17110e')]
+  },
+  moonmoth: {
+    body: ['#ece6d2', '#e4dfca', '#d8d2ba'],
+    fore: [
+      ...foreOf('#a4cfa2', '#98c698'),
+      [.08, -.01, .025, .86, -.03, .02, '#6d3350'], [.74, .06, .02, .64, .38, .02, '#cfe0b0'],
+      ...eyeOf(.5, .11, .045, '#eadfae', '#3a2430')
+    ],
+    hind: [
+      ...hindOf('#98c698', '#a4cfa2'),
+      [.36, .3, .14, .56, .74, .045, '#a9d2a4'], [.56, .74, .045, .87, 1.07, .055, '#c4d9a8'],
+      ...eyeOf(.36, .24, .045, '#eadfae', '#3a2430')
+    ]
+  },
+  cinnabar: {
+    body: ['#26242a', '#1c1a20', '#302e36'],
+    fore: [
+      ...foreOf('#45434d', '#3c3a44'),
+      [.12, .0, .025, .72, -.01, .035, '#c4192c'], [.8, .04, .05, .82, .05, .05, '#c4192c'], [.66, .34, .045, .68, .35, .045, '#c4192c'],
+      [.2, .24, .012, .5, .36, .012, '#c4192c']
+    ],
+    hind: [...hindOf('#bb2636', '#b02030'), ...barRound(.6, .028, '#33313a')]
+  },
+  sunset: {
+    body: ['#23262a', '#2c3a30', '#b85f2c'],
+    fore: [
+      ...foreOf('#1f2226'),
+      [.4, -.02, .045, .46, .34, .05, '#8fb23e'],
+      ...[.18, .28, .58, .68, .8].map((l, i) => [l, .0, .015, l + .03, .26 - .04 * (i > 3 ? 2 : 0), .015, '#3f9a62'])
+    ],
+    hind: [
+      ...hindOf('#1f2226'),
+      [.24, .2, .07, .4, .28, .09, '#b85f2c'], [.2, .34, .06, .26, .44, .06, '#a8a044'], [.52, .24, .035, .4, .42, .035, '#37708f'],
+      ...[
+        [.58, .3, .76, .42], [.46, .46, .58, .64], [.37, .49, .49, .77], [.28, .51, .34, .66]
+      ].map(([l, w, m, x]) => [l, w, .03, m, x, .018, '#dcd8cb'])
+    ]
+  },
+  ghost: {
+    body: ['#b08a52', '#c08c4a', '#a07a48'],
+    fore: [
+      ...foreOf('#c9c3b2', '#beb8a6'),
+      [.1, -.01, .015, .84, -.03, .015, '#8d5630'], [.16, .06, .008, .86, .12, .006, '#6a6152'], [.2, .12, .008, .74, .3, .006, '#6a6152'],
+      [.5, .09, .007, .6, .22, .006, '#6a6152']
+    ],
+    hind: [...hindOf('#a19a87', '#a8a290')]
+  }
+};
+// Where each of them is to be found, and what its wings are good for. by: what it comes to; sun: how high that may stand for it, from and to (sunHigh()), if
+// that is not all one to it; says: that, as the wardrobe has it; flies: by how much what KITE says is more or less under its wings, and good: that in words
+const HABITS = {
+  underwing: { good: 'the ones you set out with' },
+  emperor: {
+    by: 'grass',
+    sun: [.04, 1],
+    says: 'green worlds, by day. sit still in the grass, away from the herds',
+    flies: { bank: 1.16, pays: .35 },
+    good: 'turns tightest'
+  },
+  tiger: { by: 'light', sun: [-1, -.05], says: 'by the sea, at night. let a light lie', flies: { best: 1.16, far: 1.08 }, good: 'flies fastest' },
+  ermine: {
+    by: 'light',
+    sun: [-1, -.05],
+    says: 'ice, at night. let a light lie, look for the specks',
+    flies: { heavy: .5, least: .86 },
+    good: 'flies slowest'
+  },
+  deathshead: { by: 'music', sun: [-1, -.05], says: 'deserts, at night. it likes music', flies: { rides: 1.3 }, good: 'climbs best' },
+  moonmoth: { by: 'light', sun: [-1, -.05], says: 'glowing woods, at night. let a light lie', flies: { far: 1.25 }, good: 'glides furthest' },
+  cinnabar: { by: 'light', says: 'where the ground burns. let a light lie', flies: { opens: .4, after: .5 }, good: 'opens at once' },
+  sunset: {
+    by: 'light',
+    sun: [.04, 1],
+    says: 'moons, by day. no air up there, so it jumps',
+    flies: { far: 1.1, best: 1.06, bank: 1.06 },
+    good: 'a little of everything'
+  },
+  ghost: { by: 'light', says: 'fog. it comes to a light. so does he', flies: { pays: .25 }, good: 'keeps its pace in turns' }
+};
+// (whoever chose wings when there was nothing to it keeps the ones he had on)
+if (!Array.isArray(opts.moths)) opts.moths = [((opts.wears || {}).wings)].filter(k => k && k !== 'underwing');
+opts.moths = opts.moths.filter((k, i, all) => Object.hasOwn(LININGS, k) && all.indexOf(k) === i);
+const hasWings = k => k === 'underwing' || opts.moths.includes(k);
+function getsWings(k) {
+  let others = [];
+  // (another tab may have found one since)
+  try { others = JSON.parse(localStorage.getItem(SET) || '{}').moths || []; } catch (e) { /* nothing is kept, then */ }
+  opts.moths = [...new Set([...opts.moths, ...[].concat(others), k])];
+  setTo('wears', { ...worn_(), wings: k });
+}
+// the kite as it is under the wings he has on
+const kiteNow = () => {
+  if (kite.wears !== lining.worn) {
+    const { flies = {} } = HABITS[lining.worn];
+    kite.wears = lining.worn; kite.K = { ...KITE };
+    for (const k in flies) kite.K[k] *= flies[k];
+  }
+  return kite.K;
+};
+// One of them. at: where its middle is, from the middle of the world; up: what is up for it as it sits; forward: where its head is; open: 0 shut, 1 its wings
+// spread flat, on to 2 lifted over its back; wide: how wide it is spread, m; lit: how much of the sun is on it; glows: and how much light
+// it has of its own
+function layImago(kind, at, up, forward, open, wide, lit, glows) {
+  const M = MOTH_WINGS[kind], h = wide / 2, u = up, f = square(forward, u), r = cross(f, u), O = sub(at, cam.pos), far = len(O),
+    few = far > wide * 70, thin = far * .0009, a = clamp(open, 0, 1.15), over = Math.max(open - 1, 0);
+  if (!M.inks) M.inks = new Map([...M.body, M.mark, ...M.fore.map(q => q[6]), ...M.hind.map(q => q[6])].filter(Boolean).map(c => [c, linear(hex(c))]));
+  const on = (x, y, z) => add(O, off3(EVEN, r, x * h, u, y * h, f, z * h)),
+    P = (p, ra, q, rb, c, face, k) =>
+      piece(p, Math.max(ra * h, thin), q, Math.max(rb * h, thin), M.inks.get(c), 0, lit, glows, FUR, u, -1e5, 0, face ? mul(face, k) : EVEN);
+  P(on(0, .03, .2), .085, on(0, .02, .02), .08, M.body[1]); P(on(0, .01, .0), .07, on(0, -.02, -.4), .035, M.body[0]);
+  if (!few) {
+    for (const z of [-.1, -.2, -.3]) P(on(0, .015, z), .066 + .12 * z, on(0, .015, z - .02), .066 + .12 * z, M.body[2]);
+    if (M.mark) P(on(0, .07, .16), .055, on(0, .075, .1), .045, M.mark);
+    for (const j of [-1, 1]) P(on(j * .03, .06, .27), .01, on(j * lerp(.14, .3, a), .08, .5), .006, M.body[2]);
+  }
+  for (const j of [-1, 1])
+    for (const [W, x0, z0, shut, spread, low] of [
+      [M.hind, .05, .02, -1.12, -.42, -.04], [M.fore, .05, .14, -1.2, .2, .04]
+    ]) {
+      if (W === M.hind && a < .1) continue;
+      // (which way it goes from its side: back as it is shut; and how far it hangs down or is lifted there)
+      const turn = lerp(shut, spread, smooth(0, 1, a)), lean = lerp(-.62, .06, smooth(0, .8, a)) + .95 * over,
+        side = off3(EVEN, r, j * Math.cos(lean), u, Math.sin(lean), EVEN, 0), face = off3(EVEN, u, Math.cos(lean), r, -j * Math.sin(lean), EVEN, 0),
+        along = off3(EVEN, side, Math.cos(turn), f, Math.sin(turn), EVEN, 0), across = off3(EVEN, side, Math.sin(turn), f, -Math.cos(turn), EVEN, 0),
+        root = add(on(j * x0, .035, z0), mul(face, low * h)), q = (l, w) => off3(root, along, l * h, across, w * h, EVEN, 0);
+      W.forEach(([l, w, ra, m, x, rb, c], i) => {
+        if (!few || i < 2) P(q(l, w), ra, q(m, x), rb, c, face, clamp(1 - (.013 + .003 * i) / Math.max(ra, rb), 0, .95));
+      });
+    }
+}
+
 // How much light is still in what he wears: as much as falls on it, and when that goes it runs out over some seconds. mu: how high the sun is
 function stillHeld(mu) {
   const { holds } = LININGS[lining.worn], dt = clamp(time - lining.at, 0, 1);
@@ -20881,6 +21085,7 @@ function yours() {
   if (v > .4) s.fwd = mul(m.go, 1 / v);
   if (act === 'hears') s.fwd = m.fwd;
   if (act === 'fits') fitted(s);
+  if (act === 'shows') s.spread = openedNow(s);
   if (planet.sea === 1) {
     s.wet = bearsAt(up) === null ? Math.max(-heightAt(up), 0) : 0;
     if (inDeep(up) && m.h < -.6)
@@ -21007,6 +21212,7 @@ function catchesEye(look) {
   if (!(Math.abs(time - (B.saw ?? -9)) < .7)) {
     B.saw = time; B.sees = keeper.of && inTown() && isNear(keeper.d, me.dir, 45) ? { d: keeper.d, high: 2.5 } : null;
     let near = 26;
+    if (imago.how && imago.p && isNear(norm(imago.p), me.dir, 14)) return norm(sub(imago.p, add(mul(me.dir, planet.R + me.h + 1.6), EVEN)));
     if (living.breed)
       for (const H of living.herds)
         if (dot(H.mid, me.dir) > 0 && gapTo(H.mid, me.dir) < 60)
@@ -21070,19 +21276,20 @@ const fitting = {
   solid: [], looked: -9, // what stands about there, and when that was asked last
   spots: [],          // where the lines are on the screen (menu.spots)
   drag: null,         // the button or the finger that is down: where, and whether it has moved
+  peeks: '',          // the wings the line stands at that he has not found yet
   cloth: 0, wants: 0, blown: -9 // `as it comes`: whether the cloth is down, whether it ought to be, and since when
 };
 // What is kept, among the settings: a word for each line. One that this game does not know stays there for another that does
 const ROWS_WORN = ['hair', 'coat', 'wings', 'cloth'], CLOTHS = ['up', 'down', 'as it comes'];
 const worn_ = () => {
   const kept = opts.wears && typeof opts.wears === 'object' ? opts.wears : {};
-  return { ...kept, cloth: CLOTHS.includes(kept.cloth) ? kept.cloth : 'up' };
+  return { ...kept, wings: LININGS[kept.wings] && !hasWings(kept.wings) ? 'underwing' : kept.wings, cloth: CLOTHS.includes(kept.cloth) ? kept.cloth : 'up' };
 };
 const wardrobeRows = () => {
-  const has = hasOn();
+  const has = hasOn(), wings = fitting.peeks || has.wings;
   return [
     { name: 'hair', all: Object.keys(HIS_HAIR), is: has.hair }, { name: 'coat', all: Object.keys(HIS_COATS), is: has.coat },
-    { name: 'wings', all: Object.keys(LININGS), is: has.wings, says: LININGS[has.wings].name }, { name: 'cloth', all: CLOTHS, is: worn_().cloth }
+    { name: 'wings', all: Object.keys(LININGS), is: wings, says: LININGS[wings].name, dim: !!fitting.peeks }, { name: 'cloth', all: CLOTHS, is: worn_().cloth }
   ];
 };
 // Why he cannot stand there and be looked at just now, in a few words; or nothing
@@ -21122,6 +21329,7 @@ function openWardrobe() {
     pitch: 0,
     back: 0,
     does: '',
+    peeks: '',
     far: 3,
     goes: 0,
     long: 1,
@@ -21141,6 +21349,13 @@ function closeWardrobe() {
 function choosesOn(i, by) {
   const F = fitting, row = wardrobeRows()[i], next = row.all[(row.all.indexOf(row.is) + by + row.all.length) % row.all.length],
     cloth = row.name === 'cloth';
+  if (row.name === 'wings') {
+    F.peeks = hasWings(next) ? '' : next;
+    if (F.peeks) {
+      if (ac) play('brush', .04, { rate: .8, hz: 2400 });
+      return;
+    }
+  }
   setTo('wears', { ...worn_(), [row.name]: next });
   if (!cloth) puts_({ [row.name]: next });
   if (cloth || row.name === 'wings') {
@@ -21197,8 +21412,11 @@ function fitsStep(dt) {
   if (was < .22 && F.back >= .22) F.faces = mul(toEye, -1);
   if (was >= .22 && !F.back) F.faces = toEye;
   if (F.k < .6 && F.on) F.faces = F.back ? F.faces : toEye;
-  if (F.back > .6 && !F.spread && ac) play('kite', .1, { rate: .9, hz: 5000 });
-  F.spread = clamp(F.spread + (F.back > .6 ? dt / .4 : -dt / .28), 0, 1); F.open += ((F.back > .3 ? 1 : 0) - F.open) * (1 - Math.exp(-dt * 4));
+  if (F.at !== 2 || !F.on) F.peeks = '';
+  // (wings he has not got he cannot show)
+  const shows = F.back > .6 && !F.peeks;
+  if (shows && !F.spread && ac) play('kite', .1, { rate: .9, hz: 5000 });
+  F.spread = clamp(F.spread + (shows ? dt / .4 : -dt / .28), 0, 1); F.open += ((F.back > .3 ? 1 : 0) - F.open) * (1 - Math.exp(-dt * 4));
   if (F.on && acting() !== 'fits') acts('fits');
   if (!F.on && !F.spread && runner.act === 'fits') acts('');
 }
@@ -21293,17 +21511,23 @@ function lightsHim(dark) {
   yonder.lamps.push([sub(off3(him.J.top, veer(F.front, him.u, F.yaw + .45), 1.5, him.u, .45, EVEN, 0), cam.pos), .75 * k]);
 }
 function drawWardrobe(cols, bar) {
+  // (and one line more under them, for what there is to say of the wings)
   const F = fitting, rows = wardrobeRows(), wide = 14, all = 8 + wide + 4, x = Math.max(1, Math.floor((cols - all) / 2)), space = bar > 36 ? 2 : 1,
-    y = bar - (rows.length - 1) * space - (bar > 24 ? 2 : 1);
+    y = bar - rows.length * space - (bar > 24 ? 2 : 1);
   F.low = clamp((y - 1) / (bar + 1), .5, .92); F.spots = [];
   rows.forEach((r, i) => {
     const on = i === F.at, at = y + i * space, says = r.says || r.is, x0 = x + 8;
-    put(x, at, r.name, 9); put(x0 + 2 + Math.floor((wide - says.length) / 2), at, says, 9);
+    put(x, at, r.name, 9); put(x0 + 2 + Math.floor((wide - says.length) / 2), at, says, r.dim ? 10 : 9);
     if (on) {
       put(x0, at, '<', 11); put(x0 + wide + 3, at, '>', 11);
     }
     F.spots.push([at - (space > 1 ? .5 : 0), at + (space > 1 ? 1.5 : 1), x - 2, x0 + wide + 6, x0 + 2 + wide / 2]);
   });
+  const { says, good } = HABITS[rows[2].is], n = opts.moths.length + 1, of = rows[2].all.length,
+    line = rows[2].dim ? says : good + (n < of ? `. ${n} of ${of} found` : '');
+  if (F.at === 2)
+    for (const [i, part] of (line.length < cols - 4 ? [line] : line.split('. ')).entries())
+      put(Math.max(1, Math.floor((cols - part.length) / 2)), y + rows.length * space + i, part, 9);
 }
 // (what he had on last, before he is made)
 puts_(worn_());
@@ -24331,7 +24555,7 @@ function lifeNow() {
   if (mode !== 'title') {
     layLines(); goers();
   }
-  laySkein(); laysNought();
+  laySkein(); laysNought(); layLarge();
   if (!L.breed) return L.n;
   const close = 1 + .13 * me.wide; // (as in layYonder())
   L.herds.forEach((H, i) => {
@@ -37597,9 +37821,9 @@ function slide(dt) {
   if (space && !s.held) s.wants = time;
   s.held = space;
   if (s.sledge && keepsHold(s, space)) kite.open = false;
-  else if (space && !kite.open && !s.on && s.air > KITE.after && planet.atmo && !s.tumbles) opensKite();
+  else if (space && !kite.open && !s.on && s.air > kiteNow().after && planet.atmo && !s.tumbles) opensKite();
   else if (kite.open && ((!space && !s.blown) || s.on)) kite.open = false;
-  if (kite.open) kite.spread = Math.min(kite.spread + dt / KITE.opens, 1);
+  if (kite.open) kite.spread = Math.min(kite.spread + dt / kiteNow().opens, 1);
   else folds(dt);
   s.pulls = Math.max(-f, 0); s.swing += (Math.abs(swing) / dt - s.swing) * (1 - Math.exp(-dt * 14));
   s.heeds = lerp(.3, 1, smooth(4.2, 1.7, s.swing)); // (nor while the eye is thrown round to something)
@@ -39048,10 +39272,28 @@ function laysHisLegs(L, at, lit, g, gw) {
 // after: how long in the air before it opens, s; best: the speed it flies best at, m/s, and far: how far for a metre down
 // there; least: the slowest it can be held; bank: how far it leans; up, down: how steeply it goes, radians; over: how wide the
 // column over a signal is, lifts: how fast it rises, m/s, and tall: how high; opens: how long it takes to unfold, s
-const KITE = { after: .2, best: 11, far: 7.6, least: 7, bank: .87, up: .8, down: .52, over: 7, lifts: 10.5, tall: 160, opens: .36 };
+// heavy: how much it brakes at the most where it is too slow; rides: how much of what rises under it it takes along; pays: what a turn costs it. (All of
+// this is what it is under the red ones; what it is under those he has on just now says kiteNow())
+const KITE = {
+  after: .2,
+  best: 11,
+  far: 7.6,
+  least: 7,
+  bank: .87,
+  up: .8,
+  down: .52,
+  over: 7,
+  lifts: 10.5,
+  tall: 160,
+  opens: .36,
+  heavy: 3,
+  rides: 1,
+  pays: 1
+};
 // (kept apart from you, as it is still seen for a moment when you are down. spread: how far it is unfolded; way: which way it
 // goes; bank, steep: how it leans, and how steeply it goes; flaps: how its cloth shakes)
-const kite = { open: false, spread: 0, way: null, bank: 0, steep: 0, flaps: 0 };
+// (K: what KITE is under the wings he has on, and wears: which those are)
+const kite = { open: false, spread: 0, way: null, bank: 0, steep: 0, flaps: 0, K: KITE, wears: 'underwing' };
 // the beam you are in, if it is one that lifts and you are not over the top of it
 function columnAt(p) {
   for (const b of planet.beacons) if (b.got) {
@@ -39099,15 +39341,15 @@ function offGround(dt) {
   const m = me;
   m.up = m.vr === 0 ? 0 : (m.up || 0) + dt;
   if (!held(' ')) m.spent = false;   // (one press is one jump, or one flight)
-  if (m.up > KITE.after && held(' ') && planet.atmo && !m.spent && m.h > floorAt(m.dir) + .3) opensKite();
+  if (m.up > kiteNow().after && held(' ') && planet.atmo && !m.spent && m.h > floorAt(m.dir) + .3) opensKite();
 }
 // (the one you have come down with, or let go of, folds)
 function folds(dt) { kite.open = false; kite.spread = Math.max(kite.spread - dt / .28, 0); }
 // One step of h seconds under it. a: how far to the side you look; r: how far the bar is pulled over to one; f: how far in
 function soars(s, h, a, r, f) {
-  const m = me, K = KITE, G = (planet.K.g || 7) * SLIDE.pull, up = m.dir, p = mul(up, planet.R + m.h),
+  const m = me, K = kiteNow(), G = (planet.K.g || 7) * SLIDE.pull, up = m.dir, p = mul(up, planet.R + m.h),
     high = m.h - Math.max(bedAt(up), planet.sea ? 0 : -1e9);
-  s.airs += (airRises(p, up, high) + puffs(s) - s.airs) * (1 - Math.exp(-h * 3.5));
+  s.airs += (K.rides * airRises(p, up, high) + puffs(s) - s.airs) * (1 - Math.exp(-h * 3.5));
   // (what follows is by the air it is in: how fast through it, which way, and how steeply up or down)
   const u = sub(s.v, mul(up, s.airs)), rises = dot(u, up), flat = sub(u, mul(up, rises)),
     way = len(flat) > .8 ? norm(flat) : toward(up, add(up, m.fwd)), side = cross(way, up);
@@ -39134,7 +39376,7 @@ function soars(s, h, a, r, f) {
   // that lies low, 38 degrees down from the top of a beam, and whoever looks where he is going looks there
   const drags = V => {
       const q = V / K.best;
-      return (q ** 1.7 + Math.min(1 / (q * q), 3)) / (2 * K.far);
+      return (q ** 1.7 + Math.min(1 / (q * q), K.heavy)) / (2 * K.far);
     },
     dips = Math.acos(planet.R / (planet.R + Math.max(high, 0))),
     look = s.drawn ? .3 : m.pitch > 0 ? m.pitch : Math.min(m.pitch + dips, 0),
@@ -39142,7 +39384,7 @@ function soars(s, h, a, r, f) {
   const aim = Math.min(clamp(look * 1.05 - 1 / K.far, -K.down, K.up), .06 * (V - trim) - drags(trim)), load = 1 / Math.cos(s.bank);
   steep += clamp((aim - steep) * 3.4, (-3 * G) / V, (3 * G) / V) * h;
   const q = V / K.best,
-    drag = G * (drags(V) + (Math.min(1 / (q * q), 3) * (load * load - 1)) / (2 * K.far)) * lerp(.25, 1, kite.spread) * (1 + .7 * f);
+    drag = G * (drags(V) + (Math.min(1 / (q * q), K.heavy) * K.pays * (load * load - 1)) / (2 * K.far)) * lerp(.25, 1, kite.spread) * (1 + .7 * f);
   V = Math.max(V - (G * Math.sin(steep) + drag) * h, 1.5);
   const goes = veer(way, up, s.turn * h);
   Object.assign(kite, { way: goes, bank: s.bank, steep });
@@ -56826,7 +57068,7 @@ function comesDownAt(L) {
 // One frame of all this (once whatever is alive has moved, and before the lights do)
 function answersStep(dt) {
   if (!(dt > 0) || mode === 'title' || mode === 'loading') return;
-  seesThrown(); stoopsStep(dt); wildAnswers(dt); tossStep(dt);
+  seesThrown(); stoopsStep(dt); wildAnswers(dt); imagoStep(dt); tossStep(dt);
 }
 // Nobody would guess that they do. So it is said in the line at the bottom (drawPrompt()), as other things are the first time: to whoever has thrown one
 // before, wherever there is a use for it, three times at the most, and never again once it has happened.
@@ -56839,6 +57081,16 @@ const TOLD = [
     when: () => {
       const b = pal.b, m = me;
       return !!b && !m.mount && !m.hang && !m.slide && !m.seated && !kite.open && !m.vr && len(m.go) < 1.5 && isNear(b.d, m.dir, 9) && !isTired();
+    }
+  },
+  {
+    bit: 67108864,
+    word: 'throw a light and let it lie. something comes to it',
+    n: 0,
+    when: () => {
+      const k = imagoHere(), m = me;
+      return !!k && !hasWings(k) && HABITS[k].by === 'light' && !imago.how && isItsHour(k) && !m.mount && !m.hang && !m.slide && !m.vr && !kite.open &&
+        !(post.on && post.step > 0 && post.step < 5) && len(m.go) < 1.5;
     }
   }
 ];
@@ -56940,7 +57192,7 @@ function seesThrown() {
       continue;
     if (gapTo(b.d, me.dir) > FETCH.minds || dot(b.d, me.dir) < 0) continue;
     // (it has had enough: it only looks after that one)
-    if (isTired()) E.after = { L, from: t };
+    if (isTired() || isExpected()) E.after = { L, from: t };
     else E.due.push(L);
   }
   E.due = E.due.filter(L => glims.out.includes(L) && L.how !== 'borne' && !L.spared);
@@ -57038,6 +57290,10 @@ function fetches(b, B, far, quick, dt) {
 function watchesHand(b, B, far, dt) {
   const H = glims.hand, A = errand.after, t = time;
   if (recorder.stands && listensToo(b, B, far, dt)) return true;
+  if (imago.how && imago.p) {
+    b.look = norm(imago.p); b.pricks = 1;
+    return false;
+  }
   if (A) {
     // (it has had enough, and only looks after one)
     const u = t - A.from;
@@ -58302,6 +58558,333 @@ function drawnTo(p, i) {
     return add(p, mul(v, -k * (1 - Math.min((.7 + .8 * ((i * .377) % 1)) / Math.max(m, .1), 1))));
   }
   return p;
+}
+
+// ---- the large one
+//
+// A light he has thrown and left lying brings the small ones out of the dark, and after them, once in a while, the one of this world his wings could
+// be from. It comes from behind him, goes once round him and off to the light, round that, sits down beside it and opens its wings. Whoever runs at
+// it sees it go up again. Whoever walks up to it and holds out a hand has it on his glove, and there it opens them once more, and then they are in
+// his coat too. Not all of them come to a light (HABITS); and where there is no air one has to jump.
+//
+// imago: kind: which it is; how: '' (none is about), 'comes' (and goes round what it has come to), 'lands', 'sits', 'hand', 'leaves', and since when;
+// p, f, u: where it is, where its head is and what is up for it; open: how its wings are held; beat: where in their stroke they are; to: what it has
+// come to, { d, L: the light, if it is one }; seat: where it sits down, { p, u, f }; turns: which way round it goes, and from where; shy: how often
+// it has been frightened up; waits: for how long there has been something for it to come to, and what; rests: until when none comes; gone: for how
+// long there is nothing any more; was: where it was when it went up or off, and since when; low: how high the land lies that it goes over, evened
+// out; about: what it goes round as it leaves; way: how long it is on its way before it goes round, and greets: how much of that it is about him;
+// had: whether it has been on his hand, and fresh: whether he had not its wings before
+const IMAGO = {
+  wide: .52,         // from the tip of one wing to that of the other, m
+  after: 8,          // how long a light lies before it comes, or he sits or plays, s
+  sees: 95,          // how far from him that light may lie, m (on a moon one throws far)
+  from: 17,          // nearer than this it is on its way round already, m
+  comes: 7,          // how fast it goes until then, m/s
+  greets: 3.4,       // and for how long it is about him first, if the light lies far off, s
+  round: 9,          // how long it goes round, s
+  flies: 5.5,        // and how fast, m/s
+  fits: .62,         // how far beside the light it sits, m
+  stays: 50,         // and for how long, s
+  herds: 34,         // nearer to a herd than this none comes to him, m
+  reach: 1.9,        // from how near he can hold out his hand to it, m
+  shy: 6.2,          // who comes faster than that frightens it, m/s
+  times: 3,          // and how often it comes back all the same
+  hand: 5,           // how long it is on his hand, s, and how much longer if his coat is not painted by then
+  paints: 1.6,
+  shows: 2.8         // and how long he holds his coat open after that
+};
+const imago = {
+  of: null,
+  kind: '',
+  how: '',
+  since: -9,
+  p: null,
+  f: [0, 0, 1],
+  u: [0, 1, 0],
+  open: 0,
+  beat: 0,
+  to: null,
+  seat: null,
+  turns: 1,
+  from: 0,
+  shy: 0,
+  waits: 0,
+  what: null,
+  rests: -9,
+  gone: 0,
+  lit: 1,
+  looked: -9,
+  had: false,
+  fresh: false,
+  was: null,
+  low: 0,
+  about: null,
+  way: 0,
+  greets: 0
+};
+const isItsHour = kind => {
+  const { sun } = HABITS[kind], high = sunHigh(me.dir);
+  return !sun || (high > sun[0] && high < sun[1]);
+};
+// (where the fog has gone the ghost still flies by night)
+const imagoHere = () =>
+  planet.quiet && (foggy() || !isItsHour('emperor')) ? 'ghost' : Object.keys(LININGS).find(k => LININGS[k].world === planet.K.label) || '';
+// (seesThrown()) his animal has fetched him a light, and lets the next one lie: it has heard something out in the dark
+function isExpected() {
+  const kind = imagoHere(), E = errand;
+  return !!imago.how || (!!kind && !hasWings(kind) && HABITS[kind].by === 'light' && isItsHour(kind) && E.times > 0 && time - E.last < 90);
+}
+// what there is for it to come to just now: where that is, and the light if it is one; or null
+function luresIt(kind) {
+  const { by } = HABITS[kind], m = me;
+  if (!isItsHour(kind)) return null;
+  // (where a herd is near it is one of those that comes to whoever sits still)
+  if (by === 'grass')
+    return m.seated && m.sit > .8 && matAt(m.dir) === GRASS && !living.herds.some(H => !H.mine && H.beasts.some(b => isNear(b.d, m.dir, IMAGO.herds)))
+      ? { d: aheadBy(1.5), as: 'grass' }
+      : null;
+  if (by === 'music') return pipe.out && (pipe.key >= 0 || time - pipe.last < 1.6) ? { d: aheadBy(1.6), as: 'music' } : null;
+  let best = null, near = IMAGO.sees;
+  for (const L of glims.out)
+    if (L.how === 'lies' && !L.hold && gapTo(L.d, m.dir) < near && (!planet.sea || heightAt(L.d) > .1)) {
+      near = gapTo(L.d, m.dir); best = { d: L.d, as: L, L };
+    }
+  return best;
+}
+const isHow_ = (how, more) => Object.assign(imago, { how, since: time }, more);
+// (disturbed before it had opened them for him: they are painted out again)
+function takesBack() {
+  const I = imago;
+  if (I.how === 'hand' && I.fresh && !I.had) puts_({ wings: worn_().wings || 'underwing' });
+}
+function imagoStep(dt) {
+  const I = imago, t = time, m = me;
+  if (I.of !== planet.beacons || I.since > t || I.rests > t + 300) {
+    takesBack(); Object.assign(I, { of: planet.beacons, how: '', waits: 0, what: null, rests: -9, since: -9, shy: 0 });
+  }
+  // (whoever goes on shuts his coat)
+  if (acting() === 'shows' && (len(m.go) > 1 || m.vr || m.seated)) runner.secs = Math.min(runner.secs, t - runner.since + .4);
+  const foot = mode === 'walk' && !m.hang && !m.mount && !m.slide && !kite.open, busy = post.on && post.step > 0 && post.step < 5 || hunter.near > .25;
+  if (!I.how) {
+    const kind = foot && !busy && !talk.q && t > I.rests ? imagoHere() : '', to = kind && luresIt(kind);
+    I.waits = to && to.as === I.what ? I.waits + dt : Math.max(I.waits - 2 * dt, 0);
+    if (to) I.what = to.as;
+    // (one that he has already comes later)
+    if (to && I.waits > IMAGO.after * (hasWings(kind) ? 1.7 : 1)) comesOut(kind, to);
+    return;
+  }
+  const away = gapTo(norm(I.p), m.dir);
+  if (mode === 'title' || mode === 'loading' || away > IMAGO.sees + 45) {
+    takesBack(); I.how = '';
+    return;
+  }
+  if (t - I.looked > .3 || I.looked > t) {
+    I.looked = t; I.lit = sunOn(norm(I.p), Math.max(len(I.p) - planet.R - heightAt(norm(I.p)), .2));
+  }
+  if (I.how === 'hand') return onHisGlove(dt, foot && !busy);
+  // (as long as it is there the light burns, and with that gone it is off a moment later)
+  const { L } = I.to, there = L ? glims.out.includes(L) && L.how === 'lies' : gapTo(I.to.d, m.dir) < 7;
+  if (L && there) L.left = Math.max(L.left, GLIM.ends + 1);
+  I.gone = there ? 0 : I.gone + dt;
+  if (I.how !== 'leaves' && (I.gone > 2.5 || busy)) return leavesHim();
+  if (I.how === 'comes' || I.how === 'leaves') {
+    const p = I.how === 'comes' ? roundIt(t - I.since, dt) : upAndOff(t - I.since, dt), k = I.was ? smooth(0, 1.1, t - I.was.t) : 1;
+    wings_(dt, k < 1 ? mix3(I.was.p, p, k) : p);
+  }
+  if (I.how === 'comes' && t - I.since > I.way + IMAGO.round) {
+    isHow_('lands', { seat: seatFor(I.to), from: I.p });
+    if (away > 8 && !hasWings(I.kind)) say('something large sits down by your light', 4, true);
+  }
+  else if (I.how === 'leaves' && t - I.since > 6) Object.assign(I, { how: '', waits: 0, rests: t + (I.had ? 150 : 20) });
+  else if (I.how === 'lands') {
+    const u = t - I.since, k = smooth(0, .95, u);
+    wings_(dt, off3(mix3(I.from, I.seat.p, k), norm(I.seat.p), .25 * 4 * k * (1 - k), EVEN, 0, EVEN, 0), 1 - k);
+    I.u = norm(mix3(I.u, I.seat.u, k)); I.f = square(mix3(I.f, I.seat.f, k), I.u);
+    if (u > .95) { isHow_('sits', { ...I.seat, seat: I.seat }); if (soundsNow()) play('wings', .02, { rate: .8, hz: 2200 }); }
+  } else if (I.how === 'sits') {
+    // (it opens them, and shuts them, and has time)
+    const q = (t - I.since) % 5.2;
+    I.open += (.94 * smooth(.7, 1.9, q) * smooth(4.6, 3.7, q) - I.open) * (1 - Math.exp(-dt * 9));
+    const fast = m.mount ? 9 : len(m.go);
+    if (t - I.since > IMAGO.stays) return leavesHim();
+    if (away < 5.5 && (fast > IMAGO.shy || m.vr > 1.5) || glims.out.some(o => o !== L && o.how === 'flies' && gapTo(o.d, norm(I.p)) < 2)) {
+      if (++I.shy >= IMAGO.times) return leavesHim();
+      if (I.shy === 1) say('not at a run. it comes back', 3, true);
+      startles_();
+    }
+  }
+}
+// which way that lies as seen from d, radians round from the first of levelAt(d)
+const roundTo = (d, that) => {
+  const [e, g] = levelAt(d), w = toward(d, that);
+  return Math.atan2(dot(w, g), dot(w, e));
+};
+function comesOut(kind, to) {
+  const up = me.dir, far = gapTo(to.d, up), off = far > IMAGO.from - 5, sees = far > .5 ? toward(up, to.d) : me.fwd,
+    by = outFrom(up, cross(sees, up), off ? 1.3 : .1), greets = off ? IMAGO.greets : 0;
+  isHow_('comes', {
+    kind,
+    to,
+    greets,
+    seat: null,
+    shy: 0,
+    gone: 0,
+    open: 1,
+    had: false,
+    turns: off ? 1 : Math.random() < .5 ? -1 : 1,
+    looked: -9,
+    was: null,
+    low: heightAt(up),
+    way: off ? greets + Math.max(gapTo(to.d, by) - IMAGO.from, 0) / IMAGO.comes : 0,
+    from: roundTo(to.d, by) + (off ? 0 : .9 * (Math.random() - .5))
+  });
+  imago.p = roundIt(0, 0); imago.f = sees; imago.u = norm(imago.p);
+  if (soundsNow()) play('wings', .07, { rate: .55, hz: 1500 });
+}
+// up again, and round once more
+function startles_() {
+  const I = imago;
+  isHow_('comes', { since: time - IMAGO.round / 2, way: 0, greets: 0, from: roundTo(I.to.d, norm(I.p)), was: { p: I.p, t: time } });
+  if (soundsNow()) play('wings', .07, { rate: .9, hz: 3000 });
+}
+function leavesHim() {
+  // (round him, if it was with him; or else from where it is)
+  const p = imago.p, near = gapTo(norm(p), me.dir) < 2.5, up = near ? me.dir : outFrom(norm(p), square(imago.f, norm(p)), 1);
+  isHow_('leaves', { from: p, was: { p, t: time }, about: up, low: heightAt(up) });
+  if (soundsNow()) play('wings', .05, { rate: .7, hz: 2200 });
+}
+// Where it is u seconds after it set out: out of the dark behind him and once round him, before his eyes; straight to the light, as long as that is
+// far off, and then in a bow that gets narrower, and round (from: which way from the light it is, radians). The ghost hangs over it and swings, as if
+// on a thread; and where there is no air it goes from one jump to the next
+function roundIt(u, dt) {
+  const I = imago, up = I.to.d, [e, g] = levelAt(up), k = u - I.way, near = Math.max(k, 0),
+    far = k < 0 ? IMAGO.from - IMAGO.comes * k : IMAGO.from * Math.exp(-near / 2), hangs = I.kind === 'ghost' ? smooth(4, 6, k) : 0;
+  I.from += I.turns * dt * Math.min(1.8, IMAGO.flies / (1 + far)) * (1 - hangs) * smooth(IMAGO.from + 4, IMAGO.from - 5, far);
+  const r = far + lerp(1, .75 * Math.sin(2.1 * u), hangs), hop = planet.atmo ? 0 : 1, flits = .16 * Math.sin(2.9 * u) + .06 * Math.sin(7.1 * u),
+    leap = .06 + Math.abs(Math.sin(1.9 * u));
+  let at = outFrom(up, off3(EVEN, e, Math.cos(I.from), g, Math.sin(I.from), EVEN, 0), r),
+    high = hop ? leap * (.9 + .1 * Math.min(far, IMAGO.from)) : (I.way ? 1.4 : 6) * Math.exp(-near / 2.2) + .85 + .2 * hangs + flits;
+  if (u < I.greets + .5 && I.greets) {
+    // (round him against the clock as seen from above: in from his left behind, by before him, and off over his right)
+    const d = me.dir, sees = toward(d, up), a = 2.5 - (u / I.greets) * 5.4, on = smooth(I.greets - .7, I.greets + .5, u),
+      about = outFrom(d, veer(sees, d, a), 1.7 + 4.5 * Math.exp(-u / .55));
+    at = norm(mix3(about, at, on)); high = lerp(hop ? .5 + .9 * leap : 1.72 + flits, high, on);
+  }
+  return flownOver(at, high, dt);
+}
+// so high over the land there, but not up and down with every stone; what is before it it sees, and is over it in time
+function flownOver(at, high, dt) {
+  const I = imago, sea = planet.sea ? 0 : -1e9, h = Math.max(heightAt(at), sea),
+    on = Math.max(h, heightAt(outFrom(at, toward(at, add(at, I.f)), 3.5)));
+  // (up a wall no faster than this)
+  I.low = planet.atmo
+    ? Math.min(Math.max(I.low + (on - I.low) * (1 - Math.exp(-dt * (on > I.low ? 6 : 2.2))), h - Math.max(high - .3, 0)), I.low + 18 * dt)
+    : h;
+  return mul(at, planet.R + I.low + high);
+}
+// and as it leaves: once round, and up into the dark
+function upAndOff(u, dt) {
+  const I = imago, up = I.about, v = squarePart(sub(I.from, mul(up, len(I.from))), up), [e, g] = levelAt(up),
+    a = Math.atan2(dot(v, g), dot(v, e)) + I.turns * 5 * Math.log(1 + .35 * u) * Math.min(1, 2.5 / Math.max(len(v), .1)),
+    at = outFrom(up, off3(EVEN, e, Math.cos(a), g, Math.sin(a), EVEN, 0), len(v) + .45 * u + .12 * u * u);
+  return flownOver(at, planet.atmo ? 1.3 + .4 * u + .3 * u * u : .06 + 1.1 * Math.abs(Math.sin(1.9 * u)), dt);
+}
+// it is there now: which way it goes, how it leans, and its wings, that beat no faster than one can see. much: how hard they beat
+function wings_(dt, p, much = 1) {
+  const I = imago, up = norm(p), go = mul(sub(p, I.p), 1 / Math.max(dt, 1e-3)), v = len(go), flat = squarePart(go, up), climbs = dot(go, up);
+  if (len(flat) > .12) {
+    const f = norm(flat), side = cross(f, up), leans = clamp(dot(sub(f, I.f), side) / Math.max(dt, 1e-3) * .12, -.7, .7);
+    I.f = norm(mix3(I.f, f, 1 - Math.exp(-dt * 9)));
+    I.u = norm(mix3(I.u, norm(off3(up, side, leans, I.f, -.35 - .05 * clamp(climbs, -2, 4), EVEN, 0)), 1 - Math.exp(-dt * 6)));
+  }
+  // (every third stroke or so it lets go, and glides)
+  I.beat += dt * (planet.atmo ? 21 + 2.2 * clamp(climbs, -2, 4) : 9);
+  const rests = planet.atmo ? smooth(.55, .8, Math.sin(I.beat * .13 + 2)) : clamp(-climbs, 0, 1);
+  I.open += (lerp(1.05 + .72 * Math.sin(I.beat) * much, 1.12, rests * (v > 1 ? 1 : 0)) - I.open) * (1 - Math.exp(-dt * 40)); I.p = p;
+}
+// beside the light, where it is level, and on that side of it where he can see it; or where he has it before him. Its head away from him, as one
+// looks at a picture
+function seatFor({ d, L }) {
+  const see = toward(me.dir, d), all = L ? [1.57, -1.57, 1.1, -1.1, 2.1, -2.1, .5, -.5, 2.8].map(a => outFrom(d, veer(see, d, a), IMAGO.fits)) : [d],
+    at = all.reduce(
+      (best, q, i) => {
+        const c = slopeAt(q) + .06 * i + (blocksBeast(matAt(q)) || (planet.sea && heightAt(q) < .03) ? 9 : 0);
+        return c < best[0] ? [c, q] : best;
+      },
+      [1e9, d]
+    )[1],
+    [e, g] = levelAt(at),
+    by = w => (heightAt(outFrom(at, w, .3)) - heightAt(outFrom(at, w, -.3))) / .6,
+    u = norm(off3(at, e, -by(e), g, -by(g), EVEN, 0));
+  return { p: off3(mul(at, planet.R + heightAt(at)), u, .05, EVEN, 0, EVEN, 0), u, f: square(veer(see, d, .35 * imago.turns), u) };
+}
+// Whether it sits before him, so that he can hold out a hand to it
+function imagoBefore() {
+  const I = imago, m = me;
+  return (
+    I.how === 'sits' &&
+    mode === 'walk' &&
+    !m.mount &&
+    !m.hang &&
+    !m.slide &&
+    !m.vr &&
+    !petting.b &&
+    gapTo(norm(I.p), m.dir) < IMAGO.reach &&
+    Math.abs(bearing(I.p)) < 1.25
+  );
+}
+function holdsOut() {
+  isHow_('hand', { from: off3(imago.p, imago.u, .03, EVEN, 0, EVEN, 0), gone: 0, shy: 0, fresh: !hasWings(imago.kind) });
+  me.seated = false; acts('pet', IMAGO.hand + IMAGO.paints, imago.from);
+}
+// His hand goes down to it, and it climbs on; he lifts it up before him, it opens its wings, and what is painted in his coat is what is painted on them
+function onHisGlove(dt, can) {
+  const I = imago, h = time - I.since, up = me.dir, side = cross(me.fwd, up), had = I.had;
+  I.gone = len(me.go) > .8 || me.vr ? I.gone + dt : 0;
+  if (!can || me.seated || I.gone > .25 || acting() !== 'pet') {
+    if (acting() === 'pet') acts('');
+    takesBack(); leavesHim();
+    return;
+  }
+  const high = off3(mul(up, planet.R + me.h + 1.28), me.fwd, .48, side, .3, EVEN, 0), k = smooth(1, 2.2, h), on = mix3(I.from, high, k),
+    shut = smooth(.5, .75, h) * smooth(2.5, 1.7, h);
+  runner.at = on;
+  // (it sits there a little on end, so that he sees it, and whoever looks over his shoulder)
+  I.u = norm(mix3(I.u, norm(off3(up, me.fwd, -1.1 * k, side, .12 * k, EVEN, 0)), 1 - Math.exp(-dt * 5)));
+  I.f = square(mix3(I.f, off3(me.fwd, up, 1.2 * k, EVEN, 0, EVEN, 0), 1 - Math.exp(-dt * 5)), I.u);
+  const p = off3(on, me.fwd, .09, up, .055, EVEN, 0);
+  I.p = h < .7 ? I.p : mix3(I.p, p, 1 - Math.exp(-dt * 14));
+  I.open += (lerp(.94, .06, shut) * (1 - .12 * smooth(-.2, 1, Math.sin(h * 2.6)) * smooth(3, 3.6, h)) - I.open) * (1 - Math.exp(-dt * 7));
+  if (h > .7 && h - dt <= .7 && soundsNow())
+    play(I.kind === 'deathshead' ? 'hinge' : 'brush', .035, { rate: I.kind === 'deathshead' ? 3.1 : 1.7, hz: 6000 });
+  if (I.fresh && h > 2.3 && h - dt <= 2.3) puts_({ wings: I.kind });
+  if (h > 3.3 && !had) {
+    I.had = true;
+    if (I.fresh) {
+      getsWings(I.kind); learns(67108864); say(`the ${LININGS[I.kind].name}. its wings are in your coat`, 6);
+    }
+    if (I.kind === 'deathshead' && soundsNow()) play('hinge', .03, { rate: 3.4, hz: 6000 });
+  }
+  if (h > IMAGO.hand + (figure_.brush ? IMAGO.paints : 0) - .1) {
+    leavesHim();
+    if (!I.fresh) return acts('');
+    acts('shows', IMAGO.shows);
+    if (soundsNow()) play('kite', .1, { rate: .9, hz: 5000 });
+  }
+}
+// He throws his coat open and holds it so for a moment, to see it
+const openedNow = s => smooth(.05, .5, s.t - s.since) * smooth(s.secs, s.secs - .5, s.t - s.since);
+DOES.shows = (B, s, T) => {
+  throwsOpen(T, s.spread, STILL.matches ? 0 : .012 * Math.sin(s.t * 1.7), smooth(0, .5, s.spread)); T[HIS.eyes + 1] += .22 * s.spread;
+};
+function layLarge() {
+  const I = imago;
+  if (!I.how || !I.p || mode === 'loading' || mode === 'title') return;
+  const far = len(sub(I.p, cam.pos)),
+    k = I.how === 'leaves' ? smooth(6, 4.4, time - I.since) : I.how === 'comes' ? smooth(0, .5, time - I.since + (I.shy ? 9 : 0)) : 1;
+  // (one sees it in the dark, and a little of what it is; and those of the woods that glow do so too)
+  if (far < 110 && k > .02)
+    layImago(I.kind, I.p, I.u, I.f, I.open, IMAGO.wide * k, I.lit, (I.kind === 'moonmoth' ? .035 : .012) * smooth(.12, -.12, sunHigh(norm(I.p))));
 }
 
 // ---- the people of the hill catch it
@@ -64670,11 +65253,13 @@ DOES.hears = (B, s, T) => {
 };
 // (followed()) and the eye comes nearer meanwhile, over his right shoulder
 const comesClose = ([far, high]) => {
+  if (imago.how === 'hand') return [2.5, 1.42];
+  if (acting() === 'shows') return [1.2 * far, high];
   if (talk.much) { const t = smooth(0, 1, talk.much); return [lerp(far, 2.55, t), lerp(high, 1.52, t)]; }
   const k = smooth(0, 1, recorder.out) * (recorder.how === 'hears' ? 1 : .5);
   return k ? [lerp(far, far > 4.5 ? far * .86 : 2.7, k), high] : [far, high];
 };
-const asideOf = () => (talk.q ? 2.2 : recorder.how === 'hears' ? 2.1 : seenPast());
+const asideOf = () => (talk.q ? 2.2 : recorder.how === 'hears' ? 2.1 : imago.how === 'hand' ? 2.6 : seenPast());
 // (onScreen()) the light goes to where what he hears best is, and the rest of the picture stands back. [where on the screen, how much]
 const litAt_ = [0, 0, 0];
 function heldTo() {
@@ -69093,6 +69678,7 @@ function fDoes() {
   if (letterUp()) return letterSheet.card ? 'put back' : 'turn over';
   if (knocksHere()) return 'knock';
   if (boxHere()) return 'look in';
+  if (imagoBefore()) return 'hold out a hand';
   if (someoneBefore()) return 'talk';
   if (holdsHere()) return 'hold it up';
   if (lightsUpNow() && !incoming.in) return '';   // (nothing is said then)
@@ -69426,7 +70012,7 @@ function drawOver(cols, bar) {
                       : 'jump'
               : b.textContent
           : does
-            ? does.replace(' ship', '')
+            ? does.replace(' ship', '').replace('hold out a ', '')
             : mode === 'walk'
               ? me.hang
                 ? 'get down'
