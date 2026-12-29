@@ -2203,6 +2203,8 @@ uniform vec4 uGiant, uGiantB;   // a giant planet in the sky: which way and how 
 uniform vec3 uGiantCol[3];   // the colours of its bands
 uniform vec3 uBeta, uShallow, uCloudCol, uRingN, uBeaconCol;
 uniform vec4 uSea, uCloud, uMoon;
+uniform vec4 uStirs[12];  // where the water has lately been stirred, and how long ago that was, s; below 0: no more of them
+uniform vec4 uWader;      // who stands in it: where, and how much of him
 uniform vec3 uCloudAt;   // where in the noise this world's clouds are read (design() in the script)
 uniform vec4 uShip;   // where the ship is in the air (w 3; 0 where its engines burn nowhere)
 uniform vec3 uRing;   // the ring's inner and outer radius, metres, and its alpha (0: no ring)
@@ -3482,11 +3484,22 @@ vec3 skyHeld(float e) {
 // has it (wl, in surface()). Further off than the swell can be drawn, the path is broken all the same, into dashes a few
 // characters long and a row high that come and go, as glitter on far water is. They lie in a frame of the eye's own,
 // along the water toward the light and across that, so they keep their places as you look round. (Seen from high up the
-// light on the sea is one smooth spot, as it was.) The sun's path, and the moon's.
+// light on the sea is one smooth spot, as it was.) Nearer than that the water is all small faces, turned this way and that, and each of them has the
+// light for a moment: there it is glitter over a faint sheen, and no white spot. They are as large as the picture can show, and go over from one size
+// to the next as they come nearer. The sun's path, and the moon's.
 float path(vec3 ro, vec3 rd, vec3 p, vec3 wl, vec3 to, float t, float F, float calm) {
   float sp = max(dot(reflect(rd, wl), to), 0.);
   float glint = pow(sp, mix(90., 34., calm)) * mix(4., 1.1, calm);
-  float broken = (1. - fine(F, 8.)) * smoothstep(80., 30., length(ro) - uR);
+  float low = smoothstep(80., 30., length(ro) - uR), broken = (1. - fine(F, 8.)) * low, near = fine(F, 5.) * low;
+  if (near > 0. && sp > .7) {
+    float la = max(log2(F / .22), 0.), size = 3.2 * exp2(-floor(la));
+    vec3 a = p * size + floor(la) * 7.3, b = a * .5 + 3.7,
+      turn = mix(vec3(n3(a + uTime * 1.1), n3(a + 31. - uTime * .9), n3(a + 57. + uTime * .8)),
+        vec3(n3(b + uTime * .8), n3(b + 31. - uTime * .7), n3(b + 57. + uTime * .6)),
+        fract(la)) - .5;
+    float face = max(dot(reflect(rd, normalize(wl + turn * .5)), to), 0.);
+    glint = mix(glint, .22 * pow(sp, 30.) + 4.5 * pow(face, 240.), near);
+  }
   if (broken > 0. && glint > 1e-5) {
     vec3 up = normalize(ro), w = normalize(to - up * dot(to, up) + vec3(1e-4, 0., 0.)), q = p - ro;
     float dash = n3(vec3(dot(q, cross(up, w)) / (t * uPix * 12.), dot(q, w) / max(F * .5, .05), uTime * .6));
@@ -3927,6 +3940,24 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
         streak = max(streak, smoothstep(thr, thr + .03, g) * vis * lay);
       }
     }
+  }
+  // Whatever goes through it leaves rings (ruffled in the script): each runs out from where the water was stirred, one low ridge and a lower one behind
+  // it, and is gone in three seconds; those of somebody who swims lie so close that they are his wake. Where it touches him there is a thread of white
+  if (h < -.02 && uWader.w > 0.) {
+    float far = length(p - uWader.xyz), touch = uWader.w * exp(-pow((far - .27 - .05 * n3(p * 3. + uTime * .7)) / .045, 2.))
+      * smoothstep(.3, .5, n3(p * 9. + uTime));
+    white = max(white, 1.1 * touch); thick = max(thick, touch);
+  }
+  if (h < -.02 && uStirs[0].w >= 0. && length(p - uStirs[0].xyz) < 7.) for (int i = 0; i < 12; i++) {
+    vec4 S = uStirs[i];
+    if (S.w < 0.) break;
+    vec3 to = p - S.xyz;
+    float far = length(to), front = far - .2 - .85 * S.w;
+    if (far > 3.6) continue;
+    float ridge = (exp(-front * front * 190.) + .55 * exp(-(front + .24) * (front + .24) * 190.)) * exp(-S.w * 1.2) * fine(F, .7);
+    slope += to / max(far, .05) * ridge * .4; shade *= 1. + .55 * ridge;
+    float fleck = ridge * smoothstep(.52, .7, n3(p * 7. + float(i) * 3.)) * smoothstep(1., .4, S.w);
+    white = max(white, 1.1 * fleck); thick = max(thick, 1.2 * fleck);
   }
   // where it is thick it is drawn in characters of its own; thin, it only whitens the water
   float cover = min(white, 1.);
@@ -6798,6 +6829,31 @@ void main() {
 // characters. Marched, every ray would ask after every leg of every one of them, and the game would take longer to start
 // for it; like this a herd costs next to nothing. SCENE leaves how far off everything is in the depth buffer, so what is
 // behind a hill or a tree is hidden by it.
+// What is under water one sees higher than it is (a quarter of the way up to the face of it), and through that: the less of it the more water there is
+// before it, and at a slant the face of the water more than what is in it. uSeaR: how far that is from the planet's middle, or 0 where there is none.
+// For the shapes, and for the looks: how much of a point there is to be seen, 0 to 1; and what has just come out of it is wet
+const BENT = `
+  if (uSeaR > 0. && (uPass == 1 || uPass == 2)) {
+    vec3 q = uPos + vAt;
+    float l = length(q);
+    if (l < uSeaR) vAt += q / l * (uSeaR - l) * .25;
+  }
+`, SEEN_IN_WATER = `uniform float uSeaR;
+float through(vec3 at) {
+  float down = uSeaR - length(uPos + at), eye = length(uPos) - uSeaR, t = length(at);
+  if (uSeaR <= 0. || down <= 0. || eye <= 0.) return 1.;
+  return exp(-t * down / (eye + down)) * (1. - .95 * pow(1. - min((eye + down) / t, 1.), 5.));
+}
+`, WETTED = `
+void main() {
+  looks();
+  if (uPass != 1 && uPass != 2) return;
+  float shows = through(vAt);
+  if (uPass == 1) {
+    o.a *= shows;
+    if (uSeaR > 0.) o.rgb *= mix(.62, 1., smoothstep(0., .16, abs(length(uPos + vAt) - uSeaR)));
+  } else if (shows < .42) discard;
+}`;
 const LIFE_SHAPE = `#version 300 es
 precision highp float;
 precision highp int;
@@ -6808,7 +6864,8 @@ layout(location = 3) in vec4 aCoat;     // its colour, and the number its outlin
 layout(location = 4) in vec4 aLit;      // how much of the sun reaches it, how strongly it glows, its material
 layout(location = 5) in vec4 aGround;   // the ground under it: which way that faces, and how far along it is from the eye
 layout(location = 6) in vec3 aFlat;     // which way it is pressed flat, and as its length how much, 0 to 1
-uniform vec3 uFwd, uRight, uUp, uSun;
+uniform vec3 uFwd, uRight, uUp, uSun, uPos;
+uniform float uSeaR;
 uniform vec2 uFov;
 uniform int uPass;
 out vec3 vAt, vFace, vOn;
@@ -6853,7 +6910,7 @@ void main() {
     if (high < .24) { s = normalize(s + g * (.24 - high)); high = dot(g, s); }
     vAt -= s * (dot(g, vAt) - aGround.w) / high;
   }
-  float z = dot(vAt, uFwd);
+${BENT}  float z = dot(vAt, uFwd);
   gl_Position = vec4(dot(vAt, uRight) / uFov.x, dot(vAt, uUp) / uFov.y, z - .2, z);
 }`;
 const HAIRY = 64;   // how many of the smallest squares of a coat go round a limb
@@ -6943,7 +7000,7 @@ int hair(float t) {
   }
   return 0;
 }
-void main() {
+${SEEN_IN_WATER}void looks() {
   float t = length(vAt);
   gl_FragDepth = t / (t + 60.);
   if (uPass > 0 && vLit.z == ${WATER}. && vCoat.a < 1.) discard;   // (what swims under the water is a shadow on it and no more)
@@ -7077,7 +7134,7 @@ void main() {
     light += uSunL * vLit.x * pow(1. - max(dot(n, -rd), 0.), 3.) * smoothstep(.1, 1., dot(rd, uSun)) * 1.6;
   }
   o = throughAir(coat * (light + vLit.y * 6.), rd, t);
-}`;
+}${WETTED}`;
 // the ball every piece is drawn from: two half balls, one for either end, with the band between them
 function ball(round = 8, rows = 3) {
   const at = [], tri = [];
@@ -17844,7 +17901,8 @@ layout(location = 3) in vec4 aHolds;  // how much each of them does, or on which
 layout(location = 4) in vec2 aPaint;
 uniform vec4 uJoint[${B_ALL * 3}];
 uniform vec3 uCloth[${COLUMNS * 4}];
-uniform vec3 uFwd, uRight, uUp, uSun;
+uniform vec3 uFwd, uRight, uUp, uSun, uPos;
+uniform float uSeaR;
 uniform vec2 uFov;
 uniform vec4 uGround, uSeaAt;         // the ground his shade falls on, and the sea's face: which way that faces, and how far along it is from the eye
 uniform float uThick;                 // how much thicker he is drawn, far off, so that nothing of him is thinner than the picture can show
@@ -17902,7 +17960,7 @@ void main() {
     vAt -= s * (dot(g, vAt) - uGround.w) / high;
   }
   if (uPass == 3) vAt -= 2. * uSeaAt.xyz * (dot(uSeaAt.xyz, vAt) - uSeaAt.w);
-  float z = dot(vAt, uFwd);
+${BENT}  float z = dot(vAt, uFwd);
   gl_Position = vec4(dot(vAt, uRight) / uFov.x, dot(vAt, uUp) / uFov.y, z - .2, z);
 }`;
 const HIS_LOOK = `#version 300 es
@@ -17981,7 +18039,7 @@ vec3 eye(vec2 p, float side, vec3 skin) {
   return c * (y > lid - .13 ? .5 : 1.);
 }
 float speck(vec3 p) { p = fract(p * vec3(.1031, .1030, .0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
-void main() {
+${SEEN_IN_WATER}void looks() {
   float t = length(vAt);
   int part = vOf.x, kind = vOf.y;
   // (close by its own points show; further off, where several of them come to one of the picture's, the mean of four)
@@ -18106,7 +18164,7 @@ void main() {
   if (uPass != 3) o = throughAir(max(col, 0.), rd, t);
   else o = vec4(pow(1. - exp(-max(col, 0.) * 1.1), vec3(.4545)), exp(-t * uHaze) * (.12 + .75 * pow(1. - max(-dot(rd, d), 0.), 3.))
     * smoothstep(.3, .6, n3(vec3(gl_FragCoord.xy * vec2(.03, .23), uClock * 1.6))) * smoothstep(60., 20., t));
-}`;
+}${WETTED}`;
 // His mesh and his paint are made a little at a time while the world is, so that nobody waits for them (makes()), and sent when they are ready; and
 // once more when he changes what he wears
 function hisGL() {
@@ -24081,6 +24139,23 @@ function airLight() {
     haze: ((tau[0] + tau[1] + tau[2]) / 3 / hs) * Math.exp(-Math.max(len(cam.pos) - p.R, 0) / hs) + (rains() ? shower.now / 120 : 0) // (and in the rain that)
   };
 }
+// Where the water has lately been stirred, the newest first: { p: from the middle of the planet, t: when }. Whoever goes through it stirs it at every
+// step, whoever stands in it a little now and then; so he is in the water, and not before a picture of it
+const ruffled = { of: null, all: [], next: 0, from: null, much: 0, at: new Float32Array(48) };
+function ruffles() {
+  const Q = ruffled, t = time, most = Q.at.length / 4;
+  if (Q.of !== planet || Q.next - t > 2) Object.assign(Q, { of: planet, all: [], next: 0, from: null, much: 0 });
+  Q.all = Q.all.filter(q => t - q.t < 3.2);
+  const inIt = planet.sea === 1 && mode === 'walk' && !me.hang && !me.slide && me.h < .5 && heightAt(me.dir) < -.04 && bearsAt(me.dir) === null;
+  Q.much = inIt && isSeen() ? smooth(.04, .3, -heightAt(me.dir)) : 0;
+  // (at every step of whoever goes through it, by the way he has made; and of whoever stands a weaker one now and then)
+  if (inIt && (t >= Q.next || (Q.from && gapTo(Q.from, me.dir) > .42))) {
+    const goes = len(me.go) > .5;
+    Q.all.unshift({ p: mul(me.dir, planet.R), t: goes ? t : t - .5 }); Q.all.length = Math.min(Q.all.length, most); Q.next = t + 1.3; Q.from = me.dir;
+  }
+  Q.at.fill(-1); Q.all.forEach((q, i) => Q.at.set([...q.p, Math.max(t - q.t, 0)], i * 4));
+  return Q.at;
+}
 function lightUp(u, up, L) {
   slant(up);
   gl.uniform3fv(u.uPos, cam.pos); gl.uniform3fv(u.uFwd, cam.fwd); gl.uniform3fv(u.uRight, cam.u); gl.uniform3fv(u.uUp, cam.v);
@@ -24088,6 +24163,7 @@ function lightUp(u, up, L) {
   gl.uniform3fv(u.uSun, L.s); gl.uniform3fv(u.uSunL, L.sun); gl.uniform3fv(u.uSkyL, L.air);
   gl.uniform3fv(u.uMoonL, L.moon); gl.uniform3fv(u.uMoonD, L.moonAt);
   gl.uniform4fv(u.uTwilight, L.tw);
+  gl.uniform1f(u.uSeaR, planet.sea === 1 ? planet.R : 0);
   gl.uniform1f(u.uMoonUp, sky.moon || 0); gl.uniform1f(u.uDark, 1 - L.day); gl.uniform1f(u.uHaze, L.haze); gl.uniform1f(u.uLost, L.lost || 0);
   if (u.uLamps) gl.uniform4fv(u.uLamps, town.lamps);
   if (u.uOwnAt) gl.uniform4fv(u.uOwnAt, lightFrom());
@@ -64099,6 +64175,7 @@ function drawScene() {
   const swell = new Float32Array(12);
   if (p.swell) p.swell.waves.forEach((w, i) => swell.set([...w.K, (w.om * time + w.ph) % (2 * Math.PI)], i * 4));
   gl.uniform4fv(u.uSwell, swell);
+  gl.uniform4fv(u.uStirs, ruffles()); gl.uniform4f(u.uWader, ...mul(me.dir, p.R), ruffled.much);
   gl.uniform2f(u.uSurf, p.swell ? (time / p.swell.every) % 256 : 0, p.swell ? p.swell.every : 1);
   gl.uniform3fv(u.uAlong, p.swell ? p.swell.along.flat() : new Float32Array(6));
   gl.uniform3fv(u.uShallow, linear(hex(p.K.shallow)));
