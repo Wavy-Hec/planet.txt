@@ -14,8 +14,11 @@ everything then.
 Click, and the ship takes you down to the nearest of five beams of light. `F` lands, you step off, and walk into the light. It goes on
 across the sky to the next one. How you follow it is up to you.
 
-You are a kite runner: a long worn coat, a flyer's cap, the kite folded on your back like the wings of a moth. You see yourself from
-behind; `V` looks out of your own eyes.
+You are a kite runner: silver hair, a dark cloth drawn over nose and mouth, a long coat like bark. The coat is the kite. It is lined in
+red, with an eye painted on either half: it flashes as you run, and in the air you throw it open. You see yourself from behind; `V` looks
+out of your own eyes.
+
+![a man with silver hair and a dark cloth over nose and mouth, in a long coat the colour of bark that is red inside; behind him stands a ship built like a bird](shots/hero.jpg)
 
 **Fly.** The ship goes where you look, and `W` dives. It sets down only by the lights, and comes when you call it (`F`) to any you have read.
 
