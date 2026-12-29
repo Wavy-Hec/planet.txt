@@ -83,6 +83,15 @@ whoever opens it finds your machine standing there, playing what you played.
 There are smaller things over most rises: doors, bells, a swing, a telescope, a row of street lamps. Each has one thing to do, and
 what you did is still done when you come back.
 
+**Help somebody.** At three of the five lights people are camped, and their light is nearly out. A child with a kite says nobody is
+faster. A herder has two animals by the fire where there ought to be three. And one camp cannot sleep, because something comes for the
+fire. They say it in two lines, and you can walk past. The three camps of a world are in the same story; each knows a third of it and is
+wrong about the rest. `F` in front of anybody gets you another line of it.
+
+| | |
+|---|---|
+| ![a white table with a tall cake and wooden stools in a meadow, and a small person in a mask beside it](shots/wedding.jpg) | ![by night on an ice world people in masks stand round a fire between snow houses that are lit from inside, and out of the dark something black with letters on it runs at them](shots/watch.jpg) |
+
 **The third light is different.** If you would rather find out why, skip this picture.
 
 ![a beast of blue ice and dark rock with a snowy hill on its back walks over a frozen world, its long tusks going by overhead, a small figure sitting on the hill](shots/carried.avif)

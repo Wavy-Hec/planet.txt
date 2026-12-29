@@ -5406,7 +5406,7 @@ void main() {
     float bb = dot(rd, v), dd = dot(rd, w), e = dot(v, w), den = 1. - bb * bb;
     float reach = uR * (.5 + .3 * uChorus), sb = clamp(den < 1e-4 ? e : (e - bb * dd) / den, 0., reach);
     float tb = clamp(sb * bb - dd, 0., tEnd);
-    float dist = length(ro + rd * tb - b.xyz - v * sb), wid = .3 + tb * .0035;
+    float dist = length(ro + rd * tb - b.xyz - v * sb), wid = (.3 + tb * .0035) * (b.w < .2 ? .3 + 3.5 * b.w : 1.);
     float g = 1. / (1. + dist * dist / (wid * wid));
     // Close by, a beam is a column of light with the land showing through it. Its long soft edge, which is
     // what lets a thin beam be seen from far off, would fill half the screen with haze from a few metres:
@@ -9088,6 +9088,34 @@ function walk(dt) {
 
   within(stride);
 }
+// The signal b is read, with all that comes of it
+function reads(b) {
+  b.got = true;
+  b.read = time; // (its colour leaves its beam from now: drawScene())
+  signals++; planet.order.push(planet.beacons.indexOf(b)); keep(); signed(); sing(planet.beacons.indexOf(b));
+  if (signals < planet.beacons.length) Object.assign(leads, { of: planet, at: time + 3.9, from: b.dir, to: null });
+  if (signals === 1) ui.tell = time + 10; // (and once, that there is a chart)
+  tune.next = Math.min(tune.next, Math.max(time + 8, tune.ends + 2));
+  if (signals < planet.beacons.length && planet.beacons.length > 2 && !planet.hill && !dream.never && dream.none !== planet.seed) dream.due = time + 3.1;
+  if (planet.words) {
+    const line = toldBy(signals - 1);
+    say(inWords(line), 9 + line.length / 12);
+    return;
+  }
+  // (the last of them read, the giant lies down, and then somebody comes: what else there is to do is said when their fire burns. answers())
+  const stays = signals === planet.beacons.length && !!sleeper && dream.on;
+  if (stays) sleeper.told = true;
+  // each signal read puts one of the planet's other things on the chart
+  const shows = planet.finds[signals - 1] && !planet.finds[signals - 1].got ? '. a ? on your chart: something to find' : '';
+  // (the one on the giant's back says what comes of it: from here on the giant is yours. staysWithYou())
+  const its = !!sleeper && sleeper.signal === b && dream.on;
+  say(
+    signals < planet.beacons.length
+      ? `signal ${signals} of ${planet.beacons.length}: ${its ? 'it is yours now, and takes you to the next. sit back and watch' : facts(readAt)[signals - 1] + shows}`
+      : `survey of ${planet.name} complete. ${stays ? 'stay a while' : `lift off from the ship, or ${touched ? 'the menu' : 'n'} for another world`}`,
+    9
+  );
+}
 // What is within reach of you as you go: a signal to read, a thing to find
 function within(stride) {
   const m = me;
@@ -9098,35 +9126,10 @@ function within(stride) {
   for (const b of planet.beacons) {
     const v = sub(cam.pos, b.base), up = dot(v, b.dir);
     // (up on a giant, on the stones of its gate too)
-    if (b.got || b.dark || (len(v) > 5 && !(m.hang && up > 0 && up < 16 && len(sub(v, mul(b.dir, up))) < 3))) continue;
+    if (b.got || b.dark || b.low !== undefined || (len(v) > 5 && !(m.hang && up > 0 && up < 16 && len(sub(v, mul(b.dir, up))) < 3))) continue;
     // (what sleeps under it is still being made: build(). The light waits for it)
     if (sleeper && sleeper.signal === b && sleeper.woke === null && !dream.never && performance.now() - dream.since < 6e4) continue;
-    b.got = true;
-    b.read = time; // (its colour leaves its beam from now: drawScene())
-    signals++; planet.order.push(planet.beacons.indexOf(b)); keep(); signed(); sing(planet.beacons.indexOf(b));
-    if (signals < planet.beacons.length) Object.assign(leads, { of: planet, at: time + 3.9, from: b.dir, to: null });
-    if (signals === 1) ui.tell = time + 10; // (and once, that there is a chart)
-    tune.next = Math.min(tune.next, Math.max(time + 8, tune.ends + 2));
-    if (signals < planet.beacons.length && planet.beacons.length > 2 && !planet.hill && !dream.never && dream.none !== planet.seed)
-      dream.due = time + 3.1;
-    if (planet.words) {
-      const line = toldBy(signals - 1);
-      say(inWords(line), 9 + line.length / 12);
-      continue;
-    }
-    // (the last of them read, the giant lies down, and then somebody comes: what else there is to do is said when their fire burns. answers())
-    const stays = signals === planet.beacons.length && !!sleeper && dream.on;
-    if (stays) sleeper.told = true;
-    // each signal read puts one of the planet's other things on the chart
-    const shows = planet.finds[signals - 1] && !planet.finds[signals - 1].got ? '. a ? on your chart: something to find' : '';
-    // (the one on the giant's back says what comes of it: from here on the giant is yours. staysWithYou())
-    const its = !!sleeper && sleeper.signal === b && dream.on;
-    say(
-      signals < planet.beacons.length
-        ? `signal ${signals} of ${planet.beacons.length}: ${its ? 'it is yours now, and takes you to the next. sit back and watch' : facts(readAt)[signals - 1] + shows}`
-        : `survey of ${planet.name} complete. ${stays ? 'stay a while' : `lift off from the ship, or ${touched ? 'the menu' : 'n'} for another world`}`,
-      9
-    );
+    reads(b);
   }
   for (const f of planet.finds) {
     if (f.got || len(sub(cam.pos, f.pos)) > f.near) continue;
@@ -9487,6 +9490,7 @@ function hidden(eye, mid) {
 // (nor in any of the small places: how much room each of them takes from it. Of the pinwheels it is each wheel, and of the ribs all the length of the back)
 const KEEP_OFF = { door: 3.2, bell: 3, lamps: 2.3, cairn: 2.6, scope: 3.6, swing: 6.5, pool: 5.3 };
 const inPlace = d =>
+  !!campBy(d, 1) ||
   (planet.left || []).some(
     q =>
       !q.gone &&
@@ -12284,6 +12288,7 @@ function shareLink() {
     '&at=' +
     at.join(',') +
     withIt() +
+    campLink() +
     (rains() && shower.hold < 8 && nearRain(d) ? '&rain' : '') +
     (mode === 'walk' && !me.hang && inDeep(d) ? '&swims' : '')
   );
@@ -12350,6 +12355,7 @@ function arrive(at) {
   // where snow falls only over snow and ice, it is falling already for whoever arrives over them
   snow.cold = [SNOW, ICE].includes(matAt(d)) ? 1 : 0;
   // (on foot, what is within reach is left to be read or found with the first step: walk())
+  campAtOnce(d);
   if (walking) {
     land(true); me.fresh = true;
   }
@@ -12747,13 +12753,15 @@ function press(k) {
   if ((k === 'f' || k === 'c') && runner.act === 'wake') acts('');
   // (sitting, f stands you up and then does what it does on foot)
   if (talk.q && (k === 'f' || k === ' ' || k === 'enter')) return hurriesOn();
+  if (speech.lines.length && (k === 'f' || k === 'enter') && !me.mount) return hurriesThem();
   if (k === 'f' && holdsHere()) return holdsUp();
   if (k === 'f' && phoneBy()) return picksUp(phoneBy());
   if (k === 'f') {
     if (goesAgain()) return startsAgain(goesAgain());
     if (me.slide && !me.slide.on && !graspable()) return; // (not out of the air)
     if (me.slide) getsUp();
-    const beast = ridable();
+    const beast = ridable(), who = someoneBefore();
+    if (who) return talksWith(who);
     if (me.hang) {
       if (sleeper && sleeper.yours && aboard()) takesYou(sleeper, -1);
       else dropOff();
@@ -21822,7 +21830,7 @@ const pasture = d => living.breed.on.includes(matAt(d)) && walkable(d) && height
 // somewhere for one to be: no steeper than that, and nothing put up within so many metres
 const fitsAt = (d, steep, wide) => walkable(d) && slopeAt(d) < steep && !housed(d, wide);
 function meadow(d, m) {
-  if (!pasture(d) || planet.hill && gapTo(d, planet.hill) < 44) return false;
+  if (!pasture(d) || planet.hill && gapTo(d, planet.hill) < 44 || campBy(d, 12)) return false;
   const e = levelAt(d)[0];
   let bad = 0;
   for (const far of [m * .5, m]) for (let k = 0; k < 8; k++) if (!pasture(outFrom(d, veer(e, d, k * Math.PI / 4), far))) bad++;
@@ -23986,7 +23994,7 @@ function lifeNow() {
   const L = living;
   L.n = town.pools = town.puffs = L.figures.length = 0;
   if (mode === 'loading') return 0;
-  layYonder(); laysGlims(); layKeeper(); laysFlames(); machineGlows(); layTown(); lightsUp(); yonderAir(); layAlone(); craftGlow();
+  layYonder(); laysGlims(); layKeeper(); laysFlames(); machineGlows(); layTown(); layCamps(); layHillFolk(); lightsUp(); yonderAir(); layAlone(); craftGlow();
   const seen = layHim();
   laysMine(seen); laysRecorder(seen); laysBand(); laysStanding(); laysPuddle();
   if (planet.old) {
@@ -26672,12 +26680,14 @@ const swimsAt = d => planet.sea === 1 && heightAt(d) < -.9;
 const breedOf = b => b.breed || living.breed;
 // how well it knows him, 0 to 1: by how long he has had it
 const longHad = b => (pal.b === b ? smooth(0, 1500, pal.had) : 0);
+// (where nothing lives there may still be those of a camp)
+const aBreed = () => living.breed || (living.herds.length ? breedOf(living.herds[0].beasts[0]) : null);
 // the animal near enough to climb onto, if one that trusts you is. It is the one you face: with your back to it f calls the
 // ship, and beside the ship f is for whichever of the two you look at
 function ridable() {
-  if (mode !== 'walk' || me.mount || yonder.on || yonder.looks || !living.breed && !pal.b) return null;   // (on the swing or at the telescope f is for that)
+  if (mode !== 'walk' || me.mount || yonder.on || yonder.looks || !aBreed() && !pal.b) return null;   // (on the swing or at the telescope f is for that)
   if (hisOwn()) return pal.b;
-  let best = null, near = living.breed ? RIDE.reach + living.breed.long + living.breed.neck : 0;   // (it stands off by its neck's length)
+  let best = null, near = aBreed() ? RIDE.reach + aBreed().long + aBreed().neck : 0;   // (it stands off by its neck's length)
   for (const H of living.herds) if (dot(H.mid, me.dir) > 0) for (const b of H.beasts)
     if (b.friend && !b.kid && b !== pal.b && gapTo(b.d, me.dir) < near) { near = gapTo(b.d, me.dir); best = b; }
   if (best && !ship.coming && Math.abs(bearing(mul(nearSide(best), planet.R))) >
@@ -26722,7 +26732,7 @@ const UP_IN = .5,
 function mount(b) {
   const own = len(me.go) > .1 ? Math.max(dot(me.go, b.f), 0) : 0;
   if (keepsOwn(b)) say(`${pal.kept.name} comes along`, 4);
-  else becomesHis(b);
+  else if (!b.camps) becomesHis(b);
   me.mount = b; me.seated = false; me.sit = 0; me.rest = null; me.go = [0, 0, 0];
   me.side = dot(sub(me.dir, b.d), cross(b.f, b.d)) < 0 ? -1 : 1;
   if (!(b.trod > time - .3)) overGround(b, breedOf(b), 0);
@@ -27153,7 +27163,7 @@ const walksOff = (T, dt) => {
 };
 function endsPet(b) {
   // (from the second time on it stays with him; if he has one already, from the fourth)
-  if (b.petted > (keepsOwn(b) ? 3 : 1) && !b.kid && pal.b !== b) becomesHis(b);
+  if (b.petted > (keepsOwn(b) ? 3 : 1) && !b.kid && !b.camps && pal.b !== b) becomesHis(b);
   petting.b = null; petting.last = b; b.petAt = time; b.busy = false; PET.asked = -1; b.mode = 'look'; b.until = time + 4;
   handDown();
 }
@@ -29412,7 +29422,7 @@ const FOLK = {
 };
 // (of: the world it is on, or null; folk: the people; huts, fire, wood, mast, posts: what stands there; solid: what nobody walks through, [where, how
 // wide, how high]; airs: the light on the ground and the smoke of this frame, laid as the pieces are)
-const town = {
+let town = {
   of: null,
   folk: [],
   huts: [],
@@ -29424,6 +29434,8 @@ const town = {
   wisps: [],
   work: null
 };
+// (town is the village that lives just now: that of the hill, or the nearest of the camps by the lights, campsNow())
+const hillTown = town;
 // (the colour of the light they make, and of what makes it, which is drawn much brighter than it is coloured)
 const WARM = [1, .5, .17], EMBER = [.42, .115, .018], TOWN_N = 201, TOWN_CELL = 1.25, HOURS = 3600;
 const lin = h => linear(hex(h)), tinted = (c, k) => c.map(v => v * k);
@@ -29434,6 +29446,7 @@ const folkAt = (h, first, most) => Math.round(lerp(first, most, h < 1 ? 0 : h < 
 // The world has a village from now on, or none. comes: the moment the first of them comes over the edge of the land, on the
 // evening itself; null where they came some time ago
 function townFor(p, comes) {
+  town = hillTown;
   Object.assign(town, {
     of: p,
     folk: [],
@@ -29471,7 +29484,7 @@ const flatly = d => { const k = planet.R / Math.max(dot(d, town.at), .2); return
 const housed = (d, more) => {
   for (const q of town.solid) if (gapTo(q[0], d) < q[1] + more) return true;
   for (const q of yonder.solid) if (gapTo(q[0], d) < q[1] + more) return true;
-  return false;
+  return campHouses(d, more);
 };
 function wornAt(d) {
   if (!town.worn || !town.of || dot(d, town.at) < .9) return false;
@@ -29809,43 +29822,48 @@ function* founded(evening) {
   // and who they are. (The first of them is always the first.)
   const w = mulberry(hashStr(p.seed + ' folk')), count = evening ? first : folkAt(hours, first, all), near1 = T.places.filter(q => q.what === 'door');
   for (let i = 0; i < count; i++) {
-    const kid = i === first - 1 || (i >= first && (i - first) % 3 === 1), u = Array.from({ length: 9 }, w), robe = Math.floor(u[0] * 5);
-    T.folk.push({
-      i,
-      kid,
-      tall: kid ? .74 + .1 * u[1] : 1.14 + .2 * u[1],
-      wide: .92 + .2 * u[2],
-      robe: lin(P.robes[robe]),
-      trim: lin(u[3] < .6 ? P.trim : P.robes[(robe + 2) % 5]),
-      hat: Math.floor(u[4] * 5),
-      brim: lin(P.hats[Math.floor(u[5] * 3)]),
-      mask: tinted(lin(P.mask), .8 + .25 * u[6]),
-      bold: u[7],
-      ph: 6.28 * u[8],
-      d: F.d,
-      f: T.e,
-      v: 0,
-      sit: 0,
-      in: 0,
-      lamp: 0,
-      wave: 0,
-      lit: 1,
-      sun: 1,
-      see: 0,
-      h: 0,
-      off: false,
-      home: near1.length ? near1[i % near1.length] : null,
-      job: null,
-      until: 0,
-      goal: null,
-      look: null,
-      eye: 0,
-      stuck: 0,
-      spin: 0
-    });
+    const kid = i === first - 1 || (i >= first && (i - first) % 3 === 1), u = Array.from({ length: 9 }, w);
+    T.folk.push(somebody(i, kid, u, P, near1.length ? near1[i % near1.length] : null));
   }
   if (evening) yield* onTheWay(cost);
   T.ready = true;
+}
+// one of them, by nine numbers
+function somebody(i, kid, u, P, home) {
+  const robe = Math.floor(u[0] * 5);
+  return {
+    i,
+    kid,
+    tall: kid ? .74 + .1 * u[1] : 1.14 + .2 * u[1],
+    wide: .92 + .2 * u[2],
+    robe: lin(P.robes[robe]),
+    trim: lin(u[3] < .6 ? P.trim : P.robes[(robe + 2) % 5]),
+    hat: Math.floor(u[4] * 5),
+    brim: lin(P.hats[Math.floor(u[5] * 3)]),
+    mask: tinted(lin(P.mask), .8 + .25 * u[6]),
+    bold: u[7],
+    ph: 6.28 * u[8],
+    d: town.at,
+    f: town.e,
+    v: 0,
+    sit: 0,
+    in: 0,
+    lamp: 0,
+    wave: 0,
+    lit: 1,
+    sun: 1,
+    see: 0,
+    h: 0,
+    off: false,
+    home,
+    job: null,
+    until: 0,
+    goal: null,
+    look: null,
+    eye: 0,
+    stuck: 0,
+    spin: 0
+  };
 }
 const wetAt = d => (planet.streams || []).some(s => s.at.some(q => gapTo(q.d, d) < q.half + .7));
 // the nearest cell to one that can be stood on
@@ -30034,7 +30052,7 @@ function townStep(dt) {
   if (T.wasWhen === 0 && E.when === 1 && T.mast) {
     T.bell = t; bellRings();
   }
-  T.wasWhen = E.when; T.folk.forEach((p, i) => folkStep(p, dt, E)); townLight(E, dt); townSounds(E, far);
+  campStep(dt); T.wasWhen = E.when; T.folk.forEach((p, i) => folkStep(p, dt, E)); townLight(E, dt); townSounds(E, far);
 }
 // the evening over: from now on they live by the day
 function settled_() { const T = town; T.comes = null; T.lit = T.hearth = 1; for (const c of T.cloths) c.up = 1; for (const p of T.folk) p.off = false; }
@@ -30073,6 +30091,7 @@ function goFor(p, place, m, a, pose, secs, more = {}) {
 }
 const whichPlace = what => town.places.findIndex(q => q.what === what);
 function jobFor(p, E) {
+  if (town.camp && campJob(p, E)) return;
   const T = town, t = time, i = p.i, rain = T.wet > .12, camp = !T.huts.length, n = T.folk.length,
     seat = (p.bold < .5 ? 2 : 2.35) + .1 * (i % 3) - (rain ? .3 : 0), round = (i * 2 * Math.PI) / n + .4 * p.bold + 1.1 * (p.missed || 0);
   p.holds = null;
@@ -30237,6 +30256,7 @@ function jobFor(p, E) {
 // One of them, a frame on
 function folkStep(p, dt, E) {
   const T = town, t = time, foot = mode === 'walk' && !me.hang, R = planet.R;
+  if (p.apart) return litNow(p, dt, E);
   if (p.off) {
     if (t < p.comes) return;
     p.off = false; p.goal = null;
@@ -30248,7 +30268,7 @@ function folkStep(p, dt, E) {
     want = T.comes !== null ? 'fire' : camp && E.when > 0 ? 'fire' : E.when === 2 ? 'night' : wet ? 'eaves' : E.when === 1 ? 'fire' : 'day',
     now = p.what === 'in' || p.what === 'watch' ? 'night' : p.what;
   // (not all at once: each a little later than the last)
-  if (p.goal && now !== want && !(camp && want === 'eaves')) {
+  if (p.goal && !p.goal.camp && now !== want && !(camp && want === 'eaves')) {
     if (p.turns === undefined || p.turns > t + 12) p.turns = t + (sky.rate > 4 ? 1 : .5 + 9 * ((p.i * .618) % 1));
     if (t > p.turns) {
       p.goal = null; p.turns = undefined;
@@ -30455,7 +30475,7 @@ function folkStep(p, dt, E) {
   p.h = heightAt(p.d) + (p.in && p.home ? smooth(0, .5, p.in) * (T.kind === 'ocean' ? .5 : 0) : 0);
   p.pose = arrived && p.v < .1 ? to : 'stand'; p.sit += ((p.pose === 'sit' ? 1 : 0) - p.sit) * (1 - Math.exp(-dt * 4));
   // a lantern each when it is dark and they are about
-  const lamp = E.dark > .3 && (T.comes !== null ? (p.stands ? 0 : 1) : p.what === 'watch' || (!arrived && !p.kid)) && p.in < .5 ? 1 : 0;
+  const lamp = p.torch > t || E.dark > .3 && (T.comes !== null ? (p.stands ? 0 : 1) : p.what === 'watch' || (!arrived && !p.kid)) && p.in < .5 ? 1 : 0;
   p.lamp += (lamp - p.lamp) * (1 - Math.exp(-dt * 1.6));
   if (t > p.see || p.see > t + 3) {
     p.see = t + .6 + .5 * p.bold; p.sun = sunOn(p.d, .8);
@@ -30529,8 +30549,9 @@ function layPerson(p, far) {
   const T = town, up = p.d, f = p.f, r = cross(f, up), s = p.tall, w = p.wide, go = smooth(.05, .7, p.v), o = sub(mul(up, planet.R + p.h), cam.pos),
     part = 225 + (p.i % 28), t = time, still = STILL.matches ? 0 : 1;
   const step = Math.sin(p.ph), sit = p.sit, low = 1 - .3 * sit, roll = (.1 * step * go + .012 * Math.sin(t * .9 + p.i)) * still,
-    bob = .035 * Math.abs(step) * go * still, hammer = p.pose === 'hammer', stoop = p.pose === 'stoop' ? 1 : 0;
-  const lean = .15 * go + .28 * Math.max(p.climb || 0, 0) * go + .5 * stoop + (hammer ? .12 + .1 * Math.sin(t * 6.3 + p.i) : 0) - .3 * p.eye;
+    bob = .035 * Math.abs(step) * go * still, bows = p.bows > time && p.bows < time + 3 ? .34 : 0, hammer = p.pose === 'hammer',
+    stoop = p.pose === 'stoop' ? 1 : 0;
+  const lean = bows + .15 * go + .28 * Math.max(p.climb || 0, 0) * go + .5 * stoop + (hammer ? .12 + .1 * Math.sin(t * 6.3 + p.i) : 0) - .3 * p.eye;
   const at = (x, y, z) => {
     const h = (y + bob) * low, a = x * w + y * roll, b = z + y * lean;
     return [o[0] + (r[0] * a + up[0] * h + f[0] * b) * s, o[1] + (r[1] * a + up[1] * h + f[1] * b) * s, o[2] + (r[2] * a + up[2] * h + f[2] * b) * s];
@@ -30616,25 +30637,27 @@ function layPerson(p, far) {
   // the sleeves, and the hands at whatever they are at
   const pot = p.holds === 'pot', log = p.holds === 'log', flute = T.flute && T.flute.who === p && T.flute.on, lamp = p.lamp > .05,
     swing = .15 * step * go;
-  const hands = tossHands(p) || [-1, 1].map(j =>
-    hammer && j > 0
-      ? [.17, .52 + .2 * Math.max(Math.sin(t * 6.3 + p.i), -.3), .24]
-      : hammer
-        ? [-.12, .42, .26]
-        : p.wave > .05 && j > 0
-          ? [.25, lerp(.4, .95, p.wave), .08 + .1 * Math.sin(t * 9) * p.wave]
-          : flute
-            ? [j > 0 ? .19 : .07, .7, .2]
-            : pot
-              ? [.1 * j, .5, .24]
-              : log
-                ? [.13 * j, .48, .22]
-                : lamp && j > 0
-                  ? [.2, .5 + .03 * step * go, .21]
-                  : sit > .5
-                    ? [.1 * j, .34, .2]
-                    : [.17 * j, .36, .07 + swing * j]
-  );
+  const hands =
+    tossHands(p) ||
+    [-1, 1].map(j =>
+      hammer && j > 0
+        ? [.17, .52 + .2 * Math.max(Math.sin(t * 6.3 + p.i), -.3), .24]
+        : hammer
+          ? [-.12, .42, .26]
+          : p.wave > .05 && j > 0
+            ? [.25, lerp(.4, .95, p.wave), .08 + .1 * Math.sin(t * 9) * p.wave]
+            : flute
+              ? [j > 0 ? .19 : .07, .7, .2]
+              : pot
+                ? [.1 * j, .5, .24]
+                : log
+                  ? [.13 * j, .48, .22]
+                  : lamp && j > 0
+                    ? [.2, .5 + .03 * step * go, .21]
+                    : sit > .5
+                      ? [.1 * j, .34, .2]
+                      : [.17 * j, .36, .07 + swing * j]
+    );
   hands.forEach(([x, y, z], k) => {
     const j = k ? 1 : -1;
     P(at(.115 * j, .6, 0), .055, at(x, y, z), near ? .07 : .06, robe);
@@ -31268,7 +31291,7 @@ function layTown() {
     }
   });
   T.folk.forEach(p => {
-    if (p.off || p.in > .97) return;
+    if (p.off || p.in > .97 || p.apart) return;
     const m = away(p.d);
     comesUp = whole(m, p.i);
     if (m > .7 && (m < 6 || seen(p.d, 2))) layPerson(p, m);
@@ -31358,6 +31381,7 @@ function blows(hz, secs, vol, t, to) {
 }
 // a word or two in no language: a few short notes of the world's key, in the voice of whoever says it
 function murmur(p, vol) {
+  if (town.camp) return; // (what they say there is typed)
   const [to, far] = fromThere(p.d), n = 2 + Math.floor(3 * Math.random()), five = [0, 3, 5, 7, 10],
     root = 110 * 2 ** (planet.key / 12) * (p.kid ? 4 : p.bold > .5 ? 2 : 2.997);
   let t = ac.currentTime + .03, k = Math.floor(5 * p.bold);
@@ -31450,6 +31474,2052 @@ function townSounds(E, far) {
     T.talked = t + 1.6 + 7 * Math.random();
     if (says) murmur(says, MURMUR);
   }
+}
+
+// ---- somebody at the light
+//
+// At three of the five lights of a world people are camped, and theirs is all but out. They need something: a child wants to be raced down the hill
+// (`race`), a herder has lost an animal (`lost`), a fire has to be kept through a night (`watch`). When it is done all of them run to the signal with
+// their lanterns up, and it burns, and is read as any other is (reads()). The other two lights stay alone, and it is under one of those that
+// the giant sleeps. None of it is explained: they point, and look, and wave to where it is; and whoever does not stop to listen may do it all the same.
+//
+// A camp is a small village of its own (`town`): the nearest one is the one that lives, by the same rules as the people on the hill. What they say
+// stands in TALES, by the kind of the world: the three camps of a world tell one story, each a third of it, and each is wrong about the others.
+//
+// i: which of the three it is; b: its light; T: its village; slot: which third of the story is theirs; need: what they need; how: where it stands:
+// '' nobody has come by, 'comes' (one of them is on the way to him), 'asks', 'waits' (it is his turn), then whatever goes with the need, 'lights' (they run
+// to the signal), 'cheers', 'lit'; since: since when; one, kid: who asks, and the child; told: which lines have been said, a bit each; glow: how
+// far the light has come up again
+const camps = [];
+const CAMP = {
+  far: [23, 28, 33, 19, 38],   // how far from its light the fire is, m
+  room: 9.5,                   // how far round the fire the ground is theirs, m
+  sees: 27,                    // from how near they see him coming, m
+  leaves: 240,                 // how far off he is when they give him up, m
+  low: .06,                    // how much their light burns before
+  rings: 2.9                   // how far from it they stand as it catches, m
+};
+const TALES = {
+  green: {
+    race: {
+      asks: [
+        ['kid', "nobody's faster than me. ask anyone here."],
+        ['kid', "down to the big flags. that's now!"]
+      ],
+      again: [['kid', 'again? i had cake in one hand.']],
+      won: [['kid', "your legs are longer. that's all that is."]],
+      tells: [
+        ['any', "we're the early ones. the others are always late."],
+        ['any', "cake's under the cloth. it's been there since monday."],
+        ['kid', "don't ask me about the ring."]
+      ],
+      after: [['kid', 'it was in my shoe. the ring. all week.']],
+      hill: [['kid', "it went on the wrong finger. nobody's noticed."]],
+      later: [['kid', "they've had a row already. about soup."]],
+      calm: [
+        ['kid', "my cousin's slow. i'm the quick one."],
+        ['kid', "don't tell my cousin i'm good at this."]
+      ]
+    },
+    lost: {
+      asks: [
+        ['one', 'there were three when i sat down.'],
+        ['one', "don't run at her. she's had a morning."]
+      ],
+      tells: [
+        ['one', "she's the present. she's got a ribbon on."],
+        ['any', "they said tuesday. it's been two tuesdays."],
+        ['one', "i expect they've cut the cake without us."]
+      ],
+      after: [['one', "she's eaten the ribbon."]],
+      hill: [['one', "she's had the flowers as well."]],
+      later: [['one', "she sleeps on the bride's side now."]]
+    },
+    watch: {
+      asks: [
+        ['one', "sit down. it's not you it's after."],
+        ['one', 'it wants the fire. throw it something.']
+      ],
+      dark: [['one', "nobody move. i'm standing on a hat."]],
+      won: [['any', "did it have a face? i didn't see a face."]],
+      tells: [
+        ['any', "that's the bride's hut. she's not to be woken."],
+        ['one', 'nine stools. i count nine every time.'],
+        ['any', "the groom's with one of the others. i hope."]
+      ],
+      after: [['one', 'the groom was here. under the coats. since sunday.']],
+      hill: [['one', "there's a stool left over. sit, go on."]],
+      later: [['one', 'still on the cake. take some. take a lot.']]
+    }
+  },
+  sea: {
+    race: {
+      asks: [
+        ['kid', "bet i'm down there before you."],
+        ['kid', "you're looking at the wrong flag. bye!"]
+      ],
+      again: [['kid', 'again? you run like my dad.']],
+      won: [['kid', 'that was the wind. you had the wind.']],
+      tells: [
+        ['any', 'it got up on a thursday. houses and all.'],
+        ['any', "the others say it sank. islands don't sink."],
+        ['any', "i'd just scrubbed the step, too."]
+      ],
+      after: [['kid', 'it had knees. i told them. nobody listens.']],
+      hill: [['kid', 'knees! look! those are its knees!']],
+      later: [['kid', 'it snores. right under our kitchen.']],
+      calm: [
+        ['kid', "my brother thinks he's fast. he fell in."],
+        ['kid', "i've got sea legs. they're quicker."]
+      ]
+    },
+    lost: {
+      asks: [
+        ['one', 'two. i got three off the boat.'],
+        ['one', "she can't swim. she thinks she can."]
+      ],
+      tells: [
+        ['one', "that's my front door key, that is."],
+        ['any', "there was soup on. it'll have boiled dry."],
+        ['one', 'the other lot left theirs open. well, then.']
+      ],
+      after: [['one', 'she had the spare key. in her cheek.']],
+      hill: [['one', 'it still fits. look at that. it fits.']],
+      later: [['one', "key's under the mat. we've got a mat again."]]
+    },
+    watch: {
+      asks: [
+        ['one', "mind the nets. sit there, that's dry."],
+        ['one', 'when it comes, aim low. it ducks.']
+      ],
+      dark: [['one', 'that was the good oil.']],
+      won: [['any', 'it trod on the rake. i heard it.']],
+      tells: [
+        ['any', 'i had twelve plates. blue, with a rim.'],
+        ['one', "we rowed round twice. there's just a hole."],
+        ['any', "keys? we never locked. who'd take a house?"]
+      ],
+      after: [['one', 'if it comes back i want a word.']],
+      hill: [['one', 'two plates. two! out of twelve!']],
+      later: [['one', 'we eat in turns. on account of the plates.']]
+    }
+  },
+  ice: {
+    race: {
+      asks: [
+        ['kid', 'post goes downhill. so do i.'], ['kid', 'last one down carries the bag!']
+      ],
+      again: [['kid', "again? it's a heavy bag, you know."]],
+      won: [['kid', 'give me the bag, then. give it.']],
+      tells: [
+        ['any', "one letter left. it's older than my mum."],
+        ['any', "'the house with the green door.' that's all."],
+        ['kid', "i've asked everyone. theirs is brown."]
+      ],
+      after: [['kid', "if you scratch the brown it's green. i scratched it."]],
+      hill: [['kid', 'thirty years, and it weighed nothing.']],
+      later: [['kid', "we've two letters now. it's chaos."]],
+      calm: [
+        ['kid', 'she does the parcels. i do express.'], ['kid', 'i do the small letters. small and fast.']
+      ]
+    },
+    lost: {
+      asks: [
+        ['one', "she carries the bag. here's the bag."],
+        ['one', 'go slow. a customer shouted at her.']
+      ],
+      tells: [
+        ['one', 'i wrote a letter once. nothing came back.'], ['any', 'he looks in that box every morning. every one.'],
+        ['one', "she'll have read it out to her sisters."]
+      ],
+      after: [['one', 'i never knew the street. i knew the door.']],
+      hill: [['one', "she's read it. now she's reading it again."]],
+      later: [['one', "i'm asked to tea. thursday. what do i wear?"]]
+    },
+    watch: {
+      asks: [
+        ['one', "get in, you're letting the cold at it."],
+        ['one', "it puts fires out. it's done four."]
+      ],
+      dark: [['one', 'it does that. here, hold my glove.']],
+      won: [['any', "it won't call again. no manners."]],
+      tells: [
+        ['one', 'the post never stops here. not once.'], ['one', 'i painted that door the year he moved.'],
+        ['any', 'brown hides the dirt, she says.']
+      ],
+      after: [['one', 'green, before. why, who wants to know?']],
+      hill: [['one', "his spelling's terrible."]],
+      later: [['one', 'i wrote back. it goes monday.']]
+    }
+  },
+  desert: {
+    race: {
+      asks: [
+        ['kid', "you can't run on sand. watch, like this."],
+        ['kid', "flags at the bottom. i've started!"]
+      ],
+      again: [['kid', 'again? take your shoes off this time.']],
+      won: [['kid', 'i had sand in my eye. both eyes.']],
+      tells: [
+        ['any', 'eleven metres, and dry as toast.'],
+        ['any', "we don't talk to those two. they moved the stone."],
+        ['any', "flat one. about so big. grandad's grandad saw it."]
+      ],
+      after: [['kid', "i sit on that one for lunch. it's always cold."]],
+      hill: [['kid', "i'm allowed in up to here. here!"]],
+      later: [['kid', "there's a frog. it's mine."]],
+      calm: [
+        ['kid', 'my sister ran against you? she cheats.'], ['kid', 'i dig all day. my legs are bored.']
+      ]
+    },
+    lost: {
+      asks: [
+        ['one', "she's cross with me, so she's left."],
+        ['one', 'third one. bites hats. not people.']
+      ],
+      tells: [
+        ['one', 'my father dug this one. i do tuesdays.'], ['any', 'they moved it because they wanted a doorstep.'],
+        ['one', "you've been? have they still got our ladder?"]
+      ],
+      after: [['one', "she's licking our doorstep. it's wet. why's it wet?"]],
+      hill: [['one', 'they did have our ladder. all this time.']],
+      later: [['one', "we talk now. it's mostly the ladder."]]
+    },
+    watch: {
+      asks: [
+        ['one', "sit. not on that, that's the table."],
+        ['one', 'it comes at the fire from the well side.']
+      ],
+      dark: [['one', "don't step back. there's a hole there."]],
+      won: [['any', 'it fell in the well. then it fell in again.']],
+      tells: [
+        ['any', 'fourteen metres. we found a boot.'], ['any', 'my uncle says he never touched the stone.'],
+        ['one', 'he went red when he said it.']
+      ],
+      after: [['one', "funny. the table's damp underneath."]],
+      hill: [['one', 'fourteen metres! i could have moved the table!']],
+      later: [['one', 'my uncle wants his table back.']]
+    }
+  },
+  jungle: {
+    race: {
+      asks: [
+        ['kid', "you're not on her list. good. run!"],
+        ['kid', "down to the flags. she can't count there."]
+      ],
+      again: [['kid', "again? i'll count to three. three!"]],
+      won: [['kid', "that's not fair. you had help."]],
+      tells: [
+        ['any', "she's been with the list. fourteen again."],
+        ['any', "we're thirteen, the three camps. i used beans."],
+        ['any', "it'll be somebody's cousin. it always is."]
+      ],
+      after: [['kid', 'who was that running behind me? not you.']],
+      hill: [['kid', 'her pencil broke. all of them broke.']],
+      later: [['kid', "there's a bowl left over. we leave it out."]],
+      calm: [
+        ['kid', "she's counted me. go before she comes back."],
+        ['kid', "nobody's looking. now's good."]
+      ]
+    },
+    lost: {
+      asks: [
+        ['one', "two. and don't say three, she's been."],
+        ['one', "the third one won't come in. since sunday."]
+      ],
+      tells: [
+        ['any', "i don't do people. i count these."],
+        ['any', "ask at the big fire. they've got visitors."],
+        ['one', 'somebody feeds them at night. i thought it was him.']
+      ],
+      after: [['one', "she won't go past that hut. you try."]],
+      hill: [['one', 'they all came in by themselves. in a row.']],
+      later: [['one', 'somebody shut the gate for me. say thanks.']]
+    },
+    watch: {
+      asks: [
+        ['one', "fourteen. sit there, you're fifteen."],
+        ['one', 'backs to the fire, everyone. everyone.']
+      ],
+      dark: [['one', 'say your names. one at a time.']],
+      won: [['any', "i hit it. with my shoe. where's my shoe?"]],
+      tells: [
+        ['one', 'one over. every evening, one over.'], ['one', 'they all say good evening when i count them.'],
+        ['any', 'count us in the morning, i tell her.']
+      ],
+      after: [['one', 'thirteen. write that down. thirteen.']],
+      hill: [['one', "i've laid for thirteen. who's moved the cups?"]],
+      later: [['one', "fourteen. i've decided that's right."]]
+    }
+  },
+  lava: {
+    race: {
+      asks: [
+        ['kid', "dough has to rest. i don't."],
+        ['kid', 'flags at the bottom. go, go!']
+      ],
+      again: [['kid', "again? dough's still resting."]],
+      won: [['kid', "i'm full of jam. it slows you down."]],
+      tells: [
+        ['any', 'four weeks we walked, for this stone.'], ['any', 'flat again today. we had it with jam.'],
+        ['any', 'the other two use the wrong flour.']
+      ],
+      after: [['kid', "wednesday's loaf is the step. mind it."]],
+      hill: [['kid', 'i had the end bit. both ends.']],
+      later: [['kid', "today's was flat. i like it flat."]],
+      calm: [
+        ['kid', "my brother eats while he runs. i don't."],
+        ['kid', "last one's on ash duty."]
+      ]
+    },
+    lost: {
+      asks: [
+        ['one', 'she carries the flour. no her, no flour.'],
+        ['one', "she'll be somewhere warm, with a face on."]
+      ],
+      tells: [
+        ['one', "it's not the flour. i bring good flour."],
+        ['any', 'they keep opening the oven to look.'], ['one', 'my sister says salt. my sister!']
+      ],
+      after: [['one', "bag's empty. somebody give her some water."]],
+      hill: [['one', 'it was the flour.']],
+      later: [['one', "my sister put salt in. we're not speaking."]]
+    },
+    watch: {
+      asks: [
+        ['one', "sit on the warm side. it's after our fire."],
+        ['one', "nobody say bread till it's gone."]
+      ],
+      dark: [['one', "sparks we've got. give me a minute."]],
+      won: [['any', "it ran off with tuesday's loaf. poor thing."]],
+      tells: [
+        ['any', 'number two hundred and six is in.'], ['any', 'the other two camps gave up, i heard.'],
+        ['one', 'hands off that lid till i say.']
+      ],
+      after: [['one', "we forgot it! it's brown. it's gone brown!"]],
+      hill: [['one', 'it was not the flour.']],
+      later: [['one', "two hundred and nine's in. nobody look."]]
+    }
+  },
+  moon: {
+    race: {
+      asks: [
+        ['kid', 'last one down does the washing up.'],
+        ['kid', "you'll float. i won't. see you!"]
+      ],
+      again: [['kid', "again? there's a lot of washing up."]],
+      won: [['kid', "i'm not doing the pans."]],
+      tells: [
+        ['any', "it's on at eight. she does it by lamp."],
+        ['any', "he's been stuck in that lift since march."],
+        ['any', "we write some of it now. don't say."]
+      ],
+      after: [['kid', "the bit with the dog's mine. was it good?"]],
+      hill: [['kid', 'my dog was in it! did you see?']],
+      later: [['kid', "she's doing one with you in. you fall over."]],
+      calm: [
+        ['kid', "i'm the one with the good boots."],
+        ['kid', "my boots are too big. doesn't matter."]
+      ]
+    },
+    lost: {
+      asks: [
+        ['one', "two here. she's the one with the dent."],
+        ['one', 'she saw the lamp blink and off she went.']
+      ],
+      tells: [
+        ['one', "he'll marry the dentist. you wait."],
+        ['any', "it's gone thin lately. so he posts her ideas."],
+        ['one', "the others think it's all hers. leave them."]
+      ],
+      after: [['one', "don't tell her who killed the captain."]],
+      hill: [['one', 'the dentist! i said the dentist!']],
+      later: [['one', "the new one's got a captain as well."]]
+    },
+    watch: {
+      asks: [
+        ['one', "shh. it's part nine hundred and two."],
+        ['one', 'it goes for the lamp. always at the good bit.']
+      ],
+      dark: [['one', 'where was i? somebody hold the page.']],
+      won: [['any', "that's going in. all of that's going in."]],
+      tells: [
+        ['one', 'i make it all up myself. every word.'],
+        ['one', "some mornings there's a page under the door."],
+        ['any', 'she thinks she writes them asleep.']
+      ],
+      after: [['one', "he's out of the lift. tonight he gets out."]],
+      hill: [['one', "that's it finished. what's on tomorrow?"]],
+      later: [['one', "part two. there's been a page already."]]
+    }
+  }
+};
+const TALE_OF = { temperate: 'green', ocean: 'sea', frozen: 'ice', arid: 'desert', overgrown: 'jungle', molten: 'lava', airless: 'moon' };
+const taleOf = C => TALES[TALE_OF[planet.K.label]][C.slot];
+// what each need is: begins(C) once somebody has asked; step(C, dt) a frame of it; where(C) which way they point; lays(C) what is seen of it; leaves(C) back to
+// how it was; and ready(C), a little at a time: what it takes
+const NEEDS = {};
+// What is kept of them, by seed: which third of the story each camp has, and which of its lines have been said
+const CAMPS = 'planet.txt/camps';
+let campsKept = {};
+function readsCamps() {
+  try {
+    const v = JSON.parse(localStorage.getItem(CAMPS) || '{}');
+    campsKept = v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+  } catch (e) { /* no storage, or nothing sensible in it */ }
+}
+function keepsCamps() {
+  readsCamps(); delete campsKept[planet.seed];
+  campsKept[planet.seed] = camps.map(C => `${C.slot[0]}${C.told.toString(36)}`).join('.');
+  for (const k of Object.keys(campsKept).slice(0, -80)) delete campsKept[k];
+  try { localStorage.setItem(CAMPS, JSON.stringify(campsKept)); } catch (e) { /* not kept, then */ }
+}
+// the camp whose ground d is on, or no more than m metres from it
+const campBy = (d, m = 0) => camps.find(C => dot(C.T.at, d) > .9 && gapTo(C.T.at, d) < CAMP.room + m);
+// what of theirs stands at d, no further off than so many metres (housed())
+const campHouses = (d, more) => {
+  const C = campBy(d, 4);
+  return !!C && C.T !== town && C.T.solid.some(q => gapTo(q[0], d) < q[1] + more);
+};
+
+// Where one can be by the light b: the levelest open ground in the ring round it. A tree or two may have to go
+function siteBy(b) {
+  const p = planet, firs = p.trees.map(t => norm(t.pos)).filter(d => gapTo(d, b.dir) < 60),
+    gems = p.spikes.map(t => norm(t.pos)).filter(d => gapTo(d, b.dir) < 60), [e] = levelAt(b.dir);
+  let best = null;
+  for (const [k, far] of CAMP.far.entries())
+    for (let a = 0; a < 18; a++) {
+      const d = outFrom(b.dir, veer(e, b.dir, a * .349 + k * .17), far), h = heightAt(d), [x] = levelAt(d);
+      if (deep(d) || (p.sea && h < 1.6) || (p.hill && gapTo(d, p.hill) < 75) || (best && k > best.k + 1)) continue;
+      let bad = 0, most = 0;
+      for (const m of [2.5, 5, 7.5, 9.5])
+        for (let i = 0; i < 9 && bad < 1; i++) {
+          const q = outFrom(d, veer(x, d, i * .698 + m), m), z = heightAt(q), M = matAt(q);
+          if (M === LAVA || M === CRYSTAL || M === SPIRE || deep(q) || (p.sea && z < .9)) bad = 1;
+          most = Math.max(most, (Math.abs(z - h) / (m + 1.5)) * (m < 8 ? 1 : .8));
+        }
+      const wood = firs.filter(q => gapTo(q, d) < CAMP.room + 1).length;
+      if (bad || most > .42 || wood > 9 || gems.some(q => gapTo(q, d) < CAMP.room + 1) || keptBy(d, 13) || leftBy(d, 15).length) continue;
+      if (p.finds.some(f => gapTo(norm(f.pos), d) < 19) || (p.streams || []).some(S => S.at.some(q => gapTo(q.d, d) < q.half + 11))) continue;
+      const cost = 4 * most + .13 * wood + .16 * k;
+      if (!best || cost < best.cost) best = { cost, d, k };
+    }
+  return best;
+}
+// (newPlanet()) Which of the lights have one, and its ground made ready. its: the light the giant of this world has, which has none
+function* pitchCamps(seed, its) {
+  const p = planet, r = mulberry(hashStr(seed + ' camps')), cut = new Map(), all = [];
+  if (p.quiet || p.words || p.beacons.length < 3) return;
+  for (const b of p.beacons) {
+    all.push(b === its ? null : siteBy(b));
+    yield;
+  }
+  // (the two that stay alone lie as far from each other as may be: whoever goes from one light to the next does not begin with both)
+  const alone = all.flatMap((s, i) => (s ? [] : [i])), left = all.flatMap((s, i) => (s ? [i] : []));
+  while (alone.length < 2 && left.length > 1) {
+    const from = alone.length ? p.beacons[alone[0]].dir : null, worth = i => (from ? -dot(p.beacons[i].dir, from) : 0) + .5 * r(),
+      next = left.map(i => [worth(i), i]).sort((a, b) => b[0] - a[0])[0][1];
+    alone.push(next); left.splice(left.indexOf(next), 1);
+  }
+  const slots = ['race', 'lost', 'watch'].map(s => [r(), s]).sort((a, b) => a[0] - b[0]).map(s => s[1]);
+  readsCamps();
+  const was = typeof campsKept[seed] === 'string' ? campsKept[seed].split('.') : [];
+  for (const [i, k] of left.slice(0, 3).entries()) {
+    const b = p.beacons[k], own = mulberry(hashStr(`${seed} camp ${k}`));
+    camps.push({ i, b, k, slot: slots[i], need: '', how: '', since: -9, told: 0, tries: 0, glow: 0, one: null, kid: null, T: pitched(b, all[k].d, own, cut) });
+    yield;
+  }
+  if (was.length === camps.length && new Set(was.map(w => w[0])).size === was.length)
+    camps.forEach((C, i) => {
+      C.slot = { r: 'race', l: 'lost', w: 'watch' }[was[i][0]] || C.slot; C.told = parseInt(was[i].slice(1), 36) || 0;
+    });
+  if (cut.size) relief(cut);
+}
+// (once it is known which of them are read) theirs burn low, but for those that burn again already
+function campsLow() { for (const C of camps) if (C.b.got) { C.how = 'lit'; C.glow = 1; } else C.b.low = CAMP.low; }
+// no camps on this world after all; or, C: this one has gone
+function strikesCamps(C = null) {
+  for (const q of C ? [C] : camps) delete q.b.low;
+  if (C) camps.splice(camps.indexOf(C), 1);
+  else camps.length = 0;
+  town = hillTown;
+}
+// The village of one of them: the fire at d, two or three huts on the far side of it from the light, and all of that level
+function pitched(b, d, r, cut) {
+  const p = planet, kind = p.K.label, P = FOLK[kind], ink = hex(P.way).map(v => v * 255), [e, g] = levelAt(d);
+  const T = {
+    of: p,
+    at: d,
+    e,
+    g,
+    kind,
+    r,
+    hours: 30,
+    folk: [],
+    huts: [],
+    solid: [],
+    posts: [],
+    cloths: [],
+    wood: null,
+    mast: null,
+    worn: null,
+    grid: null,
+    mid: null,
+    yard: {},
+    comes: null,
+    lit: 1,
+    hearth: 1,
+    trust: 1,
+    away: true,
+    bell: null,
+    flute: null,
+    pools: 0,
+    puffs: 0,
+    looked: 0,
+    kindled: 0,
+    wisps: [],
+    halos: [],
+    pooled: 0,
+    lamps: hillTown.lamps,
+    air: hillTown.air,
+    fire: { x: 0, y: 0, a: 0, d },
+    places: [{ x: 0, y: 0, what: 'fire' }],
+    work: null,
+    things: {}
+  };
+  const flat = q => {
+      const k = p.R / Math.max(dot(q, d), .2);
+      return [dot(q, e) * k, dot(q, g) * k];
+    },
+    at = (x, y) => outFrom(d, add(mul(e, x), mul(g, y)), 1);
+  p.trees = p.trees.filter(t => {
+    if (gapTo(norm(t.pos), d) > CAMP.room + 1.2) return true;
+    fell(t, cut);
+    return false;
+  });
+  // the ground made level, and trodden: h how high, m how far it is quite level, over: how far beyond that it runs out
+  const level = (q, m, over, h, much, spare = []) =>
+    texelsNear(q, m + over, (f, k, o) => {
+      let so = smooth(m + over, m, gapTo(o, q));
+      const own = so;
+      for (const s of spare) so = Math.min(so, smooth(s.wide + .6, s.wide + 2, gapTo(o, s.d)));
+      p.height[f][k] = lerp(p.height[f][k], h, so);
+      if (own * much > .3) {
+        p.mat[f][k] = P.on;
+        for (let c = 0; c < 3; c++) p.albedo[f][k * 4 + c] = lerp(p.albedo[f][k * 4 + c], ink[c], own * much);
+      }
+      cut.set(f * SIDE * SIDE + k, null);
+    });
+  level(d, 3, 2.6, heightAt(d) + .04, .85);
+  const [lx, ly] = flat(b.dir), back = Math.atan2(-ly, -lx), n = 2 + (r() < .6 ? 1 : 0);
+  for (let i = 0; i < n; i++) {
+    const a = back + (i - (n - 1) / 2) * 1.05 + .16 * (r() - .5), m = 6.6 + .9 * r(), wide = 1.45 + .3 * r(), x = m * Math.cos(a),
+      y = m * Math.sin(a), q = at(x, y), h = heightAt(q) + .1, door = a + Math.PI + .5 * (r() - .5),
+      out = at(x + (wide + 1.1) * Math.cos(door), y + (wide + 1.1) * Math.sin(door));
+    level(q, wide + .5, 1.6, h, .5); level(out, .9, 1.2, lerp(h, heightAt(out), .3), .85, T.huts);
+    T.huts.push({
+      i,
+      d: q,
+      x,
+      y,
+      wide,
+      high: wide * 1.45,
+      lean: [(r() - .5) * .14, (r() - .5) * .14],
+      sort: .6 * r(),
+      a: door,
+      out,
+      f: null,
+      lit: 1,
+      glow: 0,
+      see: 0,
+      newest: false
+    });
+  }
+  for (const h of T.huts) {
+    h.f = toward(h.d, h.out); T.solid.push([h.d, h.wide + .1, h.high + 1.2]);
+  }
+  T.solid.push([d, .8, 0]);
+  // a line with washing on it, and what else they have with them, on either side of the huts
+  const side = (k, m) => {
+    const a = back + k * (n * .53 + .78);
+    return at(m * Math.cos(a), m * Math.sin(a));
+  };
+  T.line = { d: side(1, 6.4), f: null }; T.thing = { d: side(-1, 5.6), f: null };
+  for (const q of [T.line, T.thing]) q.f = toward(q.d, d);
+  T.solid.push([T.thing.d, 1.05, 1.6]);
+  return T;
+}
+// What it takes for them to live there, a little at a time as he comes nearer: the ground as they walk on it, the places they go to, and who they are
+function* livesThere(C) {
+  const T = C.T, p = planet, N = TOWN_N, high = new Float32Array(N * N), shut = new Uint8Array(N * N).fill(1), M = 41,
+    G = { high, shut, tight: new Uint8Array(N * N), cost: new Map() };
+  T.worn = new Uint8Array(N * N); T.grid = G;
+  for (let j = -M; j <= M; j++) {
+    for (let i = -M; i <= M; i++) {
+      const k = (j + (N >> 1)) * N + i + (N >> 1), d = there(i * TOWN_CELL, j * TOWN_CELL);
+      high[k] = heightAt(d); shut[k] = walkOn(d) ? 0 : 1;
+      if (gapTo(d, T.fire.d) < 3.4) T.worn[k] = 1;
+    }
+    if (j % 6 === 5) yield;
+  }
+  const shutRound = (d, m) => {
+    const [x, y] = flatly(d), c = Math.ceil(m / TOWN_CELL) + 1, i0 = Math.round(x / TOWN_CELL) + (N >> 1), j0 = Math.round(y / TOWN_CELL) + (N >> 1);
+    for (let j = j0 - c; j <= j0 + c; j++)
+      for (let i = i0 - c; i <= i0 + c; i++)
+        if (i >= 0 && j >= 0 && i < N && j < N) {
+          const k = j * N + i, [a, b] = cellPlace(k);
+          if (Math.hypot(a - x, b - y) < m) shut[k] = 1;
+        }
+  };
+  const about = d => dot(d, T.at) > .5 && gapTo(d, T.at) < 60;
+  for (const t of p.trees) if (about(norm(t.pos))) shutRound(norm(t.pos), t.r + .5);
+  for (const s of p.streams || []) for (const q of s.at) if (about(q.d)) shutRound(q.d, q.half + .5);
+  for (const o of leftBy(T.at, 60)) shutRound(o.d, 1.4);
+  for (const [d, m] of T.solid) {
+    const k = cellAt(...flatly(d)), c = Math.ceil(m / TOWN_CELL) + 1;
+    for (let j = -c; j <= c; j++) for (let i = -c; i <= c; i++) G.tight[k + j * N + i] = 1;
+    shutRound(d, m + .4);
+  }
+  yield;
+  const put = (what, d, more) => {
+    const [x, y] = flatly(d), k = openBy(cellAt(x, y));
+    if (k < 0) return -1;
+    const [a, b] = k === cellAt(x, y) ? [x, y] : cellPlace(k);
+    return T.places.push({ what, x: a, y: b, ...more }) - 1;
+  };
+  for (const h of T.huts) put('door', h.out, { hut: h });
+  T.toLight = put('light', C.b.dir);
+  for (const a of [.7, -.8]) put('look', outFrom(T.at, veer(toward(T.at, C.b.dir), T.at, a), 9));
+  // who they are: whoever asks, the child, and two to four more
+  const w = mulberry(hashStr(`${p.seed} camp folk ${C.k}`)), P = FOLK[T.kind], doors = T.places.filter(q => q.what === 'door'),
+    n = 4 + Math.floor(w() * 3);
+  for (let i = 0; i < n; i++)
+    T.folk.push(somebody(i, i === 2 || i === 5, Array.from({ length: 9 }, w), P, doors.length ? doors[i % doors.length] : null));
+  [C.one, , C.kid] = T.folk;
+  C.kid.tall = .8;
+  if (T.kind === 'overgrown' && C.how !== 'lit')
+    T.folk.push(Object.assign(somebody(n, false, Array.from({ length: 9 }, w), P, null), { odd: true, home: T.folk[0].home }));
+  for (const q of T.folk) {
+    q.d = T.fire.d; q.f = T.e;
+  }
+  T.dog = { d: there(1.9, -1.4), f: T.e, v: 0, ph: 0, to: null, until: 0, sit: 1 }; needsNow(C);
+  yield;
+  if (C.how !== 'lit') {
+    const N_ = NEEDS[C.need];
+    if (N_.ready) yield* N_.ready(C);
+  }
+  for (let i = 0; i < T.places.length; i++) yield* fieldTo(i, 130);
+  T.ready = true;
+}
+// what they need: what their third of the story says, but for a night with something in it where nights are to be calm. The first of them
+// that he comes to is never the one that takes a whole night
+function needsNow(C) {
+  if (C.slot === 'watch' && C.how === '' && camps.every(o => !o.b.got && !o.met)) {
+    const o = camps.find(o => o.slot === 'race' && !o.T.ready) || camps.find(o => o !== C && !o.T.ready);
+    if (o) [o.slot, C.slot] = [C.slot, o.slot];
+  }
+  C.need = NEEDS[C.slot] && (C.slot !== 'watch' || opts.wild) ? C.slot : 'race';
+}
+
+// ---- one frame of them
+//
+// (frame()) Which village it is that lives: the nearest, but for the evening somebody comes to the hill
+function campsNow(dt) {
+  spokenStep(dt);
+  let its = hillTown;
+  if (camps.length && !(hillTown.of && (hillTown.comes !== null || hillTown.work))) {
+    const here = norm(cam.pos);
+    let near = hillTown.of && hillTown.at && dot(hillTown.at, here) > 0 ? gapTo(hillTown.at, here) : 1e9;
+    for (const C of camps) {
+      const m = dot(C.T.at, here) > 0 ? gapTo(C.T.at, here) : 1e8;
+      if (m < near) {
+        near = m; its = C.T;
+      }
+    }
+    if (its !== hillTown && !its.ready && !its.work) {
+      const C = camps.find(C => C.T === its);
+      if (near < 700 && len(cam.pos) < planet.R + 520) {
+        its.camp = C; its.work = livesThere(C);
+      }
+    }
+  }
+  if (its !== town) {
+    town.away = true; town = its;
+  }
+}
+// (arrive()) somebody set down in the middle of one by a link: it is there at once
+function campAtOnce(d) {
+  campSent(d);
+  const C = campBy(d, 200);
+  if (!C || C.T.ready) return;
+  town = C.T; C.T.camp = C;
+  for (const w = livesThere(C); !w.next().done;);
+  C.T.work = null;
+}
+// (shareLink()) what goes into a link taken by a camp: which third of the story each of them has, which it is, and how far it has come; and out of it again
+function campLink() {
+  const C = town.camp;
+  if (
+    !C ||
+    mode !== 'walk' ||
+    C.b.got ||
+    !['asks', 'waits', 'runs', 'first', 'climbs', 'follows', 'stands', 'dark'].includes(C.how) ||
+    gapTo(C.T.at, me.dir) > 330
+  )
+    return '';
+  return `&camp=${camps.map(o => o.slot[0]).join('')}.${C.i}${C.found ? 'f' : ''}`;
+}
+function campSent(d) {
+  const m = /[?&#]camp=([rlw]{1,3})\.(\d)(f?)/.exec(location.search + location.hash), C = m && camps[+m[2]];
+  if (!C || m[1].length !== camps.length || C.b.got) return;
+  camps.forEach((o, i) => {
+    o.slot = { r: 'race', l: 'lost', w: 'watch' }[m[1][i]]; o.met = true;
+  });
+  C.T.camp = C; town = C.T;
+  if (!C.T.ready) for (const w = livesThere(C); !w.next().done; );
+  C.T.work = null; isHow(C, 'waits');
+  if (m[3] && C.her) {
+    C.found = true; isHow(C, 'follows');
+    const at = outFrom(d, levelAt(d)[0], 3.4);
+    Object.assign(C.her, { d: at, friend: true, petted: 1 });
+  }
+}
+const isHow = (C, how) => { C.how = how; C.since = time; };
+// (townStep()) before each of them goes his way
+function campStep(dt) {
+  const T = town, C = T.camp, t = time;
+  if (!C) return;
+  const foot = mode === 'walk' && !me.hang, far = gapTo(T.at, norm(cam.pos)), near = foot ? gapTo(T.at, me.dir) : 1e9, N = NEEDS[C.need];
+  if (C.since > t + 1) C.since = t; // (the clock was set back)
+  dogStep(T.dog, dt, near);
+  if (N.lives) N.lives(C, dt);
+  for (const p of T.folk) if (p.odd && !p.off) oddOne(p, dt);
+  if (C.how === 'lit') {
+    // (and there is the giant: nobody is surprised)
+    if (sleeper && sleeper.woke !== null && !sleeper.yours && !C.saw && t - sleeper.woke < 40) {
+      C.saw = true;
+      for (const p of T.folk) if (isOutside(p)) showsTo(p, sleeper.d, 5);
+    }
+    return;
+  }
+  const who = C.need === 'race' ? C.kid : C.one;
+  if (far > CAMP.leaves && !['', 'lights', 'cheers'].includes(C.how) && !(N.keeps && N.keeps(C))) return leavesIt(C);
+  if (C.how === '' && (near < CAMP.sees || (foot && gapTo(me.dir, C.b.dir) < 14))) {
+    isHow(C, 'comes'); C.met = true; turnRound(me.dir);
+  }
+  if (C.how === 'comes') {
+    const m = gapTo(who.d, me.dir);
+    if (near > 60) return leavesIt(C);
+    goesTo(who, outFrom(me.dir, toward(me.dir, who.d), 2.3), m > 9 ? 3.1 : 1.9);
+    if ((m < 3.4 || (m < 14 && t - C.since > 14)) && !who.apart) {
+      isHow(C, 'asks'); saysTo(who, asksOf(C));
+    }
+  } else if (C.how === 'asks') {
+    if (foot && gapTo(who.d, me.dir) > 4.5) goesTo(who, outFrom(me.dir, toward(me.dir, who.d), 2.6), 2);
+    else keepsStill(who, me.dir);
+    if (speech.who !== who || (!speech.todo.length && speech.whole && t - speech.whole > .5)) {
+      isHow(C, 'waits'); N.begins(C);
+    }
+  }
+  if (C.how === 'waits') pointsOut(C);
+  N.step(C, dt, near);
+  if (C.how === 'lights' || C.how === 'cheers') lightsIt(C, dt);
+}
+// he has gone away in the middle of it: it is as it was before he came
+function leavesIt(C) {
+  const N = NEEDS[C.need];
+  if (N.leaves) N.leaves(C);
+  isHow(C, ''); C.tries = 0;
+  for (const p of C.T.folk) { p.apart = false; p.goal = null; p.points = 0; }
+}
+const asksOf = C => {
+  const S = taleOf(C), race = TALES[TALE_OF[planet.K.label]].race;
+  return C.need === C.slot ? S.asks.map(l => l[1]) : [race.calm[C.slot === 'lost' && race.calm.length > 1 ? 1 : 0][1], race.asks[1][1]];
+};
+// one of them goes to d, by the way there from the place it is at (runsTo(), but round what stands there)
+function goesTo(p, to, pace, place = 0, pose = 'stand') {
+  const g = p.goal, d = place ? to : pastFire(p, to), m = gapTo(p.d, d);
+  p.plays = time; p.looks = null;
+  if (g && g.camp && g.place === place) {
+    Object.assign(g, { d, pose: d === to ? pose : 'stand', pace: d === to ? Math.min(pace, .5 + 2.2 * m) : pace, secs: .5 });
+    if (g.there !== null && m > .5) g.there = null;
+    return;
+  }
+  p.goal = { camp: true, place, d, pose, f: toward(p.d, d), secs: .5, there: null, close: true, pace, plays: !place };
+}
+// where he has to go first if the fire or a hut is in his way there: past the side of the nearest of them that is nearer to his way
+function pastFire(p, to) {
+  const a = flatly(p.d), e = flatly(to), b = [e[0] - a[0], e[1] - a[1]], l = Math.hypot(...b);
+  let best = to, near = 1e9;
+  if (l > .5)
+    for (const [d, r] of town.solid) {
+      const [x, y] = flatly(d), ax = x - a[0], ay = y - a[1], k = (ax * b[0] + ay * b[1]) / l, off = (ax * b[1] - ay * b[0]) / l, room = r + .75;
+      if (k < .2 || k > l + r - .4 || Math.abs(off) > room || k > near || Math.hypot(e[0] - x, e[1] - y) < r + .5) continue;
+      // (off: how far to the right of his way its middle lies)
+      const side = off > 0 ? -1 : 1, m = room + .45;
+      near = k; best = there(x + (side * m * b[1]) / l, y - (side * m * b[0]) / l);
+    }
+  return best;
+}
+// one of them stands where he is and looks at d
+function keepsStill(p, d) {
+  p.plays = time;
+  if (p.goal && p.goal.camp && gapTo(p.goal.d, p.d) < .3) Object.assign(p.goal, { f: toward(p.d, d), there: time, secs: .5 });
+  else p.goal = { camp: true, place: 0, d: p.d, pose: 'stand', f: toward(p.d, d), secs: .5, there: time, close: true };
+}
+// The others show him where it is: every few seconds one of them looks there, and points, and then at him
+function pointsOut(C) {
+  const T = C.T, t = time, to = NEEDS[C.need].where(C);
+  if (!to || (t < (C.shows || 0) && C.shows < t + 20)) return;
+  C.shows = t + 2.6 + 2 * Math.random();
+  const free = T.folk.filter(p => isOutside(p) && !p.apart && gapTo(p.d, me.dir) < 34 && !(p.goal && p.goal.camp)),
+    p = free[Math.floor(Math.random() * free.length)];
+  if (p) showsTo(p, to, 2.4);
+}
+function showsTo(p, d, secs) { p.points = time + secs; p.looks = { d, from: time - .01, to: time + secs }; p.waves = 0; }
+// (tossHands()) an arm out to where he points; and both hands up, with the lantern, as they run to the light
+function showsHands(p) {
+  if (p.points > time && p.points < time + 9) return [[-.15, .38, .1], [.2, .72 + .02 * Math.sin(time * 5), .36]];
+  if (p.torch > time) return [[-.2, .82 + .05 * Math.sin(time * 7 + p.i), .1], [.2, .9, .16]];
+  return null;
+}
+
+// It is done. All of them run to the signal, and when enough of them stand round it it catches; and then it is read
+function isDone(C) {
+  isHow(C, 'lights');
+  C.kid.apart = false;
+}
+function lightsIt(C, dt) {
+  const T = C.T, t = time, b = C.b, u = t - C.since, n = T.folk.length,
+    round = i => outFrom(b.dir, veer(levelAt(b.dir)[0], b.dir, (i * 6.283) / n + .4), CAMP.rings + .3 * (i & 1));
+  let there_ = 0;
+  for (const p of T.folk) {
+    if (p.apart) continue;
+    const d = round(p.i);
+    if (C.how === 'lights' || u < 3.4 + 2 * p.bold) {
+      if (u > .25 * p.i) goesTo(p, d, 4.6 - (p.kid ? 0 : .8) + .5 * p.bold, T.toLight > 0 ? T.toLight : 0);
+      p.torch = t + .5;
+    } else if (!(p.waves > t) && u < 7) p.waves = t + 2.5;
+    if (gapTo(p.d, b.dir) < 5) there_++;
+    // (somebody who has found no way there is there all the same, once nobody looks)
+    else if (u > 11 && (gapTo(p.d, me.dir) > 40 || u > 20)) p.d = d;
+  }
+  if (C.how === 'lights') {
+    if (there_ >= Math.min(3, n) || u > 24) C.glow += dt / 2.2;
+    b.low = lerp(CAMP.low, 1, smooth(0, 1, C.glow));
+    if (C.glow >= 1) {
+      delete b.low;
+      C.glow = 1; isHow(C, 'cheers');
+      if (!b.got) reads(b);
+      keepsCamps();
+      if (!STILL.matches) bursts(add(b.base, mul(b.dir, 2.2)), 26);
+    }
+  } else {
+    for (const p of T.folk) if (p.kid && u < 5 && !STILL.matches) p.h += .2 * Math.abs(Math.sin(t * 7 + p.i));
+    if (u > 5 && !C.saidSo) {
+      C.saidSo = true;
+      const [who] = taleOf(C).after[0], p = who === 'kid' ? C.kid : C.one;
+      if (C.need === C.slot || C.slot === 'watch')
+        if (mode === 'walk' && gapTo(p.d, me.dir) < 22) {
+          keepsStill(p, me.dir); tellsLine(C, p, 3);
+        }
+    }
+    if (u > 9) isHow(C, 'lit');
+  }
+}
+
+// ---- what they say
+//
+// It is typed, as the calls in the town in the fog are, large and quiet at the side of the picture, and nobody has a voice. who: who speaks; lines:
+// what has been said, as in `talk`; todo: what is still to be said; t: its own clock; whole: when the last line was there; drift: the letters as they blow away
+const speech = { who: null, lines: [], todo: [], t: 0, whole: 0, drift: [] };
+// (layWords()) whose words are set just now: those of the telephone, or theirs; and by which clock they blow away
+const saysNow = () => (planet.quiet ? talk : speech), blowsBy = () => (planet.quiet ? tale.t : speech.t);
+function saysTo(p, lines) {
+  hushes(); Object.assign(speech, { who: p, todo: lines.slice(), whole: 0 });
+  p.looks = { d: me.dir, from: time - .01, to: time + 3 };
+  says_();
+}
+function says_() {
+  const S = speech, text = S.todo.shift();
+  let t = S.t + .05;
+  const at = [...text].map(c => {
+    const here = t;
+    t += c === ',' || c === '.' || c === '?' || c === '!' ? TYPED.stop : TYPED.letter + TYPED.more * Math.random();
+    return here;
+  });
+  S.lines.push({ text, at, k: text, whole: 0, ticks: 0 }); S.whole = 0;
+}
+// what is there blows away
+function hushes() { const S = speech; for (const L of S.lines) blowsAway(L); S.lines = []; S.who = null; S.todo = []; }
+function hurriesThem() {
+  const S = speech, L = S.lines[S.lines.length - 1];
+  if (!L) return;
+  if (!S.whole) L.at = L.at.map(t => Math.min(t, S.t));
+  else if (S.todo.length) says_();
+  else hushes();
+}
+function spokenStep(dt) {
+  const S = speech, L = S.lines[S.lines.length - 1];
+  S.t += dt;
+  if (!L) return;
+  if (mode !== 'walk' || me.hang || !S.who || gapTo(S.who.d, me.dir) > 26) return hushes();
+  const n = L.at.filter(q => q <= S.t).length;
+  while (L.ticks < n) if (L.text[L.ticks++] !== ' ') lineHeard('letter');
+  if (!S.whole && n === L.text.length) S.whole = S.t;
+  if (S.whole && S.t - S.whole > (S.todo.length ? .8 : 2.2) + .02 * L.text.length) S.todo.length ? says_() : hushes();
+}
+// (press(), fDoes()) the one of them he stands before
+function someoneBefore() {
+  const T = town;
+  const known = !!T.camp || (camps.length > 0 && T === hillTown);
+  if (!known || !T.ready || mode !== 'walk' || me.mount || me.hang || me.slide || me.vr > .5) return null;
+  return (
+    T.folk
+      .filter(p => isOutside(p) && !p.apart && !p.odd && gapTo(p.d, me.dir) < 2.7 && dot(toward(me.dir, p.d), me.fwd) > .55)
+      .sort((a, b) => gapTo(a.d, me.dir) - gapTo(b.d, me.dir))[0] || null
+  );
+}
+function talksWith(p) {
+  if (!town.camp) return hillTalks(p);
+  const C = town.camp, S = taleOf(C), is = p === C.one ? 'one' : p === C.kid ? 'kid' : 'any', asker = C.need === 'race' ? C.kid : C.one,
+    lit = !!C.b.got, all = [...S.tells, ...(lit ? S.after : [])], left = all.map((l, k) => k).filter(k => !((C.told >> k) & 1)),
+    mine = left.find(k => all[k][0] === 'any' || all[k][0] === is);
+  me.seated = false;
+  if (!lit && p === asker && !C.asked && C.how !== 'waits') return saysTo(p, asksOf(C));
+  if (mine !== undefined) return tellsLine(C, p, mine);
+  // (what is left another of them has to tell: he looks over at that one)
+  if (left.length) return showsTo(p, (all[left[0]][0] === 'kid' ? C.kid : C.one).d, 2);
+  if (!lit && p === asker) return saysTo(p, asksOf(C).slice(-1));
+  if (!lit) return showsTo(p, NEEDS[C.need].where(C) || C.b.dir, 2.4);
+  if (S.after[0][0] === is) return tellsLine(C, p, 3);
+  p.waves = time + 2;
+}
+function tellsLine(C, p, k) { C.told |= 1 << k; saysTo(p, [[...taleOf(C).tells, ...taleOf(C).after][k][1]]); keepsCamps(); }
+
+// ---- the race
+//
+// Down the hill from beside the camp, between little flags, to the two tall ones at the foot of it. On foot, on his back, on an animal, through the air:
+// whoever is down first. The child is good, and falls once. If he loses it is back up before him and waits; and each time it is a little less quick.
+//
+// path: the way, a place to every metre or so: { d, h, s: metres from the start, v: how fast it goes there, slides }; long: how long it is; s: where
+// the child is on it
+const RACE = { least: 48, most: 190, falls: .43, lies: 2.1, gate: 6.5 };
+function* findsRace(C) {
+  const T = C.T, r = mulberry(hashStr(`${planet.seed} race ${C.k}`)), solid = strung.solid || stoodOn();
+  yield;
+  let best = null;
+  const near = startsAt(r, 260, 7, 9, d => solid(d) || gapTo(d, T.at) < 12 || gapTo(d, C.b.dir) < 7, [T.at, 44], null, 2.5);
+  yield;
+  for (const d of near) {
+    const w = waysDown(d, null, solid);
+    yield;
+    const falls = w && heightAt(w.way[0]) - Math.min(...w.way.map(heightAt)),
+      good = w ? Math.min(w.way.length * 8, 200) * .2 + 1.6 * Math.min(falls, 40) - .5 * gapTo(d, T.at) : 0;
+    if (w && w.way.length * 8 > RACE.least && (!best || good > best.good)) best = { good, way: w.way };
+  }
+  // (no hill there: then over the level ground, the straightest way that is open)
+  if (!best || best.good < 14)
+    for (let k = 0; k < 80; k++) {
+      if (k === 40 && best && best.way.length > 6) break;
+      // (on a small island there is no other way than through the shallows)
+      const wades = k > 39, a = (k % 20) * .314 + .1, from = outFrom(T.at, veer(T.e, T.at, a + (k % 40 > 19 ? .5 : 0)), wades ? 11 : 13),
+        way = [from];
+      const open = q =>
+        (!solid(q) || (wades && gapTo(q, T.at) > 10)) &&
+        !UPRIGHT.has(matAt(q)) &&
+        matAt(q) !== LAVA &&
+        slopeAt(q) < .8 &&
+        !(planet.sea && heightAt(q) < (wades ? -.55 : .4)) &&
+        gapTo(q, T.at) > (wades ? 10 : 12);
+      let w = toward(from, outFrom(T.at, veer(T.e, T.at, a), 30)), bends = .09 * (r() - .5);
+      if (!open(from)) continue;
+      // (along a shore it goes round with it)
+      for (let i = 0; i < 17; i++) {
+        const d = way[way.length - 1],
+          turn = [0, .3, -.3, .6, -.6, .9, -.9].find(x => {
+            const v = veer(w, d, bends + x), q = outFrom(d, v, 8);
+            return open(outFrom(d, v, 4)) && open(q) && way.every((o, j) => j > way.length - 3 || gapTo(o, q) > 14);
+          });
+        if (turn === undefined) break;
+        const q = outFrom(d, veer(w, d, bends + turn), 8);
+        w = toward(
+          q,
+          outFrom(
+            q,
+            sub(q, d).map(v => v * planet.R),
+            1
+          )
+        );
+        way.push(q);
+        if (turn) bends = Math.sign(turn) * .05;
+      }
+      const good = way.length * 1.35 + .5 * (heightAt(from) - heightAt(way[way.length - 1]));
+      if (way.length > 4 && (!best || good > best.good)) best = { good, way };
+      if (k % 5 === 4) yield;
+    }
+  if (!best) return;
+  // round its corners, and a place to every metre
+  let way = best.way.slice(0, Math.floor(RACE.most / 8));
+  for (let n = 0; n < 2; n++)
+    way = [way[0], ...way.slice(1).flatMap((q, i) => [norm(mix3(way[i], q, .25)), norm(mix3(way[i], q, .75))]), way[way.length - 1]];
+  const path = [];
+  let s = 0, v = 4;
+  for (let i = 1; i < way.length; i++) {
+    const m = gapTo(way[i - 1], way[i]), n = Math.max(1, Math.round(m));
+    for (let k = 0; k < n; k++) path.push({ d: norm(mix3(way[i - 1], way[i], k / n)), s: s + (m * k) / n });
+    s += m;
+  }
+  path.push({ d: way[way.length - 1], s });
+  path.forEach((q, i) => {
+    q.h = landAt(q.d); q.falls = i ? (path[i - 1].h - q.h) / Math.max(q.s - path[i - 1].s, .2) : 0;
+  });
+  path.forEach((q, i) => {
+    let down = 0;
+    for (let k = -4; k <= 4; k++) down += path[clamp(i + k, 0, path.length - 1)].falls / 9;
+    v += clamp(clamp(7 + 13 * down, 4.6, 12.5) - v, -.5, .22); q.v = v; q.slides = down > .24;
+  });
+  C.path = path; C.long = s; C.s = 0;
+  // the flags, on one side and the other
+  C.flags = [];
+  const beside_ = (q, x, i) => {
+    const a = path[Math.max(i - 1, 0)].d, b = path[Math.min(i + 1, path.length - 1)].d;
+    return outFrom(q.d, cross(toward(a, b), q.d), x);
+  };
+  for (let at = 0, k = 0; at < s - 6; at += 13, k++) {
+    const i = path.findIndex(q => q.s >= at);
+    for (const x of k ? [k & 1 ? 1.5 : -1.5] : [1.2, -1.2])
+      C.flags.push({ d: beside_(path[i], x, i), f: toward(path[i].d, path[Math.min(i + 3, path.length - 1)].d), k });
+  }
+  const end = path[path.length - 1], n = path.length - 1;
+  C.gate = [1.9, -1.9].map(x => beside_(end, x, n)); C.gateF = toward(path[n - 3].d, end.d);
+}
+const onPath = (C, s) => {
+  const P = C.path,
+    i = clamp(
+      P.findIndex(q => q.s > s),
+      1,
+      P.length - 1
+    ),
+    a = P[i - 1],
+    b = P[i],
+    k = clamp((s - a.s) / (b.s - a.s || 1), 0, 1);
+  return s >= C.long
+    ? { d: P[P.length - 1].d, f: toward(P[P.length - 2].d, b.d), v: b.v, slides: false }
+    : { d: norm(mix3(a.d, b.d, k)), f: toward(a.d, b.d), v: b.v, slides: b.slides };
+};
+// how far down it he is, m, and how far off to the side
+function downIt(C) {
+  let best = null, off = 1e9;
+  for (const q of C.path) { const m = gapTo(q.d, me.dir); if (m < off) { off = m; best = q; } }
+  return [best.s, off];
+}
+// the child on its way, s metres down it
+function alongPath(C, s, v, dt, back = false) {
+  const p = C.kid, q = onPath(C, s), slides = q.slides && !back && v > 5;
+  p.apart = true; p.d = q.d; p.f = veer(q.f, q.d, back ? Math.PI : 0); p.h = landAt(q.d); p.v = Math.min(v, 6); p.goal = null; p.in = 0; p.pose = 'stand';
+  p.sit += ((slides ? .8 : 0) - p.sit) * (1 - Math.exp(-dt * 7)); p.ph += slides ? 0 : (dt * v * 3.4) / p.tall; p.climb = slides ? -.1 : .1;
+}
+NEEDS.race = {
+  ready: findsRace,
+  where: C => (C.path ? C.path[Math.min(16, C.path.length - 1)].d : null),
+  begins() {},
+  keeps: C => !['waits', 'comes', 'asks'].includes(C.how) && C.path && gapTo(C.path[C.path.length - 1].d, norm(cam.pos)) < 160,
+  leaves(C) {
+    C.s = 0; C.enters = null; C.kid.sit = 0;
+  },
+  step(C, dt, near) {
+    const T = C.T, p = C.kid, t = time, u = t - C.since, foot = mode === 'walk' && !me.hang;
+    if (!C.path) {
+      if (C.how === 'waits') isDone(C);
+      return;
+    }
+    const from = C.path[0].d, end = C.path[C.path.length - 1].d,
+      says = (what, i = 0) => {
+        if (gapTo(p.d, me.dir) < 24) saysTo(p, [TALES[TALE_OF[planet.K.label]].race[what][i][1]]);
+      };
+    // (whoever has seen the flags and goes has begun it)
+    const [his, off] = foot && !['lights', 'cheers'].includes(C.how) && near < 260 ? downIt(C) : [0, 1e9];
+    if (['comes', 'asks', 'waits'].includes(C.how)) {
+      if (off > 6) C.enters = null;
+      else if (C.enters === null || C.enters === undefined || his < C.enters) C.enters = his;
+      const gone = off < 6 && his - C.enters > 9 && C.enters < C.long * .4;
+      if (C.how === 'waits') {
+        if (gapTo(p.d, from) > .7) goesTo(p, from, 4.4);
+        else keepsStill(p, me.dir);
+        if (u > 1 && gapTo(p.d, from) < 1.4 && !(p.waves > t) && Math.sin(t * .9) > .6) p.waves = t + 1.4;
+        // (stuck behind something: it is there once he looks away)
+        if (u > 12 && gapTo(p.d, from) > 3 && (gapTo(p.d, me.dir) > 25 || u > 25)) p.d = from;
+      }
+      if (gone || (C.how === 'waits' && gapTo(p.d, from) < 1.6 && gapTo(me.dir, from) < (C.tries ? 4.5 : 8))) {
+        if (gone && gapTo(p.d, from) > 26) p.d = from;
+        C.s = 0; C.lies = 0; C.fell = 0; C.lead = gapTo(p.d, from) > 1.6 ? p.d : null; isHow(C, 'runs');
+        if (foot)
+          for (const q of T.folk)
+            if (q !== p && isOutside(q)) {
+              q.waves = t + 2 + 2 * q.bold; q.looks = { d: from, from: t, to: t + 4 };
+            }
+      }
+      return;
+    }
+    if (C.how === 'runs') {
+      // (first to the start, if he has set off without it)
+      if (C.lead) {
+        const m = gapTo(C.lead, from);
+        C.lead = m > .5 ? outFrom(C.lead, toward(C.lead, from), Math.min(7.5 * dt, m)) : null; p.apart = true;
+        p.goal = null;
+        if (C.lead) {
+          p.d = C.lead; p.f = toward(p.d, from); p.h = heightAt(p.d); p.v = 5; p.ph += dt * 30;
+          return;
+        }
+      }
+      if (C.lies > 0) {
+        C.lies -= dt;
+        const k = smooth(0, .3, RACE.lies - C.lies) * smooth(0, .5, C.lies);
+        p.sit = k; p.climb = 2.4 * k; p.v = .72 * k; p.waves = C.lies < .5 ? t + .3 : 0; p.h = landAt(p.d);
+      } else {
+        const ahead = C.s - his, waits = C.tries ? smooth(14, 5, ahead) * (1 - (.3 * Math.min(C.tries, 3)) / 3) + .3 * smooth(5, 14, ahead) : 1,
+          v = onPath(C, C.s).v * clamp(waits, .3, 1);
+        C.s = Math.min(C.s + v * dt, C.long); alongPath(C, C.s, v, dt);
+        if (C.s > C.long * (RACE.falls + .4 * C.fell) && C.fell < (C.tries > 1 ? 2 : 1)) {
+          C.fell++; C.lies = RACE.lies;
+          if (!STILL.matches) bursts(mul(p.d, planet.R + p.h + .2), 5, mul(coatOf(p.d).slice(0, 3), 1.3));
+        }
+      }
+      const he = gapTo(me.dir, end) < RACE.gate;
+      if (he && C.s < C.long) return isHow(C, 'beaten');
+      if (C.s >= C.long) return isHow(C, 'first');
+      // (he has thought better of it)
+      if (off > 95 && u > 9) {
+        C.s = 0; p.apart = false; p.d = from; isHow(C, 'waits');
+      }
+    } else if (C.how === 'first') {
+      p.v = 0; p.sit = 0; p.climb = 0; p.f = toward(p.d, me.dir);
+      p.h = heightAt(p.d) + (STILL.matches ? 0 : .16 * Math.abs(Math.sin(t * 6)));
+      if (!C.asked && gapTo(me.dir, end) < 11) {
+        C.asked = t; says('again');
+      }
+      if ((C.asked && t - C.asked > 1.7) || u > 22) {
+        C.asked = 0; C.tries++; isHow(C, 'climbs');
+      }
+    } else if (C.how === 'climbs' || C.how === 'back') {
+      const v = C.how === 'back' ? 11.5 : 8;
+      C.s = Math.max(C.s - v * dt, 0); alongPath(C, C.s, v, dt, true);
+      if (C.s > 0) return;
+      p.apart = false; p.sit = 0; C.enters = null;
+      C.how === 'back' ? isDone(C) : isHow(C, 'waits');
+      // (the others are there by the time it is)
+    } else if (C.how === 'beaten') {
+      if (C.s < C.long - 2.2) {
+        C.lies = 0;
+        const v = onPath(C, C.s).v;
+        C.s += v * dt; alongPath(C, C.s, v, dt); C.sat = t;
+        return;
+      }
+      p.v = 0; p.climb = 0; p.h = heightAt(p.d); p.sit += (1 - p.sit) * (1 - Math.exp(-dt * 5)); p.look = null;
+      if (!C.asked && t - C.sat > .7) {
+        C.asked = t; says('won');
+      }
+      if (t - C.sat > 3.6) {
+        C.asked = 0; isHow(C, 'back');
+      }
+    }
+  },
+  lays: laysRace
+};
+// the flags, each with a small light on it, and the two tall ones with a string of cloths between them; and the child's kite
+function laysRace(C) {
+  const N = FOLK[C.T.kind], K = HOUSE_INK[C.T.kind], t = time, calm = STILL.matches ? 0 : 1, E = C.T.hour, dark = E ? E.dark : 0,
+    done = C.how === 'lit' ? .5 : 1, inks = N.robes;
+  if (!C.path) return;
+  const far = d => {
+    const v = sub(mul(d, planet.R + heightAt(d) + 1), cam.pos);
+    return dot(v, cam.fwd) < -3 ? 1e9 : len(v);
+  };
+  for (const q of C.flags) {
+    const m = far(q.d);
+    if (m > 190) continue;
+    comesUp = upAt(m, 190, .5);
+    const [at, P] = setAt(q.d, q.f), w = calm * Math.sin(t * 4.2 + q.k * 1.7);
+    P(at(0, -.1, 0), .025, at(.02, 1.25, 0), .02, K[2]);
+    P(at(.05, 1.1, 0), .12, at(.42, 1.06 + .05 * w, .1 * w), .05, ink(inks[q.k % 5]), CLOTH, mul(q.f, .86));
+    P(at(.02, 1.32, 0), .055, at(.02, 1.36, 0), .05, EMBER, LAVA, EVEN, (.35 + .6 * dark) * done, 0);
+    if (dark > .1 && m < 70 && C.T.pooled++ < 14) lightOn(q.d, heightAt(q.d), 2.4, .2 * dark);
+  }
+  const [a, b] = C.gate, m = far(a);
+  if (m < 260) {
+    comesUp = upAt(m, 260, .5);
+    const tops = [a, b].map((d, i) => {
+        const [at, P] = setAt(d, C.gateF), w = calm * Math.sin(t * 3.4 + i);
+        P(at(0, -.2, 0), .06, at(0, 3.5, 0), .045, K[2]);
+        P(at(0, 3.62, 0), .1, at(0, 3.68, 0), .09, EMBER, LAVA, EVEN, (.4 + .6 * dark) * done, 0);
+        P(at(.12, 3.05, 0), .3, at(.95, 2.95 + .1 * w, .25 * w), .12, ink(inks[i ? 1 : 3]), CLOTH, mul(C.gateF, .9));
+        return at(0, 2.9, 0);
+      }),
+      [, P] = setAt(a, C.gateF);
+    for (let i = 0; i <= 7; i++) {
+      const u = i / 7, sag = q => q * (1 - q) * 1.7, p = add(mix3(tops[0], tops[1], u), mul(a, -sag(u))),
+        n = add(mix3(tops[0], tops[1], Math.min(u + 1 / 7, 1)), mul(a, -sag(Math.min(u + 1 / 7, 1))));
+      if (i < 7) P(p, .014, n, .014, K[2]);
+      if (i && i < 7) P(p, .1, add(p, mul(a, -.27)), .02, ink(inks[i % 5]), CLOTH, mul(C.gateF, .85));
+    }
+  }
+  comesUp = 1;
+  if (C.kid && C.kid.in < .5) laysKite(C.kid, C, N);
+}
+// (H: whoever keeps where it was a moment ago)
+function laysKite(p, H, N) {
+  const t = time, inks = N.robes, calm = STILL.matches ? 0 : 1;
+  // (its kite is always a little behind it)
+  const base = mul(p.d, planet.R + p.h), up = p.d, hand = add(base, add(mul(up, .8), mul(p.f, .1))), low = H.lies > 0 && H.how === 'runs' ? .35 : 1,
+    want = add(
+      base,
+      add(mul(up, (2.7 + .25 * calm * Math.sin(t * 1.9)) * low), add(mul(p.f, -1.7), mul(cross(p.f, up), .35 * calm * Math.sin(t * 1.3))))
+    );
+  const K_ =
+    H.kite && len(sub(H.kite, want)) < 9
+      ? (H.kite = mix3(H.kite, want, 1 - Math.exp(-(H.flew === undefined ? 0 : clamp(t - H.flew, 0, .1)) * 6)))
+      : (H.kite = want);
+  H.flew = t;
+  const o = sub(K_, cam.pos), away = len(o);
+  if (away > 150 || dot(o, cam.fwd) < -2) return;
+  const [, P, r] = setAt(p.d, p.f), at = (x, y) => add(o, add(mul(r, x), add(mul(up, y * .8), mul(p.f, -y * .5)))),
+    face = norm(add(mul(p.f, .8), mul(up, .5)));
+  P(at(0, .34), .03, at(0, 0), .23, ink(inks[1]), CLOTH, mul(face, .93));
+  P(at(0, 0), .23, at(0, -.4), .03, ink(N.trim), CLOTH, mul(face, .93));
+  if (away < 60) {
+    P(sub(hand, cam.pos), .006, at(0, 0), .006, [.5, .48, .42]);
+    for (let i = 1; i < 5; i++)
+      P(
+        at(.1 * calm * Math.sin(t * 5 - i), -.4 - .17 * i),
+        .05,
+        at(.1 * calm * Math.sin(t * 5 - i - .5), -.47 - .17 * i),
+        .02,
+        ink(inks[i % 5]),
+        CLOTH
+      );
+  }
+}
+
+// ---- what stands about with them
+//
+// (lifeNow()) All of it that is not a village's: the washing, the dog, what the story of the world has them carry about; and whoever is off down the hill
+function layCamps() {
+  const T = town, C = T.camp;
+  if (!C || !T.ready || T.of !== planet) return;
+  const o = sub(mul(T.at, planet.R + heightAt(T.at)), cam.pos), far = len(o), t = time;
+  if (dot(T.at, cam.pos) < 0 || far > 700) return;
+  if (!T.lit3) T.lit3 = 1;
+  if (!T.mid) T.mid = mul(T.at, planet.R + heightAt(T.at));
+  if (NEEDS[C.need].lays) NEEDS[C.need].lays(C);
+  for (const p of T.folk)
+    if (p.apart) {
+      const v = sub(mul(p.d, planet.R + p.h), cam.pos), m = len(v);
+      if (m < 260 && (m < 6 || dot(v, cam.fwd) > -2)) layPerson(p, m);
+    }
+  if (far > 200 || (far > 25 && dot(o, cam.fwd) < -12)) return;
+  comesUp = upAt(far, 200, .5);
+  still(T.things, `${far < 45} ${T.lit3} ${stepped(comesUp, 20)}`, () => laysThings(T, far < 45));
+  laysLine(T, t, far < 60);
+  if (far < 110) laysDog(T.dog, far < 35);
+  comesUp = 1;
+}
+function laysLine(T, t, near) {
+  const N = FOLK[T.kind], K = HOUSE_INK[T.kind], [at, P] = setAt(T.line.d, T.line.f), calm = STILL.matches || !planet.atmo ? 0 : 1;
+  P(at(-1.7, -.2, 0), .045, at(-1.75, 1.75, 0), .035, K[2]); P(at(1.7, -.2, 0), .045, at(1.75, 1.75, 0), .035, K[2]);
+  P(at(-1.75, 1.7, 0), .012, at(0, 1.56, 0), .012, K[2]); P(at(0, 1.56, 0), .012, at(1.75, 1.7, 0), .012, K[2]);
+  for (let k = 0; k < (near ? 5 : 3); k++) {
+    const x = near ? -1.25 + k * .62 : -1.1 + k * 1.1, w = calm * (.5 * Math.sin(t * 1.7 + k * 1.1) + .3 * Math.sin(t * 3.1 + k)),
+      long = .5 + .24 * ((k * .618) % 1);
+    P(
+      at(x, 1.5, 0),
+      .2,
+      at(x, 1.5 - long, .16 * w),
+      .22,
+      ink(k & 1 ? N.trim : N.robes[(k * 2) % 5]),
+      CLOTH,
+      mul(norm(add(T.line.f, mul(T.line.d, .2 * w))), .92),
+      0,
+      209 + (k % 3)
+    );
+  }
+}
+// one thing to each kind of world: the wedding's table and its stools; blue plates, and a rack of keys; the letter box; the well; the list of the woman who
+// counts; the oven; the lamp they talk by
+function laysThings(T, near) {
+  const N = FOLK[T.kind], K = HOUSE_INK[T.kind], [at, P] = setAt(T.thing.d, T.thing.f), what = TALE_OF[T.kind], up = T.thing.d, f = T.thing.f,
+    wood = K[2], U = k => mul(up, k), Z = k => mul(f, k);
+  if (what === 'green') {
+    P(at(-.8, .62, 0), .42, at(.8, .62, 0), .42, [.75, .73, .68], CLOTH, U(.93));
+    for (const x of [-.95, .95]) P(at(x, 0, 0), .05, at(x, .6, 0), .05, wood);
+    P(at(.1, .68, 0), .24, at(.1, .86, 0), .21, [.8, .74, .62], CLOTH, U(.2));
+    P(at(.1, .9, 0), .16, at(.1, 1.03, 0), .13, [.85, .8, .72], CLOTH, U(.2));
+    P(at(.1, 1.12, 0), .035, at(.1, 1.16, 0), .03, ink(N.robes[0]));
+    for (const [x, z] of near
+      ? [
+          [-1, .8], [-.3, .95], [.45, .9], [1.1, .75], [-.9, -.85], [-.2, -.95], [.5, -.95], [1.45, -.1], [-1.5, 0]
+        ]
+      : [
+          [-.6, .9], [.7, .9]
+        ]) {
+      P(at(x, .34, z), .17, at(x, .36, z), .17, wood, SHIP, U(.8));
+      P(at(x, 0, z), .05, at(x, .3, z), .05, tinted(wood, .7));
+    }
+  } else if (what === 'sea') {
+    P(at(-.9, 0, 0), .05, at(-.9, 1.3, 0), .04, wood); P(at(.9, 0, 0), .05, at(.9, 1.3, 0), .04, wood);
+    P(at(-1, 1.2, 0), .045, at(1, 1.2, 0), .045, wood);
+    for (let k = 0; k < (near ? 6 : 3); k++) {
+      const x = -.7 + k * (near ? .28 : .7);
+      P(at(x, 1.1, 0), .05, at(x, 1.06, 0), .045, ink('#c9973a'), SHIP, Z(.6));
+      P(at(x, 1.02, 0), .016, at(x, .84, 0), .016, ink('#c9973a'));
+    }
+    P(at(-.3, .14, .5), .26, at(.3, .14, .5), .26, wood, SHIP, U(.5));
+    for (const y of [.36, .42]) P(at(0, y, .5), .2, at(0, y + .01, .5), .2, ink('#3f6fae'), CLOTH, U(.93));
+  } else if (what === 'ice') {
+    P(at(0, 0, 0), .06, at(0, .9, 0), .05, wood);
+    P(at(0, .95, 0), .27, at(0, 1.28, 0), .27, ink('#b5342a'), SHIP, Z(.3));
+    P(at(0, 1.3, 0), .3, at(0, 1.42, 0), .2, ink('#8a2620'), SHIP, U(.4));
+    if (near) P(at(-.12, 1.22, .27), .024, at(.12, 1.22, .27), .024, [.02, .02, .02]);
+    P(at(.85, .2, .1), .27, at(.95, .34, .1), .22, ink('#8a6a40'), CLOTH);
+    if (near) {
+      P(at(.8, .5, .12), .08, at(.92, .56, .16), .08, [.8, .78, .7], CLOTH, Z(.9));
+      P(at(1, .5, .1), .07, at(1.1, .54, .1), .07, [.8, .78, .7], CLOTH, Z(.9));
+    }
+  } else if (what === 'desert') {
+    for (let k = 0; k < (near ? 9 : 5); k++) {
+      const a = (k * 6.283) / (near ? 9 : 5);
+      P(
+        at(.78 * Math.cos(a), .1, .78 * Math.sin(a)),
+        .24,
+        at(.78 * Math.cos(a), .42, .78 * Math.sin(a)),
+        .2,
+        tinted(ink('#b98a5c'), .75 + .1 * (k % 3)),
+        ROCK
+      );
+    }
+    P(at(0, .38, 0), .62, at(0, .4, 0), .62, [.012, .01, .008], SHIP, U(.95));
+    for (const x of [-.95, .95]) P(at(x, 0, 0), .06, at(x * .8, 1.7, 0), .05, wood);
+    P(at(-.85, 1.66, 0), .05, at(.85, 1.66, 0), .05, wood); P(at(0, 1.62, 0), .012, at(0, .95, 0), .012, [.5, .42, .3]);
+    P(at(0, .92, 0), .13, at(0, .74, 0), .1, wood);
+    P(at(1.5, .12, .5), .42, at(1.6, .13, .5), .4, tinted(ink('#9a8f80'), .9), ROCK, U(.6));
+  } else if (what === 'jungle') {
+    for (const x of [-.55, .55]) P(at(x, 0, -.1), .04, at(x * .8, 1.5, 0), .035, wood);
+    P(at(-.35, 1.05, 0), .32, at(.35, 1.05, 0), .32, [.62, .56, .42], SHIP, Z(.93));
+    if (near)
+      for (let k = 0; k < 14; k++)
+        P(
+          at(-.5 + .075 * (k % 7) * 2 + .02 * (k % 3), 1.22 - .3 * Math.floor(k / 7), .04),
+          .012,
+          at(-.49 + .075 * (k % 7) * 2 + .02 * (k % 3), 1.06 - .3 * Math.floor(k / 7), .04),
+          .012,
+          k === 13 ? ink('#a8281c') : [.03, .025, .02]
+        );
+    for (let k = 0; k < (near ? 5 : 2); k++)
+      P(at(-.5 + .25 * k, .08, .5), .08, at(-.5 + .25 * k, .15, .5), .09, ink(N.robes[k % 5]), CLOTH, U(.3));
+  } else if (what === 'lava') {
+    P(at(0, .1, 0), .85, at(0, .5, -.05), .66, ink('#3a312c'), ROCK, U(.2));
+    P(at(.25, .8, -.3), .2, at(.28, 1.5, -.32), .14, ink('#332a26'), ROCK);
+    P(at(0, .38, .62), .27, at(0, .38, .68), .27, EMBER, LAVA, Z(.8), .6);
+    P(at(1.25, .4, .2), .3, at(1.25, .42, .2), .3, wood, SHIP, U(.9));
+    P(at(1.25, 0, .2), .07, at(1.25, .4, .2), .07, wood);
+    for (const [x, z] of [
+      [1.12, .12], [1.38, .2], [1.22, .36]
+    ])
+      P(at(x, .5, z), .1, at(x + .1, .5, z), .09, ink('#a8743a'), CLOTH, U(.5));
+  } else {
+    for (const a of [0, 2.1, 4.2]) P(at(.5 * Math.cos(a), 0, .5 * Math.sin(a)), .03, at(0, 1.25, 0), .03, wood);
+    P(at(0, 1.45, -.18), .22, at(0, 1.45, .12), .26, K[0], SHIP);
+    P(at(0, 1.45, .24), .21, at(0, 1.45, .26), .21, ink('#ffd9a0'), LAVA, Z(.8), .35);
+    for (const x of [-.9, -.3, .4, 1]) P(at(x, .2, 1.3), .16, at(x, .24, 1.3), .16, K[3], SHIP, U(.6));
+  }
+}
+// The dog. It sleeps by the fire, goes round to see who is there, and comes to look at him
+function dogStep(D, dt, near) {
+  const T = town, t = time;
+  if (!D) return;
+  const comes = near < 15 && !me.mount, m = comes ? gapTo(D.d, me.dir) : 0;
+  if (t > D.until || D.until > t + 40) {
+    D.until = t + 4 + 9 * Math.random();
+    const p = T.folk[Math.floor(Math.random() * T.folk.length)];
+    D.to = Math.random() < .4 || !p || p.apart || p.in > .1 ? spotBy(T.fire, 1.9 + .6 * Math.random(), Math.random() * 6.28) : outFrom(p.d, p.f, 1);
+    if (gapTo(D.to, T.at) > 14) D.to = T.dog.d;
+  }
+  const to = comes && Math.floor(t / 9) % 3 < 2 ? outFrom(me.dir, toward(me.dir, D.d), 1.25) : D.to, left = to ? gapTo(D.d, to) : 0,
+    goes = left > (D.v > .1 ? .25 : .9);
+  D.v += ((goes ? Math.min(1 + left * .6, 4) : 0) - D.v) * (1 - Math.exp(-dt * 5));
+  if (goes) {
+    const way = toward(D.d, to), w = [0, .6, -.6, 1.3, -1.3, 2].map(a => veer(way, D.d, a)).find(w => openAt(outFrom(D.d, w, .35)) || !openAt(D.d));
+    if (w) {
+      D.f = turnedTo({ d: D.d, f: D.f }, w, 7 * dt); D.d = outFrom(D.d, w, D.v * dt); D.ph += dt * D.v * 7;
+    }
+  } else if (comes && m < 4) D.f = turnedTo({ d: D.d, f: D.f }, toward(D.d, me.dir), 4 * dt);
+  D.f = toward(D.d, add(D.d, D.f)); D.sit += ((goes ? 0 : comes ? .55 : 1) - D.sit) * (1 - Math.exp(-dt * 3));
+  D.glad = comes && m < 4;
+}
+const DOGS = { temperate: '#8a5c34', ocean: '#cfae7c', frozen: '#5a4c40', arid: '#c98f55', overgrown: '#4a3c30', molten: '#a09484', airless: '#dcd6cc' };
+function laysDog(D, near) {
+  if (!D) return;
+  const N = FOLK[town.kind], [at, P] = setAt(D.d, D.f), s = 1 - .45 * D.sit, step = Math.sin(D.ph) * Math.min(D.v, 1), coat = ink(DOGS[town.kind]),
+    pale = ink(N.mask), low = .3 * s, back = .14 * D.sit;
+  const wag = (D.glad ? .16 * Math.sin(time * 15) : .04 * Math.sin(time * 2)) * (STILL.matches ? .2 : 1);
+  P(at(0, low + .04 - back, -.24), .115, at(0, low + .08, .16), .125, coat, CLOTH);
+  P(at(0, low + .2, .3), .1, at(0, low + .17, .4), .055, coat, CLOTH);
+  P(at(0, low + .08, -.33), .03, at(wag, low + .25, -.46), .018, pale, CLOTH);
+  if (!near) return;
+  P(at(0, low + .15, .4), .045, at(0, low + .14, .5), .032, pale, CLOTH);
+  P(at(0, low + .155, .525), .018, at(0, low + .155, .53), .018, [.01, .01, .01]);
+  for (const j of [-1, 1]) {
+    P(at(.07 * j, low + .27, .29), .03, at(.12 * j, low + .2, .27), .022, tinted(coat, .6), CLOTH);
+    P(at(.045 * j, low + .215, .385), .013, at(.045 * j, low + .22, .385), .013, [.01, .01, .012]);
+    P(at(.07 * j, low, .15), .035, at(.07 * j, .02, .17 + .1 * step * j), .028, coat, CLOTH);
+    P(at(.07 * j, low - back, -.2), .04, at(.07 * j, .02, -.17 - .1 * step * j + .12 * D.sit), .028, coat, CLOTH);
+  }
+  if (!planet.atmo) P(at(0, low + .2, .32), .19, at(0, low + .2, .34), .19, HOUSE_INK.airless[0], SHIP, mul(D.f, .93));
+}
+
+// (jobFor()) what those of a camp are at where it is not what those on the hill would be: whoever asks is up all night, by the fire
+function campJob(p, E) {
+  const C = town.camp;
+  if (E.when !== 2 || C.how === 'lit' || p !== C.one && p !== C.kid) return false;
+  p.what = 'watch'; p.holds = null;
+  goFor(p, 0, 2 + .3 * p.bold, p === C.one ? .4 : 2.2, 'sit', 20);
+  return true;
+}
+// (folkStep()) how much light there is on one who is off by itself
+function litNow(p, dt, E) {
+  if (time > p.see || p.see > time + 3) { p.see = time + .5; p.sun = sunOn(p.d, .8); }
+  p.lit += (p.sun - p.lit) * (1 - Math.exp(-dt * 3)); p.wave += ((p.waves > time ? 1 : 0) - p.wave) * (1 - Math.exp(-dt * 5)); p.eye = 0;
+  p.lamp += ((E.dark > .3 && !p.sit ? 1 : 0) - p.lamp) * (1 - Math.exp(-dt * 1.6));
+}
+// a light that is nearly out: it catches, and goes down again
+const flickers = i =>
+  .75 + (STILL.matches ? 0 : .3 * Math.sin(time * 2.3 + i) * Math.sin(time * 7.1 + 2 * i) + .5 * Math.max(Math.sin(time * .9 + i), 0) ** 12);
+
+// ---- the one that is lost
+//
+// Two animals by the fire where there ought to be three. The third is somewhere one has to work for, 150 to 300 m off: her tracks lead there from the camp,
+// now and then she calls, and the small lamp at her neck is seen from far. She is frightened: whoever comes running sees her step back; a hand held out, and
+// she comes along, or carries him. The herder puts his brow to hers. She is not his to keep, as long as she has not been brought home.
+//
+// her: the one that is lost; hers: where she stands; all: the three of them; tracks: where her feet have been; way: the way she is on round what is in her way
+const LOST = { near: 150, far: 300, home: 15, shies: 11, lamp: [1, .56, .2] };
+function* findsHer(C) {
+  const T = C.T, p = planet, R = p.R, r = mulberry(hashStr(`${p.seed} lost ${C.k}`)), all = [], [e] = levelAt(T.at),
+    eye = mul(T.at, R + heightAt(T.at) + EYE);
+  for (let i = 0; i < 240; i++) {
+    const m = LOST.near + (LOST.far - LOST.near) * r(), d = outFrom(T.at, veer(e, T.at, 6.283 * r()), m), h = heightAt(d);
+    if (i % 30 === 29) yield;
+    if (
+      !goesOver(d) ||
+      slopeAt(d) > .5 ||
+      (p.sea && h < .8) ||
+      p.beacons.some(b => gapTo(b.dir, d) < 70) ||
+      camps.some(o => gapTo(o.T.at, d) < 90) ||
+      inPlace(d)
+    )
+      continue;
+    // (up on something, down in something, or with water round it)
+    let wet = 0, low = 0, high = 0;
+    for (let k = 0; k < 8; k++) {
+      const z = heightAt(outFrom(d, veer(e, d, k * .785), 13));
+      if (p.sea && z < -.2) wet++;
+      low = Math.max(low, h - z); high = Math.max(high, z - h);
+    }
+    all.push({
+      d,
+      good:
+        Math.min(low, 9) * .5 +
+        Math.min(high, 9) * .45 +
+        .7 * wet +
+        Math.min(Math.abs(h - heightAt(T.at)), 25) * .08 +
+        (hidden(eye, mul(d, R + h + 1.5)) ? 1.5 : 0) +
+        r()
+    });
+  }
+  all.sort((a, b) => b.good - a.good);
+  const from = [0, 1, 2, 3, 4, 5, 6, 7].map(k => outFrom(T.at, veer(toward(T.at, C.b.dir), T.at, k * .785 + .4), 11)).find(goesOver) || T.at;
+  let way = null;
+  for (const { d } of all.slice(0, 5)) {
+    const w = yield* seeksWay(from, d);
+    if (w.whole) {
+      way = { d, w };
+      break;
+    }
+  }
+  // (cut off from everything: then no further than she can have got)
+  if (!way) {
+    let d = from;
+    for (let k = 0; k < 16; k++)
+      for (let m = 90; m > gapTo(d, T.at) + 4; m -= 9) {
+        const q = outFrom(T.at, veer(e, T.at, k * .393), m);
+        if (goesOver(q) && slopeAt(q) < .6 && opensLine(from, q, 1.2)) d = q;
+      }
+    way = { d, w: { path: [d] } };
+  }
+  yield;
+  C.hers = way.d; C.tracks = [];
+  let at = from, j = 0;
+  for (const q of way.w.path)
+    for (let m = gapTo(at, q); m > .9 && C.tracks.length < 260; m -= 1.5, j++) {
+      const w = toward(at, q);
+      at = outFrom(at, w, Math.min(1.5, m));
+      if (!p.sea || heightAt(at) > .1) C.tracks.push({ d: outFrom(at, cross(w, at), j & 1 ? .16 : -.16), f: w });
+    }
+  const B = living.breed || dyed('frozen'), a0 = Math.atan2(...flatly(C.b.dir).reverse()), done = !!C.b.got,
+    spots = [1.15, 2, -1.2].map(a => outFrom(T.at, veer(T.e, T.at, -a0 - a), 6.2)), free_ = spots.map(q => roomFor(T, q, r));
+  C.all = free_.map((d, i) =>
+    Object.assign(
+      newBeast(
+        i === 2 && !done ? C.hers : d,
+        toward(d, outFrom(d, levelAt(d)[0], 5)),
+        6 * r(),
+        (living.breed ? 1 : .8) * (.92 + .14 * r()),
+        0,
+        .3 + .5 * r()
+      ),
+      { neck: .6, breed: B, camps: C, home: d, lies: i === 0 }
+    )
+  );
+  T.beds = null; C.her = C.all[2]; living.herds = living.herds.filter(H => H.camp !== C);
+  for (const beasts of [C.all.slice(0, 2), [C.her]]) living.herds.push({ ...herdOf(beasts[0].d, beasts, 1e9, 1e9), mine: true, camp: C });
+}
+// a place for one of them by the fire: q, or the nearest round the fire where it does not stand in a hut or in another's place
+function roomFor(T, q, r) {
+  const [x, y] = flatly(q), a = Math.atan2(y - T.fire.y, x - T.fire.x), m = Math.hypot(x - T.fire.x, y - T.fire.y), taken = T.beds || (T.beds = []);
+  for (let k = 0; k < 40; k++) {
+    const d = spotBy(T.fire, m + (k % 4) * .9, a + (k & 1 ? 1 : -1) * k * .16);
+    if (openAt(d) && !housed(d, 1.7) && taken.every(o => gapTo(o, d) > 2.6)) { taken.push(d); return d; }
+  }
+  return spotBy(T.fire, 4.6, 6.28 * r());
+}
+// One of them, a frame on: where it wants to be, and how it gets there
+function herdsOne(b, C, dt) {
+  const T = C.T, t = time, B = b.breed, H = living.herds.find(H => H.camp === C && H.beasts.includes(b));
+  if (!H || b === me.mount) {
+    if (H) H.mid = H.home = b.d;
+    return;
+  }
+  if (b === petting.b) {
+    beingPetted(b, B, dt); H.mid = b.d;
+    return;
+  }
+  const foot = mode === 'walk' && !me.hang, far = foot ? gapTo(b.d, me.dir) : 1e9,
+    lost = b === C.her && !C.b.got && C.how !== 'home' && C.how !== 'lights' && C.how !== 'cheers';
+  let to = b.home, pace = 0, face = null, near = 1.2;
+  shone(b, dt); b.look = null; b.pricks = .3;
+  if (lost && !C.found) {
+    to = C.hers; near = 2.5;
+    if (far < 45) {
+      b.look = me.dir; b.pricks = 1;
+    }
+    // (whoever comes at her running has her step back; but no further than she dares)
+    if (far < LOST.shies && living.pace > 5.6) b.shies = t + .9;
+    if (t < b.shies && b.shies < t + 2 && gapTo(b.d, C.hers) < 9) {
+      to = outFrom(b.d, toward(b.d, me.dir), -4); pace = 3.4; near = .3;
+    }
+    // (and one who stands all but in her has her make room)
+    else if (far < 4 && besideIt(b)[2] < .8) {
+      to = outFrom(b.d, toward(b.d, me.dir), -2); pace = 1.5; near = .3; face = toward(b.d, me.dir);
+    } else if (far < 6) {
+      to = b.d; face = toward(b.d, me.dir);
+    }
+  } else if (lost) {
+    const camp = gapTo(b.d, T.at);
+    if ((camp < 42 && gapTo(me.dir, T.at) < 60) || C.how === 'home') {
+      to = outFrom(T.at, toward(T.at, b.d), 4.4); near = .8; pace = 3.2;
+    } else {
+      to = foot ? outFrom(me.dir, toward(me.dir, b.d), 3.2) : b.d; near = far < 9 ? 1.6 : 1;
+      pace = clamp(far * .7, 2, 13); b.look = far < 25 ? me.dir : null;
+    }
+    // (she has lost him, and nobody sees it: then she has found a way of her own)
+    b.behind = far > 38 ? (b.behind || 0) + dt : 0;
+    if (b.behind > 3 && foot && unseenAt(b.d) && !me.vr) {
+      const d = roomBy(me.dir, 14, 28, unseenAt);
+      if (d) {
+        b.d = d; b.behind = 0; b.route = null; b.v = 3; b.trod = -9;
+      }
+    }
+  } else if (C.how === 'home' && b === C.her) {
+    to = b.d; face = toward(b.d, C.one.d); b.look = C.one.d;
+  } else if (b === C.her && C.b.got && foot && far < 60 && far > 14) b.look = me.dir;
+  const gap = gapTo(b.d, to);
+  // (on the hill there may be no way for it between what stands there: it has found one when nobody looks)
+  if (!lost && b.home === to && gap > 14) {
+    b.late = (b.late || 0) + dt;
+    if (b.late > 25 && (unseenAt(b.d) || b.late > 60) && unseenAt(to)) {
+      b.d = to; b.trod = -9;
+    }
+  } else b.late = 0;
+  if (gap > near) pace = pace || clamp(gap * .5, 1.1, 2.4);
+  else pace = 0;
+  let way = pace ? toward(b.d, to) : null;
+  if (way && gap > 7) {
+    // round what is in the way
+    if (t > (b.asked || 0) || b.asked > t + 2) {
+      b.asked = t + .6; b.open = opensLine(b.d, to, 1.2);
+    }
+    if (b.open) b.route = b.seeks = null;
+    else {
+      if (!b.seeks && (!b.route || gapTo(b.route.goal, to) > 12 || b.route.at >= b.route.path.length)) b.seeks = seeksWay(b.d, to);
+      if (b.seeks) {
+        const s = b.seeks.next();
+        if (s.done) {
+          b.route = s.value; b.seeks = null;
+        }
+      }
+      if (b.route && b.route.path.length) {
+        while (b.route.at < b.route.path.length - 1 && gapTo(b.d, b.route.path[b.route.at]) < 2) b.route.at++;
+        way = toward(b.d, b.route.path[b.route.at]);
+      }
+    }
+  }
+  easesNeck(
+    b,
+    swimsAt(b.d) ? .85 : pace > 6 ? .45 : b.look ? .85 : pace ? .66 : Math.sin(t * .21 + b.ph * .01 + b.bold * 9) > .2 ? .08 : .6,
+    3,
+    dt
+  );
+  if (b.lies && !pace && far > 5 && T.hour && T.hour.when) holdsSo(b, dt, poseWith({ neck: .75, down: 1, ears: .4 }));
+  goesOwnWay(b, B, way, swimsAt(b.d) ? Math.min(pace, 5) : pace, dt, face, b.route !== null && !b.open);
+  H.mid = H.home = H.goal = b.d;
+}
+NEEDS.lost = {
+  *ready(C) {
+    yield* findsHer(C);
+  },
+  where: C => C.her && (gapTo(C.her.d, C.T.at) > 30 && C.tracks.length > 22 && !C.found ? C.tracks[20].d : C.her.d),
+  begins() {},
+  // (as long as he is with her he is not gone)
+  keeps: C => mode === 'walk' && ((C.found && gapTo(C.her.d, me.dir) < 60) || (C.how === 'waits' && gapTo(me.dir, C.T.at) < gapTo(C.hers, C.T.at) + 90)),
+  leaves(C) {
+    C.found = false;
+    if (C.her && C.her !== me.mount) Object.assign(C.her, { d: C.hers, friend: false, petted: 0, v: 0, trod: -9 });
+    if (C.her) C.her.route = C.her.seeks = null;
+  },
+  lives(C, dt) {
+    if (C.all) for (const b of C.all) if (b !== pal.b) herdsOne(b, C, dt);
+  },
+  step(C, dt, near) {
+    const T = C.T, b = C.her, t = time, one = C.one;
+    if (['lights', 'cheers'].includes(C.how)) return;
+    if (!C.found && (b.petted > 0 || me.mount === b)) {
+      C.found = true;
+      if (C.how === '' || C.how === 'comes' || C.how === 'asks' || C.how === 'waits') isHow(C, 'follows');
+    }
+    const m = gapTo(b.d, T.at);
+    if (!C.found) {
+      // (now and then she is heard)
+      if (t > (C.calls || 0) || C.calls > t + 30) {
+        C.calls = t + 9 + 7 * Math.random();
+        if (mode === 'walk' && gapTo(b.d, me.dir) < 340 && planet.atmo) says(b, 1.6, 1.15);
+        C.called = t;
+      }
+      return;
+    }
+    if (C.how === 'follows' && m < LOST.home) {
+      isHow(C, 'home');
+      for (const p of T.folk)
+        if (p !== one && isOutside(p)) {
+          p.waves = t + 2 + 3 * p.bold; p.looks = { d: b.d, from: t, to: t + 5 };
+        }
+    }
+    if (C.how === 'home') {
+      const [, , , nose] = besideIt(b), at = outFrom(b.d, b.f, nose * .92 + .3), by = gapTo(one.d, at);
+      if (!C.brow) {
+        goesTo(one, at, 3);
+        if (by < .7 || t - C.since > 14) C.brow = t;
+      } else {
+        // his brow to hers, and he says nothing
+        const u = t - C.brow;
+        keepsStill(one, b.d); one.bows = t + .2; b.v = 0;
+        holdsSo(b, dt, poseWith({ neck: .42, lids: .8, ears: .5, reached: 0 }));
+        if (u > 3.8) {
+          C.brow = 0;
+          for (const q of C.all) q.camps = null;
+          isDone(C);
+        }
+      }
+    }
+  },
+  lays: laysLost
+};
+// her tracks, near by; and the lamp at her neck, that is seen from far. (Where no animals live they are not drawn with the others, but here)
+function laysLost(C) {
+  if (!C.all) return;
+  const eye = norm(cam.pos), T = C.T, dark = T.hour ? T.hour.dark : 0;
+  if (!living.breed)
+    for (const [i, b] of C.all.entries()) {
+      const v = sub(mul(b.d, planet.R + heightAt(b.d) + 1), cam.pos), far = b === me.mount ? 1 : len(v);
+      if (b === pal.b || far > 360 || (far > 9 && dot(v, cam.fwd) < -4)) continue;
+      comesUp = upAt(far, 360, b.bold); layBeast(b, b.breed, 231 + i, far); comesUp = 1;
+    }
+  if (!C.b.got && !C.found && gapTo(eye, T.at) < LOST.far + 80)
+    for (const q of C.tracks) {
+      if (Math.abs(q.d[0] - eye[0]) * planet.R > 30 || gapTo(q.d, eye) > 30) continue;
+      const [at, P] = setAt(q.d, q.f),
+        ink_ =
+          q.ink ||
+          (q.ink = coatOf(q.d)
+            .slice(0, 3)
+            .map(v => v * .16)),
+        m = gapTo(q.d, eye);
+      comesUp = upAt(m, 30, .5);
+      for (const x of [-.055, .055]) P(at(x, .012, .07), .062, at(x * 1.1, .012, -.08), .05, ink_, ROCK, mul(q.d, .93));
+    }
+  comesUp = 1;
+  const b = C.her, B = b.breed, s = b.size, h = planet.R + (b.trod > time - .3 ? b.high : heightAt(b.d)) + (B.leg + .55 * B.girth) * s,
+    z = (1.12 * B.long + .3 * B.neck) * s, at = [0, 1, 2].map(i => b.d[i] * h + b.f[i] * z - cam.pos[i]), far = len(at),
+    // (from whichever side one looks it is not behind her)
+    p = mul(at, 1 - Math.min(.9, .06 * far) / Math.max(far, 1)),
+    on = C.b.got ? .5 : 1;
+  if (far > 420 || dot(p, cam.fwd) < 0) return;
+  const wide = Math.max(.09, far * .0032);
+  piece(p, wide, p, wide, mix3(EMBER, WARM, smooth(12, 50, far)), 232, 1, (.6 + .4 * dark) * on, LAVA, b.d, -1e5);
+  yonder.airs.push([p, Math.max(.7, far * .028), LOST.lamp, (.16 + 1.1 * dark) * on, 0, 1]);
+}
+
+// ---- the watch
+//
+// Nobody sleeps in this camp. What hunts by night comes for the fire, and not for him: round the edge of the light, now here and now there, and then straight
+// at it. By day he can sit down with them, and it gets dark. Then they stand with their backs to the fire, and he throws what he has at whatever comes.
+// Each time it gets through the fire is lower. Struck three times it is gone for good, and the morning is there at once. If the fire goes out it is dark
+// for a while, somebody strikes a spark, and it is the same night again; and from then on they throw things too.
+//
+// how, while it lasts: 'waits' (for the dark), 'stands', 'dark' (the fire is out), 'won'. fire: how much of it is left, 3 to 0; W: what it is about,
+// [mode, since when, at which angle round the fire, the way round, when it runs next, how near it was a moment ago]
+const WATCH = { round: 16.5, pace: 5.8, runs: 8.8, first: 7, rests: [3.5, 7], gone: 2.2, out: 6.5, sizes: [0, .5, .95, 1.6] };
+const atFire = C => { const r = mul(sub(hunt.d, C.T.at), planet.R); return Math.atan2(dot(r, C.T.g), dot(r, C.T.e)); };
+NEEDS.watch = {
+  where: C => (C.how === 'waits' ? spotBy(C.T.fire, 2.4, roundFire(C, 0)) : null),
+  begins() {},
+  leaves(C) {
+    if (C.W) {
+      isGone(); C.W = null;
+    }
+    C.T.lit = 1; C.fire = 3; hunt.hits = 0; hunt.writ = [];
+  },
+  step(C, dt, near) {
+    const T = C.T, E = T.hour, t = time, u = t - C.since, n = T.folk.length;
+    if (['lights', 'cheers'].includes(C.how)) return;
+    // (the nights are to be calm from now on: then it does not come)
+    if (!opts.wild && ['waits', 'stands', 'dark'].includes(C.how)) {
+      if (C.W) isGone();
+      C.W = null; T.lit = 1; isDone(C);
+      return;
+    }
+    // (they know what it is about, whether he has asked or not)
+    if (['', 'comes'].includes(C.how) && near < 12 && E.dark > .7) isHow(C, 'waits');
+    if (C.how === 'waits') {
+      // round the fire, and one place left; it is his
+      for (const p of T.folk) if (isOutside(p) || p.in > 0) goesTo(p, spotBy(T.fire, 2.25 + .15 * (p.i & 1), roundFire(C, p.i + 1)), 2, 0, 'sit');
+      if (E.dark > .6 && u > 3 && near < 24) {
+        isHow(C, 'stands'); C.fire = 3; C.tries = C.tries || 0; C.W = null; C.hits = hunt.hits = 0; hunt.writ = [];
+        if (near < 14) saysTo(C.one, [taleOf(C).asks[1][1]]);
+        turnRound(outFrom(T.at, veer(T.e, T.at, C.k), 20));
+      }
+      return;
+    }
+    const size = C.how === 'stands' ? WATCH.sizes[C.fire] : C.how === 'won' ? 1.6 : C.how === 'dark' ? (u > WATCH.out ? 1 : 0) : 1;
+    if (['stands', 'dark', 'won'].includes(C.how)) T.lit += (size - T.lit) * (1 - Math.exp(-dt * (size < T.lit ? 5 : 2.2)));
+    if (C.how === 'stands' || C.how === 'dark') {
+      // (the fire gives him new ones, and one need not stand in it for that)
+      if (C.how === 'stands' && near < 18 && glims.mine.length + glims.due.length < 3 && (t > (C.gives || 0) || C.gives > t + 9)) {
+        C.gives = t + 1.2; glims.due.push([.05, onGround(T.fire.d, .9), morePale()]);
+      }
+      const to = C.W && hunt.d && hunt.sunk < .5 ? atFire(C) : null;
+      for (const p of T.folk) {
+        const a = (p.i * 6.283) / n + .3, d = spotBy(T.fire, p.i === 0 && C.how === 'dark' ? 1.5 : 2.7, a);
+        goesTo(p, d, 2.6, 0, p.i === 0 && C.how === 'dark' && u > 1.5 ? 'stoop' : 'stand');
+        // (backs to the fire, all but one; and those on whose side it is look at it)
+        p.goal.f = toward(d, p.odd ? T.fire.d : outFrom(d, toward(d, T.fire.d), -9));
+        if (gapTo(p.d, d) < .8) p.looks = to !== null && !p.odd && Math.cos(to - a) > .1 ? { d: hunt.d, from: t - .01, to: t + .3 } : null;
+      }
+      if (C.how === 'dark') {
+        if (!C.saidIt && u > 1.2) {
+          C.saidIt = true;
+          if (near < 20) saysTo(C.one, [taleOf(C).dark[0][1]]);
+        }
+        if (u > WATCH.out + 1.2) {
+          C.saidIt = false; C.fire = 3; C.tries++; C.hits = hunt.hits = 0; hunt.writ = []; C.W = null;
+          isHow(C, 'stands'); bursts(onGround(T.fire.d, .5), 12);
+        }
+      } else if (near > 55) leavesIt(C);
+    } else if (C.how === 'won') {
+      for (const p of T.folk) {
+        if (p.odd) {
+          walksAway_(C, p);
+          continue;
+        }
+        if (!(p.waves > t) && Math.sin(t * 1.3 + p.i * 2) > .2) p.waves = t + 1 + p.bold;
+        if (p.kid && !STILL.matches) p.h += .22 * Math.abs(Math.sin(t * 8 + p.i));
+      }
+      if (u > 1.4 && !C.saidIt) {
+        C.saidIt = true;
+        const p = T.folk.find(p => !p.kid && !p.odd && p !== C.one && isOutside(p)) || C.one;
+        if (gapTo(p.d, me.dir) < 24) saysTo(p, [taleOf(C).won[0][1]]);
+      }
+      if (u > 7.5) {
+        C.saidIt = false; T.lit = 1; isDone(C);
+      }
+    }
+  }
+};
+// where round the fire the k-th of them sits; the first place is his, on the side he comes from
+const roundFire = (C, k) => {
+  if (C.seat === undefined) { const [x, y] = flatly(me.dir); C.seat = Math.atan2(y, x); }
+  return C.seat + (k * 6.283) / (C.T.folk.length + 1);
+};
+// (hunterStep()) Whether what hunts by night has to do with a camp just now; then it does nothing else. By a camp that is waiting for it it does not
+// come to him at all
+function nightWatch(dt) {
+  const C = town.camp, H = hunt;
+  if (!C || C.need !== 'watch' || C.how === 'lit' || !C.T.ready || C.T.hour === undefined || !opts.wild) return false;
+  if (C.how !== 'stands') return !H.how && gapTo(norm(cam.pos), C.T.at) < 70 && mode === 'walk' && C.how !== 'lights' && C.how !== 'cheers';
+  const T = C.T, t = time, W = C.W, f = T.fire.d;
+  if (W && H.how === 'apart') return false;
+  // (it has come apart)
+  if (W && !H.how) {
+    C.W = null; H.hits = 0; H.writ = []; isHow(C, 'won'); C.dawn = true;
+    return true;
+  }
+  const comesUp_ = () => {
+    // (rather where he looks, half of the time)
+    const a =
+      Math.random() < .55
+        ? Math.atan2(...[T.g, T.e].map(v => dot(sub(outFrom(me.dir, eyeWay(), 16), f), v))) + .7 * (Math.random() - .5)
+        : 6.283 * Math.random();
+    for (let k = 0; k < 14; k++) {
+      const d = spotBy(T.fire, WATCH.round - .25 * k, a + k * 2.4 * (k > 3 ? 1 : .12));
+      if (!treadable(d) || gapTo(d, me.dir) < 5) continue;
+      sets_(d);
+      Object.assign(H, { how: 'comes', at: mul(d, planet.R + H.h), sunk: 1, f: toward(d, f), rests: 0, gaze: 0, free: false });
+      return true;
+    }
+    return false;
+  };
+  if (!W) {
+    isGone();
+    if (comesUp_()) C.W = { mode: 'round', since: t, side: Math.random() < .5 ? 1 : -1, next: t + WATCH.first, near: 99, moves: t + 3 };
+    return true;
+  }
+  if (!H.d) {
+    isGone(); C.W = null;
+    return true;
+  }
+  H.far = gapTo(H.d, me.dir); H.gaze = H.thin = 0; H.free = false;
+  if (t - H.asked > .5 || t < H.asked) {
+    H.asked = t; H.lights = lightsBy(f, 60); H.moon = 0;
+  }
+  const q = picturedAt(mul(H.d, planet.R + H.h + 1.3), 1.06);
+  H.sees = q && !q[3] ? q : null; H.faces = H.sees;
+  if (H.how === 'struck') {
+    // (here one light is one light, from however near)
+    if (!W.struck) {
+      W.struck = true; H.hits = C.hits = Math.min(C.hits + 1, H.hits);
+    }
+    isStruck(dt);
+    if (H.how === 'goes') Object.assign(W, { mode: 'off', since: t, struck: false });
+  } else {
+    if (H.how === 'goes') H.how = 'comes';
+    const m = gapTo(H.d, f), u = t - W.since,
+      goes = (to, pace) => {
+        H.way = toward(H.d, to); H.shut = false; carriesOn(pace, dt);
+      };
+    if (W.mode === 'round') {
+      H.sunk = Math.max(H.sunk - dt / .7, 0);
+      // (going round it sees every light that comes from further off than a few steps; it is as it rises and runs that it does not)
+      if (glims.out.length) {
+        const hits = H.hits;
+        H.hits = 2; stepsAside(); H.hits = hits;
+      }
+      if (isLeaping(dt)) {
+        isTold(dt);
+        return true;
+      }
+      if (H.sunk < .5) {
+        const a = atFire(C);
+        goes(spotBy(T.fire, WATCH.round + 1.2 * Math.sin(t), a + .3 * W.side), WATCH.pace);
+      }
+      carriesItself(dt, 0, 0);
+      if (t > W.next && u > 1.6) Object.assign(W, { mode: 'rears', since: t });
+      else if (t > W.moves || (H.v < .4 && u > 1.5)) Object.assign(W, { mode: 'sinks', since: t });
+    } else if (W.mode === 'rears') {
+      // (up goes its neck, and then it is on its way)
+      H.f = turnedTo({ d: H.d, f: H.f }, toward(H.d, f), 5 * dt); H.v *= Math.exp(-dt * 6);
+      H.up += (1 - H.up) * (1 - Math.exp(-dt * 7)); carriesItself(dt, 0, 1);
+      if (u > 1) Object.assign(W, { mode: 'runs', since: t, near: m, stuck: 0 });
+    } else if (W.mode === 'runs') {
+      goes(f, WATCH.runs * (1 - .12 * Math.min(C.tries, 3))); carriesItself(dt, 0, 0);
+      W.stuck = m < W.near - .01 ? 0 : W.stuck + dt; W.near = Math.min(W.near, m);
+      // (whoever stands there jumps aside; and from the second time on they throw what they have)
+      for (const p of T.folk)
+        if (!p.odd && gapTo(p.d, H.d) < 2.6) {
+          p.d = outFrom(p.d, cross(H.f, p.d), 3 * dt * (p.i & 1 ? 1 : -1)); p.waves = t + .5;
+        }
+      if (C.tries && !W.thrown && m < 8.5) {
+        W.thrown = true;
+        const p = T.folk.filter(p => !p.odd && isOutside(p)).sort((a, b) => gapTo(a.d, H.d) - gapTo(b.d, H.d))[0];
+        if (p && Math.random() < .4 * C.tries) {
+          p.waves = t + 1; writesOn({ p: onGround(H.d, 1.5), from: add(onGround(p.d, 1), mul(toward(p.d, f), 20)) });
+          return true;
+        }
+      }
+      if (m < 2.5) {
+        C.fire--; bursts(onGround(f, .7), 30, [1, .5, .16]); H.shake = 0; buzz(.6, .4, 200); T.flared = -99;
+        if (soundsNow()) play('stomp', .3, { rate: .8, to: placed(onGround(f)) });
+        for (const p of T.folk) p.looks = null;
+        Object.assign(W, { mode: 'off', since: t });
+        if (C.fire <= 0) {
+          isHow(C, 'dark'); isGone(); C.W = null;
+          return true;
+        }
+      } else if (W.stuck > .9 || u > 6) Object.assign(W, { mode: 'off', since: t });
+    } else if (W.mode === 'off') {
+      if (!isLeaping(dt)) {
+        goes(outFrom(H.d, toward(H.d, f), -9), 10); carriesItself(dt, 0, 0);
+      }
+      if (m > WATCH.round - 2 || u > WATCH.gone)
+        Object.assign(W, { mode: 'sinks', since: t, thrown: false }, { next: Math.max(W.next, t + anyOf_(...WATCH.rests)) });
+    } else {
+      // (down into the ground, and up again somewhere else)
+      H.sunk = Math.min(H.sunk + dt / .55, 1); carriesItself(dt, 0, 0);
+      if (H.sunk >= 1 && u > 1.1) if (comesUp_()) Object.assign(W, { mode: 'round', since: t, moves: t + anyOf_(2.6, 5), side: -W.side });
+    }
+  }
+  isTold(dt);
+  return true;
+}
+// (skyRuns()) How fast the sky goes: it gets dark for good as they stand there, and stays so; and when it is over it is morning at once
+function campHour(dt) {
+  const C = town.camp, E = town.hour;
+  if (!C || !E || C.need !== 'watch' || mode !== 'walk') return null;
+  if (C.dawn) {
+    if (E.high > .16 && sky.rate <= 1.01) { C.dawn = false; return null; }
+    const goal = E.high > .16 ? 1 : planet.dayLen / 26;
+    return goal > sky.rate ? Math.min(Math.max(sky.rate, 1) * (1 + 2 * dt), goal) : Math.max(sky.rate * (1 - 3 * dt), 1);
+  }
+  // (whoever sits there with them has not long to wait)
+  if (C.how === 'waits' && me.seated && gapTo(me.dir, C.T.at) < 9 && E.dark < .7) return Math.min(Math.max(sky.rate, 1) * (1 + 1.2 * dt), planet.dayLen / 60);
+  if (C.how !== 'stands' && C.how !== 'dark') return null;
+  const goal = E.phi < Math.PI && E.high > Math.max(-.24, .8 * E.low) ? 6 : .05;
+  return clamp(goal, sky.rate - 20 * dt, sky.rate + 6 * dt);
+}
+
+// ---- the one too many
+//
+// In the jungle there is one more by every fire than there ought to be. It does what the others do, a little further off, says nothing, and looks at
+// him. Whoever goes up to it finds it on the other side of the camp. By the fire that is watched it stands with its face to the fire; and when it is
+// over it goes the way the other one went.
+function oddOne(p, dt) {
+  const T = town, t = time, C = T.camp, far = mode === 'walk' ? gapTo(p.d, me.dir) : 1e9;
+  if (camps.some(o => o.slot === 'watch' && o.b.got)) { p.off = true; p.comes = 1e12; return; }
+  if (['stands', 'dark', 'won', 'lights', 'cheers'].includes(C.how) || C.how === 'waits' && C.need === 'watch') return;
+  if (!p.keeps || (far < 8 && t > (p.shifts || 0))) {
+    // (away from him, on the far side of the fire; and where he does not look it is there already)
+    const [x, y] = flatly(me.dir), a = Math.atan2(y, x) + Math.PI + .9 * (Math.random() - .5), d = spotBy(T.fire, 7.6, a);
+    p.shifts = t + 4; p.keeps = openAt(d) ? d : spotBy(T.fire, 4.4, a);
+    if (unseenAt(p.d) || far > 60) p.d = p.keeps;
+  }
+  goesTo(p, p.keeps, 1.25); p.goal.f = toward(p.keeps, me.dir);
+  if (gapTo(p.d, p.keeps) < .6) p.looks = { d: me.dir, from: t - .01, to: t + .3 };
+}
+function walksAway_(C, p) {
+  const a = p.i, d = outFrom(C.T.at, veer(C.T.e, C.T.at, a), 34);
+  p.lamp = 0; p.looks = null; goesTo(p, d, 1.5);
+  if (gapTo(p.d, C.T.at) > 26 || (gapTo(p.d, C.T.at) > 12 && unseenAt(p.d))) { p.off = true; p.comes = 1e12; }
+}
+
+// ---- and on the hill
+//
+// Those who come up when the giant has lain down for good are they: the child with its kite, the herder with his three, one of those who kept the
+// watch. They have one line each that evening, and another when he comes back a day later. (hill: { T, all, kid, one, watch, thing }, as in a camp)
+const onHill = { of: null };
+function hillStep(dt) {
+  const T = hillTown, Q = onHill, t = time;
+  if (town !== T || !T.ready || !camps.length || planet.words) return;
+  if (Q.of !== planet) {
+    Object.assign(Q, {
+      of: planet,
+      T,
+      slot: '',
+      how: 'lit',
+      b: { got: true },
+      her: null,
+      all: null,
+      met: false,
+      way: null,
+      work: null,
+      kite: null,
+      hours: T.hours
+    });
+    const adults = T.folk.filter(p => !p.kid);
+    Q.kid = T.folk.find(p => p.kid) || T.folk[2];
+    [Q.one, Q.watch] = adults;
+    // (they look as they did there)
+    for (const [p, slot, i] of [
+      [Q.kid, 'race', 2], [Q.one, 'lost', 0], [Q.watch, 'watch', 0]
+    ]) {
+      const C = camps.find(C => C.slot === slot), u = C && folkOf(C)[i];
+      if (p && u) for (const k of ['tall', 'wide', 'robe', 'trim', 'hat', 'brim', 'mask']) p[k] = u[k];
+    }
+    // what they have carried about with them, by the fire
+    for (let k = 0; k < 20 && !T.thing; k++) {
+      const d = spotBy(T.fire, 4.9 + .1 * k, T.fire.a + 1 + k * .7);
+      if (openAt(d) && slopeAt(d) < .45) T.thing = { d, f: toward(d, T.fire.d) };
+    }
+  }
+  T.trust = Math.max(T.trust, .75);
+  const here = mode === 'walk' ? Math.min(...T.folk.filter(p => !p.off).map(p => gapTo(p.d, me.dir)), 99) : 99;
+  if (!Q.met && here < 24) {
+    Q.met = true;
+    for (const p of T.folk)
+      if (isOutside(p)) {
+        p.waves = t + 2 + 3 * p.bold; p.looks = { d: me.dir, from: t, to: t + 4 };
+      }
+  }
+  if (here > 90) Q.met = false;
+  // the three animals: they are there as soon as he is
+  if (!Q.all && Q.one && !Q.one.off) {
+    const B = living.breed || dyed('frozen'), r = mulberry(hashStr(planet.seed + ' three'));
+    Q.all = [0, 1, 2].map(i => {
+      const home = roomFor(T, spotBy(T.fire, 8 + .5 * i, T.fire.a - 1.1 - .5 * i), r),
+        d = T.comes !== null ? outFrom(Q.one.d, Q.one.f, -2 - 1.6 * i) : home;
+      return Object.assign(newBeast(d, Q.one.f, 6 * r(), (living.breed ? 1 : .8) * (.92 + .14 * r()), 0, .3 + .5 * r()), {
+        neck: .6,
+        breed: B,
+        home,
+        lies: i === 1
+      });
+    });
+    living.herds = living.herds.filter(H => H.camp !== Q);
+    living.herds.push({ ...herdOf(Q.all[0].d, Q.all.slice(), 1e9, 1e9), mine: true, camp: Q });
+  }
+  if (Q.all) for (const b of Q.all) if (b !== pal.b) herdsOne(b, Q, dt);
+}
+const folkOf = C => {
+  if (C.T.folk.length) return C.T.folk;
+  const w = mulberry(hashStr(`${planet.seed} camp folk ${C.k}`)); w();
+  return [0, 1, 2].map(i => somebody(i, i === 2, Array.from({ length: 9 }, w), FOLK[planet.K.label], null));
+};
+function hillTalks(p) {
+  const Q = onHill, slot = p === Q.kid ? 'race' : p === Q.one ? 'lost' : p === Q.watch ? 'watch' : '', S = slot && TALES[TALE_OF[planet.K.label]][slot];
+  if (!S) { p.waves = time + 2; p.looks = { d: me.dir, from: time, to: time + 2 }; return; }
+  saysTo(p, [(Q.hours > 20 ? S.later : S.hill)[0][1]]);
+}
+function layHillFolk() {
+  const Q = onHill, T = hillTown;
+  if (town !== T || Q.of !== planet || !T.ready || !T.folk.length) return;
+  const far = gapTo(T.at, norm(cam.pos));
+  if (far > 260 || dot(T.at, cam.pos) < 0 || !T.lit3) return;
+  if (Q.kid && !Q.kid.off && Q.kid.in < .5) laysKite(Q.kid, Q, FOLK[T.kind]);
+  if (T.thing && (T.comes === null || T.lit > .9)) {
+    comesUp = upAt(far, 200, .5); laysThings(T, far < 45); comesUp = 1;
+  }
+  if (!living.breed && Q.all)
+    for (const [i, b] of Q.all.entries()) {
+      const v = sub(mul(b.d, planet.R + heightAt(b.d) + 1), cam.pos);
+      if (dot(v, cam.fwd) > -3) layBeast(b, b.breed, 231 + i, len(v));
+    }
 }
 
 // ---- sliding
@@ -34195,7 +36265,7 @@ function stoodOn() {
   if (typeof town !== 'undefined') for (const [d, r] of town.solid) marks(d, r + 2);
   if (p.left) for (const q of p.left) for (const o of q.at || [q]) marks(o.d, 4); // (and what else stands about)
   return d => {
-    if (keptBy(d)) return 2;
+    if (keptBy(d) || campBy(d)) return 2;
     const [f, u, v] = cubeUV(d);
     return all[(f * SQ + clamp(Math.floor(v / 4), 0, SQ - 1)) * SQ + clamp(Math.floor(u / 4), 0, SQ - 1)];
   };
@@ -34455,7 +36525,7 @@ function seenFrom(d, high, f) {
 // All of it, a little at a time: the first from by where the ship comes down, one to each signal where there is one, and the best
 // of the rest
 function* seekLines() {
-  strung.air = []; strung.both = [];
+  strung.air = []; strung.both = []; strung.solid = null;
   const p = planet, r = mulberry(hashStr(p.seed + ' lines')), found = [], all = (strung.all = []),
     enough = () => found.length > STRUNG.many + 5 || found.filter(f => !f.loose).length >= STRUNG.many;
   if (p.quiet) return; // (a world without a tune)
@@ -34463,7 +36533,7 @@ function* seekLines() {
     compose(); tune.of = null;
   } // (it is composed again when it is to be played)
   strung.bars = tune.bars;
-  const solid = stoodOn();
+  const solid = (strung.solid = stoodOn());
   yield;
   // (the best ways first, and not two down one hill)
   const byAnother = way =>
@@ -34560,15 +36630,19 @@ function* seekLines() {
   yield;
   // (They are the world's own, whenever somebody comes to it. But whoever comes at another hour is brought down somewhere else, and
   // there one begins too)
-  const later = mulberry(hashStr(p.seed + ' later'));
-  for (const d of firstDown(time + 6, sky.ahead)) {
-    const here = () => found.find(f => gapTo(f.head, d) < 60);
-    if (!here()) yield* tries(startsAt(later, 260, 20, 7, solid, [d, 60]), -1, 1, true);
-    const f = here();
-    if (f && !all.includes(f)) {
-      all.unshift(f); all.length = Math.min(all.length, STRUNG.many);
+  // (somebody's way, come by a link, may go down the line of their hour: the link says which that was, and theirs is looked for first, as they had it)
+  const theirs = (sentWay.way.split('.')[2] || '').split('_').map(v => v / 1000);
+  for (const [at, ahead] of [...(theirs.length === 2 && theirs.every(Number.isFinite) ? [theirs] : []), [time, sky.ahead]]) {
+    const later = mulberry(hashStr(p.seed + ' later'));
+    for (const d of firstDown(at + 6, ahead)) {
+      const here = () => found.find(f => gapTo(f.head, d) < 60);
+      if (!here()) yield* tries(startsAt(later, 260, 20, 7, solid, [d, 60]), -1, 1, true);
+      const f = here();
+      if (f && !all.includes(f)) {
+        f.hour = [at, ahead]; all.unshift(f); all.length = Math.min(all.length, STRUNG.many);
+      }
+      yield;
     }
-    yield;
   }
   // Those done on an earlier visit are up among the stars already. The record has where each begins and the signal it goes to,
   // and one that is not among those found today is found again from there, in the place of the last
@@ -35073,7 +37147,8 @@ function runLink(f) {
   const at = ['w', ...place, Math.round((Math.atan2(dot(way, g), dot(way, e)) * 180) / Math.PI), -6, Math.round(floorAt(d) + EYE), time.toFixed(1)],
     ahead = sky.ahead.toFixed(1);
   if (+ahead) at.push(0, ahead);
-  return `${homeLink()}&at=${at.join(',')}${planet.words ? '&' : '#'}run=${lineKey(f)}.${wayCode(f, f.best)}`;
+  const hour = f.hour ? `.${f.hour.map(v => Math.round(v * 1000)).join('_')}` : '';
+  return `${homeLink()}&at=${at.join(',')}${planet.words ? '&' : '#'}run=${lineKey(f)}.${wayCode(f, f.best)}${hour}`;
 }
 // (way: the one in the link this page was opened with, till its world is there; f: the line it goes down, till that is said)
 const sentWay = { way: '', f: null };
@@ -43837,6 +45912,7 @@ function sleeperStep(dt) {
     const sounded = soundHill(S, Math.ceil(dt * 330));
     if (!S.still && sounded && e > LIES + RISE / SINKS + .5) {
       S.still = true; plants.of = null; planet.hill = E.bed.d; keep(); S.says = time + (S.told ? 240 : 5);
+      heapsUp(S);
       for (const [f, k, , h] of E.cells) planet.height[f][k] = Math.max(planet.height[f][k], h);
       townFor(planet, time + 10);
       if (me.hang) {
@@ -44778,6 +46854,28 @@ function soundHill(S, much) {
   return E.next >= E.cells.length;
 }
 
+// The rubble at the foot of its walls (rubbleOf()), as land, that is drawn and can be stood on: it comes to lie there in the dust of its lying down
+function heapsUp(S) {
+  const p = planet, R = p.R, { d } = S.ending.bed, G = S.kind, [W, H] = G.sleeps, far = W / Math.min(G.long, 1) + 8, rubble = rubbleOf(G, W, H, far),
+    e = levelAt(d)[0], g = cross(d, e), placed = q => (([x, z]) => [x * R, z * R])([dot(sub(q, d), e), dot(sub(q, d), g)]),
+    sounded = new Map(S.ending.cells.map(([f, k, , h]) => [f * SIDE * SIDE + k, h])),
+    // (how high it lies: the middle one of what its top was sounded at, so that its firs do not count)
+    lies = S.ending.cells.filter(c => gapTo(c[2], d) < W * .5).map(c => c[3] - overHill(G, ...placed(c[2]), W, H)).sort((a, b) => a - b),
+    base = lies[lies.length >> 1], ink = S.coat.slice(0, 3).map(v => 255 * v ** (1 / 2.2)), rock = hex(p.K.rock).map(v => v * 255), cut = new Map();
+  texelsNear(d, far, (f, k, q) => {
+    const id = f * SIDE * SIDE + k, n = grain(q.map(v => v * R * .13)) + .4 * grain(q.map(v => v * R * .4 + 7)), h = base + rubble(...placed(q)) + (n - .7);
+    if (h < Math.max(p.height[f][k], sounded.get(id) ?? -1e9) + .1 || UPRIGHT.has(p.mat[f][k])) return;
+    const c = n > .75 ? rock : ink;
+    p.height[f][k] = h; p.mat[f][k] = n > .75 ? ROCK : S.coat[3];
+    for (let i = 0; i < 3; i++) p.albedo[f][k * 4 + i] = c[i];
+    p.albedo[f][k * 4 + 3] = 0;
+    cut.set(id, null);
+  });
+  if (cut.size) {
+    reliefOf(cut.keys()); patchPlanet(cut);
+  }
+}
+
 // ---- when it wakes
 //
 // Read two of a world's signals, and the hill the next of them stands on is no hill. It lies there until you come to
@@ -44872,7 +46970,7 @@ function bedBy(b) {
           (p.sea && low < .6 ? 30 : 0) +
           (others.some(o => gapTo(o, d) < 42) ? 30 : 0) +
           (leftBy(d, 27).length ? 4 : 0) +
-          (keptBy(d, 22) ? 60 : 0) +
+          (keptBy(d, 22) || campBy(d, 24) ? 60 : 0) +
           ((p.streams || []).some(S => S.at.some(q => gapTo(q.d, d) < 34)) ? 14 : 0);
       if (!best || cost < best.cost) best = { cost, d };
     }
@@ -44902,8 +47000,9 @@ function itsLight() {
       const from = B[order[k]] ? B[order[k]].dir : norm(cam.pos);
       return B.filter(ok).sort((a, b) => dot(b.dir, from) - dot(a.dir, from))[0];
     },
-    first = next(1, b => b !== B[order[0]] && b !== B[order[1]]);
-  return first.got ? next(signals - 1, b => !b.got) : first;
+    alone = b => !camps.some(C => C.b === b),
+    first = next(1, b => b !== B[order[0]] && b !== B[order[1]] && alone(b)) || next(1, b => b !== B[order[0]] && b !== B[order[1]]);
+  return first.got ? next(signals - 1, b => !b.got && alone(b)) || next(signals - 1, b => !b.got) : first;
 }
 function dreams() {
   const p = planet;
@@ -44917,6 +47016,8 @@ function dreams() {
       dream.none = p.seed;
       return;
     }
+    // (both of those that nobody is camped at are read: then they have moved on from this one)
+    if (camps.some(C => C.b === last)) strikesCamps(camps.find(C => C.b === last));
     last.dir = bed; last.base = mul(bed, p.R + heightAt(bed));
     sleeper = Object.assign(itsRound(last), { world: p.seed, wakes: time + 1e7 });
     // (a tree or two stands where it lies)
@@ -45157,14 +47258,29 @@ function answers() {
   if (mode === 'walk' && age < 3.2 && age >= 0 && !STILL.matches)
     cam.pos = add(cam.pos, mul(norm(cam.pos), quake.by * Math.sin((Math.PI * age) / 3.2) * Math.sin(age * 34)));
   const S = sleeper;
-  if (S && S.says && (time > S.says || (S.told && town.lit > .9))) {
+  if (S && S.says && (time > S.says || (S.told && hillTown.lit > .9))) {
     // (while people are on their way there with their lanterns it says no more than that; and what else there is to do once their fire burns)
     const next = `lift off from the ship, or ${touched ? 'the menu' : 'n'} for another world`, once = !S.told,
-      come = once && !!(town.work || town.folk.length);
+      come = once && !!(hillTown.work || hillTown.folk.length);
     S.told = true; S.says = come ? time + 240 : 0;
     if (once) tune.next = time + 3;
     if (!planet.words && (once || mode === 'walk')) say(once ? `survey of ${planet.name} complete. ${come ? 'stay a while' : next}` : next, 9);
   }
+}
+
+// Where a hill of its kind has walls they have crumbled: out from its middle nothing falls away more steeply than SCREE, so that hands and feet take one
+// up it from any side. Gives how high the rubble lies x metres to its right and z behind it, over the ground it lies on
+const SCREE = 1.6;
+function rubbleOf(G, W, H, far) {
+  const n = 96, sides = Array.from({ length: n + 1 }, (_, i) => {
+    const a = (i * 2 * Math.PI) / n, out = [];
+    for (let r = 0, h = 0; r <= far + 1; r += .5) out.push((h = Math.max(overHill(G, r * Math.cos(a), r * Math.sin(a), W, H), h - SCREE / 2)));
+    return out;
+  });
+  return (x, z) => {
+    const r = Math.min(Math.hypot(x, z), far) * 2, a = ((Math.atan2(z, x) / (2 * Math.PI) + 1) % 1) * n, i = Math.floor(a), j = Math.floor(r);
+    return lerp(lerp(sides[i][j], sides[i][j + 1], r - j), lerp(sides[i + 1][j], sides[i + 1][j + 1], r - j), a - i);
+  };
 }
 
 // Where it lay down for good, on a world you come back to: the hill it is, raised out of the finished land with its firs and
@@ -45186,9 +47302,10 @@ function layHill(d) {
     fell(t, cut);
     return false;
   });
-  texelsNear(d, W / Math.min(G.long, 1) + 8, (f, k, q) => {
+  const far = W / Math.min(G.long, 1) + 8, rubble = rubbleOf(G, W * 1.04, H * 1.1, far);
+  texelsNear(d, far, (f, k, q) => {
     const x = gapTo(q, d), n = grain(q.map(v => v * R * .13)) + .4 * grain(q.map(v => v * R * .4 + 7)), at = sub(q, d),
-      top = overHill(G, dot(at, e) * R, dot(at, cross(d, e)) * R, W * 1.04, H * 1.1);
+      right = dot(at, e) * R, behind = dot(at, cross(d, e)) * R, top = Math.max(overHill(G, right, behind, W * 1.04, H * 1.1), rubble(right, behind));
     // (its own shape, with the soil that has slipped down round it to walk up by)
     const h = base - 1 + Math.max(top, H * .8 * smooth(W * 1.25, W * .55, x + (n - .7) * 7)) + (n - .7) * 2;
     put(f, k, h, n > .82 && x > 7 && x < 22 ? ROCK : coat[3], n > .82 && x > 7 && x < 22 ? rock.map(v => v * 255) : ink);
@@ -46157,7 +48274,7 @@ function* wayOver(S, from, to) {
     for (let x = -far; x <= far; x += 6, yield)
       for (let y = -far; y <= far; y += 6) {
         const q = norm(add(mul(d, R), add(mul(e, x), mul(g, y))));
-        if (keptBy(q, 20)) more[walkCell(q)] = 60;
+        if (keptBy(q, 20) || campBy(q, 12)) more[walkCell(q)] = 60;
       }
   }
   yield;
@@ -46223,7 +48340,7 @@ function standsBy(S, b, from) {
           (p.sea && hand < .4 ? 5 : 0) +
           .4 * Math.max(Math.abs(hand - h[0]) - 2, 0) +
           keep.reduce((s, [q, w]) => s + (gapTo(q, d) < reach + w ? 9 : 0), 0) +
-          (keptBy(d, reach) ? 40 : 0);
+          (keptBy(d, reach) || campBy(d, reach) ? 40 : 0);
       if (!best || c < best.c) best = { c, d, b, face: b.dir };
     }
   return best;
@@ -51821,7 +53938,8 @@ function runsTo(p, d, pace) {
 }
 // (layPerson()) where their hands are while it is on its way to them, or they have it; or null
 function tossHands(p) {
-  if (p.hands) return p.hands;
+  const shows = showsHands(p);
+  if (shows || p.hands) return shows || p.hands;
   if (!(time - p.tosses < .25)) return null;
   const [y, z] = holdsIt(p);
   return [-1, 1].map(j => [.085 * j, y - .02, z]);
@@ -52200,6 +54318,10 @@ function hunterStep(dt) {
     return;
   }
   if (!(dt > 0)) return;
+  if (nightWatch(dt)) {
+    lettersFly(dt); stillStep(dt);
+    return;
+  }
   const here = mode === 'walk' ? me.dir : norm(cam.pos), sun = dot(here, sunDir()), S = sleeper,
     prey = mode === 'walk' && !me.hang && !planet.quiet && !planet.visit && !race.f && !(S && S.woke !== null && !S.yours && !S.still);
   if (H.how === 'has') {
@@ -56197,20 +58319,21 @@ function comes() {
     C.runs = time + 26;
     return H ? [() => onGround(H.mid), 2, 9] : null;
   }
-  const old = L.herds.find(H => H.mine), all = (old ? old.beasts : L.herds.flatMap(H => H.beasts.filter(b => !b.kid))).sort((a, b) => nearer(a.d, b.d));
+  const old = L.herds.find(H => H.mine && !H.camp),
+    all = (old ? old.beasts : L.herds.flatMap(H => H.beasts.filter(b => !b.kid))).sort((a, b) => nearer(a.d, b.d));
   const near = b => isNear(b.d, here, 125), b = all.slice(0, 8).find(b => near(b) && wayOpen(b.d)) || all[0];
   if (!b) return null;
   const goes = [() => onGround(b.d, 1.2), 1.8, 7];
-  if (b.marks) return goes;   // (one that stays with him has heard it too, and comes by itself)
+  if (b.marks) return goes; // (one that stays with him has heard it too, and comes by itself)
   if (old) old.call = time + .9;
   else {
     for (const H of L.herds) H.beasts = H.beasts.filter(o => o !== b);
     L.herds = L.herds.filter(H => H.beasts.length);
-    L.herds.push({ home: b.d, goal: b.d, mid: b.d, until: 0, beasts: [b], call: time + .9, beat: 0 });   // (it answers at once)
+    L.herds.push({ home: b.d, goal: b.d, mid: b.d, until: 0, beasts: [b], call: time + .9, beat: 0 }); // (it answers at once)
   }
   Object.assign(b, { friend: true, flee: -1, wait: 0, joins: 0 });
   // (from far off it would be long on its way, and from where there is none it would not get here: then it comes from beyond the next rise)
-  if (!near(b) || !wayOpen(b.d) && !inSight(onGround(b.d))) setsDown(b, outOfView(toward(here, b.d), 58, 40));
+  if (!near(b) || (!wayOpen(b.d) && !inSight(onGround(b.d)))) setsDown(b, outOfView(toward(here, b.d), 58, 40));
   Object.assign(C, { b, at: time, looked: time + 3.5, far: gapTo(b.d, here), near: 0, there: 0, side: 0 });
   return goes;
 }
@@ -56816,7 +58939,7 @@ function rollsOn(dt) {
   // (and then it stays with him for a while: the giant has an hour of its own, and would have it back at once; but not once he comes to where that lies,
   // nor on the evening when the people come)
   const S = sleeper;
-  if (time > Q.holds || Q.holds > time + 400 || town.comes !== null && town.of || foggy()) return null;
+  if (time > Q.holds || Q.holds > time + 400 || hillTown.comes !== null && hillTown.of || foggy()) return null;
   if (S && S.woke === null && dot(S.d, cam.pos) > 0 && gapTo(S.d, norm(cam.pos)) < 130) { Q.holds = -1e9; return null; }
   if (S && S.woke !== null && !S.yours) return null;
   return me.seated || me.sit ? null : 1;
@@ -57529,7 +59652,7 @@ function livesAbout(put, up, sun) {
       }
       if (!best) return;
       const deep = breedOf(best).low < 130;
-      put(H.mine ? 'his' : `herd ${i}`, deep ? 'low' : H.mine ? 'bugle' : 'calf', onGround(best.d, breedOf(best).leg + .6), 1, 170, {
+      put(H.mine && !H.camp ? 'his' : `herd ${i}`, deep ? 'low' : H.mine && !H.camp ? 'bugle' : 'calf', onGround(best.d, breedOf(best).leg + .6), 1, 170, {
         b: best,
         rate: clamp(breedOf(best).low / (deep ? 95 : 190), .6, 1.4)
       });
@@ -59718,7 +61841,7 @@ function wordLetter(x, y, c, ink, shows) {
 }
 const SPOKEN_INK = [.98, .95, .86];
 function layWords() {
-  const S = aloud, K = talk;
+  const S = aloud, K = saysNow();
   S.n = 0;
   if (!K.lines.length && !K.drift.length) return;
   const L0 = wordsLaid(), t = K.t;
@@ -59742,7 +61865,7 @@ function layWords() {
     row += .35; L.row = row;
   }
   for (const q of K.drift) {
-    const a = tale.t - q.t;
+    const a = blowsBy() - q.t;
     if (a < 0) continue;
     const w = a * a;
     wordLetter(
@@ -59753,19 +61876,19 @@ function layWords() {
       q.shows * smooth(1.5 + .8 * q.own, .2, a)
     );
   }
-  K.drift = K.drift.filter(q => tale.t - q.t < 2.4);
+  K.drift = K.drift.filter(q => blowsBy() - q.t < 2.4);
 }
 function blowsAway(L) {
   const L0 = wordsLaid(), rows = wrap(L.text, L0.room), first_ = (L.row ?? 0) - .35 - rows.length;
   let j = 0;
   rows.forEach((one, r) => {
     for (let x = 0; x < one.length; x++, j++)
-      if (one[x] !== ' ' && L.at[j] <= talk.t)
-        talk.drift.push({
+      if (one[x] !== ' ' && L.at[j] <= saysNow().t)
+        saysNow().drift.push({
           x: L0.x + (x + .5) * L0.cw,
           y: L0.y + (first_ + r) * L0.ch * 1.18,
           c: one[x],
-          t: tale.t + .5 * Math.random(),
+          t: blowsBy() + .5 * Math.random(),
           own: Math.random(),
           lot: Math.random(),
           shows: L.set || 1
@@ -61797,7 +63920,7 @@ function hurry(t) {
 // The sky's clock, a frame on. While it runs ahead the sky is drawn as it stands each moment, as after a jump
 // (skyNow()); from the moment it is back at its own pace it is drawn as it is for anyone standing there.
 function skyRuns(dt) {
-  const its = rollsOn(dt) ?? itsHour(dt) ?? nightWaits(dt);
+  const its = rollsOn(dt) ?? itsHour(dt) ?? campHour(dt) ?? nightWaits(dt);
   if (its !== null) {
     if (its !== 1 || sky.rate !== 1) sky.at = -Infinity;
     sky.rate = its; sky.ahead += (its - 1) * dt;
@@ -62043,7 +64166,7 @@ function drawScene() {
   // A read signal's beam burns low and grey. Once all are read they come back up in the world's colour,
   // reach higher and pulse together, as the drone's chord completes.
   const beams = new Float32Array(20), done = p.beacons.length > 0 && p.beacons.every(b => b.got);
-  p.beacons.forEach((b, i) => beams.set([...b.base, b.dark ? 0 : b.got && !done ? .25 : 1], i * 4));
+  p.beacons.forEach((b, i) => beams.set([...b.base, b.dark ? 0 : b.low !== undefined ? b.low * flickers(i) : b.got && !done ? .25 : 1], i * 4));
   gl.uniform4fv(u.uBeacon, beams); gl.uniform1f(u.uChorus, done ? 1 : 0);
   // The signal being read, if one is (the last one read goes up with the chorus instead), and where on its beam its
   // colour's edge stands now, in metres up from its foot: in the eye's sky (the eye 2 m out from the beam's middle at
@@ -62235,7 +64358,7 @@ function drawScreen() {
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, letters.n); gl.disable(gl.BLEND);
     gl.bindVertexArray(lifeShapes.quad);
   }
-  if (planet.quiet && mode === 'walk') { layWords(); wordsDrawn(ink); }
+  if ((planet.quiet || camps.length) && mode === 'walk') { layWords(); wordsDrawn(ink); }
 }
 // what both of the passes that draw on the screen itself go by
 function onScreen({ p, u }, ink) {
@@ -62348,6 +64471,8 @@ function fDoes() {
   if (mode === 'fly') return ship.lands || ship.leaving || (ship.guide && (ship.guide.lands || !ship.guide.low)) ? '' : 'land';
   if (me.hang) return sleeper && sleeper.yours && aboard() ? letsOff(sleeper) : 'let go';
   if (talk.q) return SAID.length && talk.todo.length + talk.lines.length ? 'go on' : 'hang up';
+  if (speech.lines.length && !me.mount) return 'go on';
+  if (someoneBefore()) return 'talk';
   if (holdsHere()) return 'hold it up';
   if (lightsUpNow() && !incoming.in) return '';   // (nothing is said then)
   // (nor is anybody asked back into a box that has said what it had to say, while there is another that rings; f lifts it all the same)
@@ -64377,9 +66502,10 @@ async function newPlanet(seed, at, wake) {
     me.mount = me.hang = me.drift = null; me.wide = 0; me.grip = 1; me.go = [0, 0, 0]; me.off = [0, 0, 0];
     me.dip = me.dipV = 0; me.slide = me.slid = null; kite.open = false; kite.spread = 0;
     thrown.length = ringsLeft.length = 0; planet.visit = false; sleeper = null; leavesTown();
-    planet.hill = planet.since = planet.wonder = null; townFor(null); dream.none = null; dream.due = 0; quake = null;
-    Object.assign(almanac, { sun: null, from: null, job: null, fresh: true }); design(seed); layFog(seed, wake);
-    closeIn();
+    planet.hill = planet.since = planet.wonder = null; townFor(null); camps.length = 0;
+    Object.assign(speech, { who: null, lines: [], todo: [], drift: [] }); dream.none = null; dream.due = 0;
+    quake = null; Object.assign(almanac, { sun: null, from: null, job: null, fresh: true }); design(seed);
+    layFog(seed, wake); closeIn();
     // (the scene may have the sleeper of another kind of world in it: then this one's is built when it is wanted)
     if (dream.kind && dream.kind !== (planet.quiet ? 'quiet' : planet.walks)) {
       if (dream.made) gl.deleteProgram(dream.made.p);
@@ -64424,6 +66550,7 @@ async function newPlanet(seed, at, wake) {
       await eased(town.work);
       town.work = null;
     }
+    if (!wake) await eased(pitchCamps(seed, hill || about ? planet.beacons[+(was[6] || (was[3] || '').slice(-1))] : null));
     await eased(highGround());
     settle(); palWaits();
     // (again, if the graphics were lost and made anew meanwhile)
@@ -64450,7 +66577,7 @@ async function newPlanet(seed, at, wake) {
       f.got = fnd[i] === '1';
     });
     if (planet.quiet) inTheirOrder(hasLifted(seed));
-    leftAsWas(kept[seed]); signals = planet.beacons.filter(b => b.got).length;
+    leftAsWas(kept[seed]); signals = planet.beacons.filter(b => b.got).length; campsLow();
     // the landform stood in, and the order the signals were read in, where the record still says (a record written
     // without it has it all unknown)
     planet.mark.got = stood === '1';
@@ -64599,7 +66726,7 @@ function frame(now) {
     murkStep(dt);
     lifeStep(dt);
     stoneStep(dt); palStep(dt);
-    townStep(dt);
+    campsNow(dt); townStep(dt); hillStep(dt);
     wildStep(dt);
     skeinStep(dt);
     yonderStep(dt);
