@@ -48,11 +48,11 @@ Come down on the sea under it and your boots carry you over the water. Look up, 
 `space` a leap, and it swims. It is yours from then on: it has a name and a mark you know it by, comes along, sees what you miss, and finds you
 on the next world.
 
-![walking up to a tall antlered animal that bends its head down; then up onto its back and away at a gallop](shots/ride.avif)
+![walking up to a tall antlered animal, that bends its neck round him as he strokes it; then round to its side, up onto its back and away at a gallop](shots/ride.avif)
 
 | | |
 |---|---|
-| ![kneeling in the grass with a hare pressed into the glove](shots/hare.jpg) | ![kneeling at dusk beside a fox that lets itself be scratched, the lantern lit, the legs of a tall animal right behind them](shots/fox.jpg) |
+| ![he kneels on a green slope, his hand on the head of a brown hare that holds quite still](shots/hare.jpg) | ![at dusk on a violet moor a fox sits before him with its eyes shut, his hand behind its ear, small lights about them](shots/fox.jpg) |
 
 **Play.** Every light gives you a note of a wooden flute, on the keys `1` to `5`, and sings you a short song on them. The world listens to
 songs. This one is `1 1 1`:
@@ -118,6 +118,14 @@ last light you read, and nothing is lost. For whoever would rather look at the s
 
 ![by night in the snow, under northern lights: a small light hits something black with thin legs, and letters run over its body; it charges, leaps aside of the next light, rears up, is hit once more, and bursts into hundreds of letters, which fall like snow](shots/fight.avif)
 
+**The last letter.** On the first world of ice you come to there is a post office, and it has one letter left. Four postmen have taken it
+out, and each time it came back. It is for *the house with the green door*, and on the back each of the four has written what he found
+there. `E` holds it before your eyes. That is all the help there is. There are poles to follow through a storm, a sledge, which is yours
+from then on wherever there is snow, a very long way down, a bench, and something that goes by at night and does not stop. It takes a
+quarter of an hour, and it is told once.
+
+![on a postman's sledge he goes down a long white slope in the evening light, a shaggy animal galloping at his side; over an edge they fly, and his coat opens](shots/sledge.avif)
+
 **Come back.** A world you have finished is not the same an hour later, or tomorrow, or in a week. And about one world in
 twenty-five is wrong from the start. You will know.
 
@@ -148,7 +156,8 @@ on. They sit behind the `#`, the part of an address that a browser never sends t
 | `F` | whatever the moment offers, and it says what: land, pet, ride, climb, take hold, call the ship |
 | `space` | jump; hold it in the air for the kite, and in the water to be pulled out by it |
 | `shift` | run, gallop, boost |
-| `C` | sit down, and the day goes by; on a slope, slide |
+| `C` | sit down, and the day goes by; on a slope, slide; beside the sledge, get on it |
+| `E` | the letter, as long as you carry one |
 | `1` to `5` | the flute, a note for every light you have read |
 | `R` | hold it to catch a sound; press it, and the tape plays, or comes back to you |
 | `tab` | chart |
@@ -163,13 +172,14 @@ and a quick tap there throws a light to where you tapped.
 
 ## Worlds to try
 
-A planet comes from the seed in the address, so `?seed=dust` is the same place for everyone. Any word will do.
+A planet comes from the seed in the address, so `?seed=dust` is the same place for everyone. Any word will do. (`?seed=last-letter` is a
+world of ice, for whoever has not been to the post office yet.)
 
 | | |
 |---|---|
 | ![sitting on a headland beside a pole with two ribbons, a slender animal looking down at him, the planet's ring standing over the sea and the low sun](shots/sunset.jpg) | ![the ship standing on a meadow on long legs, like a heron with a little flag, and he on his way to it](shots/lander.jpg) |
 | `?seed=amber` | `?seed=coral` |
-| ![tall humped animals among banded towers of rock in a desert, a beam of blue light behind them](shots/desert.jpg) | ![green curtains of aurora over the snow at night, crystals as high as towers under them, a shaggy animal beside him](shots/aurora.jpg) |
+| ![long-necked animals among banded towers of rock in a desert, a beam of blue light and the planet's ring behind them](shots/desert.jpg) | ![green curtains of aurora over a white mountain at night, a humped animal beside him in the snow](shots/aurora.jpg) |
 | `?seed=dust` | `?seed=glacier` |
 | ![a river of lava runs past him toward a black tower of rock; over it the crescent of a giant striped planet](shots/giant.jpg) | ![white animals with long swept horns on a red and violet moor, beside a beam of yellow light](shots/herd.jpg) |
 | `?seed=nova` | `?seed=tarn-7` |
