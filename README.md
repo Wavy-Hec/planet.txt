@@ -64,9 +64,17 @@ spots, and are shy for about as long as you stand still.
 |---|---|
 | ![a spotted fawn with large dark eyes on a green hill, a beam of light behind it](shots/fawn.jpg) | ![a musk ox in the snow, its horns curved down and up again, crystals behind it](shots/ox.jpg) |
 
+Some of the small ones let you near as well. Now and then a hare lies flat and trusts that you have not seen it: go up to it slowly, hold out your
+hand, and it shuts its eyes. In the desert these go on two legs and have a tail longer than themselves. A fox comes to nobody, only to one who sits
+down and is still.
+
 | | |
 |---|---|
-| ![he kneels in long grass with the light in it, his hand on the head of a brown hare that holds quite still](shots/hare.jpg) | ![at dusk on a violet moor a fox sits before him with its eyes shut, his hand behind its ear, small lights about them](shots/fox.jpg) |
+| ![he kneels among yellow flowers and red mushrooms, his hand on the head of a brown hare that has laid its ears back and shut its eyes](shots/hare.jpg) | ![at dusk on a violet moor a red fox sits before him and looks up at him, his hand on its head, small lights about them](shots/fox.jpg) |
+
+The one on the ice is white and goes where you go, a little way off. Sometimes it hears something under the snow.
+
+![he sits in the snow among blue crystals; a white fox trots up, stops and listens, goes up in an arch and into the snow head first, shakes its head and sits down before him; a hare looks on](shots/pounce.avif)
 
 **Play.** Every light gives you a note of a wooden flute, on the keys `1` to `5`, and sings you a short song on them. The world listens to
 songs. This one is `1 1 1`:
