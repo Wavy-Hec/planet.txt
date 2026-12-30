@@ -55,16 +55,23 @@ Come down on the sea under it and your boots carry you over the water. Look up, 
 `space` a leap, and it swims. It is yours from then on: it has a name and a mark you know it by, comes along, sees what you miss, and finds you
 on the next world.
 
-![walking up to a tall antlered animal, that bends its neck round him as he strokes it; then round to its side, up onto its back and away at a gallop](shots/ride.avif)
+![he walks up beside a great elk, that lowers its head to him, and strokes its neck; then he is up on its back and away at a gallop](shots/ride.avif)
+
+Every kind of world has animals of its own: elk, roe deer, white antelopes, long-legged ones in the desert, musk oxen on the ice. Their young have
+spots, and are shy for about as long as you stand still.
 
 | | |
 |---|---|
-| ![he kneels on a green slope, his hand on the head of a brown hare that holds quite still](shots/hare.jpg) | ![at dusk on a violet moor a fox sits before him with its eyes shut, his hand behind its ear, small lights about them](shots/fox.jpg) |
+| ![a spotted fawn with large dark eyes on a green hill, a beam of light behind it](shots/fawn.jpg) | ![a musk ox in the snow, its horns curved down and up again, crystals behind it](shots/ox.jpg) |
+
+| | |
+|---|---|
+| ![he kneels in long grass with the light in it, his hand on the head of a brown hare that holds quite still](shots/hare.jpg) | ![at dusk on a violet moor a fox sits before him with its eyes shut, his hand behind its ear, small lights about them](shots/fox.jpg) |
 
 **Play.** Every light gives you a note of a wooden flute, on the keys `1` to `5`, and sings you a short song on them. The world listens to
 songs. This one is `1 1 1`:
 
-![playing the flute on a meadow: rings of small letters run out over the grass, and a herd of antlered animals gallops up](shots/song.avif)
+![playing the flute on a meadow: rings of small letters run out over the grass, a herd of elk comes over the hill, and one of them bends its head down to him](shots/song.avif)
 
 What the others do, and what they do where nothing grows or there is no air, is for you to find out.
 
@@ -188,7 +195,7 @@ world of ice, for whoever has not been to the post office yet.)
 | `?seed=amber` | `?seed=coral` |
 | ![long-necked animals among banded towers of rock in a desert, a beam of blue light and the planet's ring behind them](shots/desert.jpg) | ![green curtains of aurora over a white mountain at night, a humped animal beside him in the snow](shots/aurora.jpg) |
 | `?seed=dust` | `?seed=glacier` |
-| ![a river of lava runs past him toward a black tower of rock; over it the crescent of a giant striped planet](shots/giant.jpg) | ![white animals with long swept horns on a red and violet moor, beside a beam of yellow light](shots/herd.jpg) |
+| ![a river of lava runs past him toward a black tower of rock; over it the crescent of a giant striped planet](shots/giant.jpg) | ![white antelopes with long swept horns on a moor full of violet flowers, beside a beam of yellow light; one of them looks out from behind a fir](shots/herd.jpg) |
 | `?seed=nova` | `?seed=tarn-7` |
 
 ## How it works
@@ -251,9 +258,20 @@ What lies on the ground stays where it lies. The marks of grass, sand and snow a
 squares that double in size with distance, so they come toward you as you walk and do not swim. Detail finer than about four characters fades out,
 because it would only show as static.
 
-The animals, trees, crystals, the ship and the great things are triangles, drawn into the same buffer before the characters are chosen. A fir is made in the vertex
-shader from its place, its size and a number of its own, so no two are alike and none changes as you walk up to it. The giants are signed distance
-functions on a skeleton, marched with the land. A copy of the same shape in the script, alike to a millimetre, is what your hands hold on to.
+The animals, trees, crystals, the ship and the great things are triangles, drawn into the same buffer before the characters are chosen. A
+fir is made in the vertex shader from its place, its size and a number of its own, so no two are alike and none changes as you walk up to
+it.
+
+No animal comes out of a file. Where there is muscle on its bones is written down as rounded cones, and while a world is made a skin is
+grown over those: about twenty thousand triangles for each kind, with eyes, lids, ears, horns and hair set on it. A hand laid on one follows
+that skin.
+
+For thirteen metres round you the ground is triangles too: grass, ferns, flowers, roots, stones and shells, two dozen shapes set down by the
+hundred. Where each stands is worked out from the place itself, so all of it is there again when you come back. It leans in the wind, bends
+away from your feet and lies flat under the ship.
+
+The giants are signed distance functions on a skeleton, marched with the land. A copy of the same shape in the script, alike to a
+millimetre, is what your hands hold on to.
 
 The signals and the tunes are synthesised as you play. Steps, hooves, water, wind, rain and birds are recordings from the public domain;
 [SOUNDS.md](SOUNDS.md) says who made each.

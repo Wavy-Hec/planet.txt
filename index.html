@@ -7157,6 +7157,221 @@ function ball(round = 8, rows = 3) {
   return [new Float32Array(at), new Uint16Array(tri)];
 }
 
+// pass 1b, too: what is at his feet. Near by the grass is blades, a stone has sides and throws a shade, and a flower has petals: small things of a
+// few triangles each (SODS), many of them alike, drawn over the scene as the animals are and in the same light. Further off they go down into the
+// ground, and the letters that have been there all along stand for them (plantsFor()). No ray is marched for them.
+// (TRODS: how many of his last steps the grass still knows of)
+const TRODS = 6;
+const SOD_SHAPE = `#version 300 es
+precision highp float;
+precision highp int;
+layout(location = 0) in vec4 aAt;       // a point of it: to the right, up and ahead, m; and how far the wind can bend it there
+layout(location = 1) in vec4 aFace;     // which way it faces, and its colour: from 0, the one, to 1, the other; 2 the yolk of a flower
+layout(location = 2) in vec3 aSide;     // how far that is from the middle of its blade, to the right and ahead; and how much of the light gets there
+layout(location = 3) in vec4 aFoot;     // where it stands, from uRoot, and how large it is
+layout(location = 4) in vec4 aUp;       // which way is up for it, and how far it is turned round that
+layout(location = 5) in vec4 aCoat;     // its one colour, and how much of the sun is on it
+layout(location = 6) in vec4 aTips;     // the other, and how strongly that glows
+layout(location = 7) in vec4 aOf;       // its material; what its outlines go by; a number of its own; how much of the way out it is to be seen
+uniform vec3 uFwd, uRight, uUp, uSun, uPos, uRoot;   // (uRoot: from the eye)
+uniform vec2 uFov;
+uniform float uSeaR, uPix, uReach, uClock, uLeast;   // (uLeast: a lower sun than that throws the shade of one so high)
+uniform vec4 uBlow, uTrod[${TRODS}];    // the wind (woodWind()); where he has trodden lately, from the eye, and how much of that is left
+uniform vec4 uBlast;                    // the ground under the ship, from the eye, and how hard its wind comes down there
+uniform int uPass;
+out vec3 vAt, vFace, vOn;
+out vec2 vTone;                         // its colour; how much of the light gets there
+flat out vec4 vCoat, vTips, vOf;
+void main() {
+  gl_Position = vec4(2., 2., 2., 1.);
+  vec3 up = aUp.xyz, foot = uRoot + aFoot.xyz;
+  float far = length(foot), out_ = uReach * aOf.w, grown = smoothstep(out_, out_ * .7, far), size = aFoot.w, z = dot(foot, uFwd), about = 1.2 + size;
+  if (grown <= 0. || z < -about || abs(dot(foot, uRight)) > max(z, 0.) * uFov.x + about * 1.3
+    || abs(dot(foot, uUp)) > max(z, 0.) * uFov.y + about * 1.3) return;
+  vec3 ax = normalize(cross(up, abs(up.y) < .9 ? vec3(0., 1., 0.) : vec3(1., 0., 0.))), az = cross(ax, up),
+    x = ax * cos(aUp.w) + az * sin(aUp.w), y = cross(x, up);
+  // (no blade is thinner than a sample of the picture, or it would come and go as one walks)
+  float wide = length(aSide.xy) * size, more = wide > 0. ? max(1., .75 * far * uPix / wide) : 1., bends = aAt.w * size * grown;
+  vec3 p = aAt.xyz * size;
+  p.xz += aSide.xy * size * more; p.y *= grown;
+  vOn = p; vAt = foot + x * p.x + up * p.y + y * p.z;
+  vFace = x * aFace.x + up * aFace.y + y * aFace.z;
+  if (bends > 0.) {
+    if (uBlow.w >= 0.) {
+      // the gusts that cross the letters of the grass (plantsFor()) cross this too
+      float gust = max(sin(uClock * .55 - dot(uPos + foot, uBlow.xyz) * .11), 0.), own = aOf.z * 6.28 + p.x * 3.; gust *= gust; gust *= gust;
+      float lean = (.1 * sin(uClock * 1.4 + own) + .5 * gust + .07 * gust * sin(uClock * 6. + own)) * (.5 + uBlow.w);
+      vAt += (uBlow.xyz * lean - up * lean * lean * .45) * bends;
+    }
+    // the ship lays it flat all round where it comes down
+    if (uBlast.w > 0.) {
+      vec3 v = foot - uBlast.xyz;
+      v -= up * dot(v, up);
+      float d = length(v), k = uBlast.w * smoothstep(13., 3., d) * (.8 + .2 * sin(uClock * 21. + aOf.z * 9. - d * 2.));
+      vAt += (v / max(d, .1) * .85 - up * .5) * k * bends;
+    }
+    // and it gives way to whoever walks through it, and gets up again behind him
+    for (int i = 0; i < ${TRODS}; i++) {
+      if (uTrod[i].w <= 0.) continue;
+      vec3 v = foot + x * p.x + y * p.z - uTrod[i].xyz;
+      v -= up * dot(v, up);
+      float d = length(v), k = uTrod[i].w * smoothstep(.8, .22, d);
+      vAt += (v / max(d, .04) * .7 - up * .62) * k * bends;
+    }
+  }
+  // (the further off, the more its colour is the ground's, which goes on where there is none of it)
+  vTone = vec2(aFace.w * (bends > 0. && aTips.w <= 0. && aOf.y < 5. ? mix(.4, 1., smoothstep(uReach, uReach * .45, far)) : 1.), aSide.z); vCoat = aCoat;
+  vTips = aTips; vOf = aOf;
+  if (uPass == 0) {
+    // (its shadow, as an animal's: LIFE_SHAPE)
+    vec3 s = uSun;
+    float high = dot(up, s);
+    if (high < uLeast) { s = normalize(s + up * (uLeast - high)); high = dot(up, s); }
+    vAt -= s * dot(up, vAt - foot) / high;
+  }
+${BENT}  z = dot(vAt, uFwd);
+  gl_Position = vec4(dot(vAt, uRight) / uFov.x, dot(vAt, uUp) / uFov.y, z - .2, z);
+}`;
+const SOD_LOOK = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+precision highp sampler3D;
+uniform sampler2D uInfo;
+uniform sampler3D uNoise;
+uniform int uPass;             // 0 its shadow, 1 its colour, 2 what the cell pass is told of it
+uniform vec4 uLamps[6];
+uniform vec3 uPos, uSun, uSunL, uSkyL, uBounce, uMoonL, uMoonD;
+uniform vec4 uTwilight, uOwnAt;
+uniform float uMoonUp, uDark, uHaze, uShade, uLost;
+in vec3 vAt, vFace, vOn;
+in vec2 vTone;
+flat in vec4 vCoat, vTips, vOf;
+out vec4 o;
+float n3(vec3 p) { vec3 i = floor(p), f = p - i; f *= f * (3. - 2. * f); return textureLod(uNoise, (i + f + .5) / 32., 0.).r; }
+${THROUGH_AIR}
+float lamp(float dark, float t) {
+  float open = 1. - uTwilight.z,
+    night = mix(${OWN_LAMP[0].toFixed(2)} / (1. + t * t / ${OWN_LAMP[1].toFixed(1)}), ${MOON_LAMP.toFixed(2)} / (1. + t * t * ${MOON_REACH.toFixed(1)} / 250.),
+      uMoonUp);
+  return dark * mix(${LAMP_HOLD.toFixed(2)} / (1. + t * t * ${LAMP_SHORT.toFixed(1)} / 250.), night, open * open);
+}
+${OWNS}
+${SEEN_IN_WATER}void looks() {
+  float t = length(vAt);
+  gl_FragDepth = t / (t + 60.);
+  if (uPass == 0) {
+    vec4 g = texelFetch(uInfo, ivec2(gl_FragCoord.xy), 0);
+    int m = int(g.r * 255. + .5);
+    float far = -120. * log(max(1. - g.b, .002));
+    if (!(m >= ${SAND} && m <= ${SNOW} || m == ${ICE}) || abs(far - t) > .8 + .05 * t) discard;
+    o = vec4(vec3(1. - uShade * vCoat.a), 1.);
+    return;
+  }
+  // (hard: what has sides and edges to it; the rest is thin, and the sun shines through)
+  bool hard = vOf.x == ${ROCK}. || vOf.x == ${ICE}. || vOf.x == ${TREE}.;
+  float tone = clamp(vTone.x, 0., 1.), glow = vTips.a * tone * (vTone.x > 1.5 ? 0. : 1.) * (hard ? 1. : .3 + .7 * uDark);
+  if (uPass == 2) {
+    if (uLost > 0. && exp(-t * uHaze) < .16) { o = vec4(${CLOUD}. / 255., 0., 1. - exp(-t / 120.), 0.); return; }
+    o = vec4(vOf.x / 255., clamp(glow, 0., 1.), 1. - exp(-t / 120.), vOf.y / 255.);
+    return;
+  }
+  vec3 rd = vAt / t, n = normalize(vFace), d = normalize(uPos + vAt);
+  if (hard) { n = normalize(cross(dFdx(vAt), dFdy(vAt))); if (dot(n, rd) > 0.) n = -n; }
+  float sun = vCoat.a, up = dot(n, d);
+  vec3 coat = vTone.x > 1.5 ? vec3(.7, .37, .03) : mix(vCoat.rgb, vTips.rgb, tone);
+  coat *= hard ? .62 + .76 * n3(vOn * 9. + vOf.z * 40.) : .84 + .32 * n3(vOn * 13. + vOf.z * 40.);
+  vec3 light = uSunL * sun * max(dot(n, uSun) * .78 + .22, 0.) + uSkyL * (.95 + .4 * up) * (2. - sun) + uBounce * sun * (.5 - .5 * up)
+    + uMoonL * max(dot(n, uMoonD), 0.) + owns(${OWN_HUE}, n, rd, t, uDark);
+  if (!hard) light += uSunL * sun * .5 * pow(max(dot(rd, uSun), 0.), 3.);
+  // (in broad day a small light does nothing to it)
+  for (int i = 0; i < 6; i++) {
+    vec3 to = uLamps[i].xyz - vAt;
+    float far = length(to);
+    light += vec3(1., .52, .19) * min(uDark * 2., 1.) * uLamps[i].w * max(dot(n, to) / far * .75 + .25, 0.) / (1. + far * far * .3) * step(.12, far);
+  }
+  o = throughAir(coat * (light * vTone.y + glow * 6.), rd, t);
+}
+${WETTED}`;
+
+// pass 1b, the animals near by, each a skin over its bones (growsHide()), lit and drawn into the characters as those further off are, which are laid in
+// rounded pieces: so what colours it is LIFE_LOOK, told where to look for its colour, that an eye is wet, and that horn has no hairs.
+//
+// The bones of an animal: three of the trunk, from its chest back; four of each leg (before left and right, behind left and right), the last its
+// hoof; three of the neck; its skull and its jaw; and of each side its ear, its upper lid and its horn; and two of the tail
+const OF_BEAST = { trunk: 0, legs: 3, neck: 19, skull: 22, jaw: 23, ears: 24, lids: 26, horns: 28, tail: 30, bones: 32 };
+const HIDE_SHAPE = `#version 300 es
+precision highp float;
+precision highp int;
+layout(location = 0) in vec3 aAt;       // a place on it as it stands, m of an animal of size 1
+layout(location = 1) in vec4 aFace;     // which way that faces; and how far the wind takes it along
+layout(location = 2) in uvec4 aBones;   // the three bones it holds to, and the one its hairs lie along
+layout(location = 3) in vec4 aHolds;    // how much to each; and what it is, in thirds: 0 coat, 1 an eye, 2 bare
+layout(location = 4) in vec4 aHue;      // its own colour (the root of it), and how much of this one's coat there is instead
+layout(location = 5) in vec4 aMask;     // how much there is of its sock, of its blaze, of the spots of a young one; and how open it lies to the light
+layout(location = 6) in vec4 aHair;     // where it is along that bone, m, and how thick the limb is there; on an eye, which way from the middle of it
+uniform vec4 uBone[${OF_BEAST.bones * 3}];           // for every bone three rows that take a place as it stands to where it is now, from the eye
+uniform vec4 uGround, uSway;            // the ground under it (as aGround in LIFE_SHAPE); which way its hair is blown, m, and where in that it is
+uniform vec3 uFwd, uRight, uUp, uSun, uPos, uCoat, uPale;
+uniform vec3 uSocks[4];
+uniform vec2 uFov, uWears;                // (uWears: how much of a blaze it has, and of spots)
+uniform float uSeaR, uPart, uLit, uThick;   // (uThick: how much thicker its horns have to be to be seen from so far)
+uniform int uPass;
+out vec3 vAt, vFace, vOn, vHue, vRest;
+flat out vec4 vPart, vLit, vPlane, vMid;
+void main() {
+  ivec3 b = ivec3(aBones.xyz) * 3;
+  vec4 p = vec4(aAt, 1.), x = uBone[b.x] * aHolds.x + uBone[b.y] * aHolds.y + uBone[b.z] * aHolds.z,
+    y = uBone[b.x + 1] * aHolds.x + uBone[b.y + 1] * aHolds.y + uBone[b.z + 1] * aHolds.z,
+    z = uBone[b.x + 2] * aHolds.x + uBone[b.y + 2] * aHolds.y + uBone[b.z + 2] * aHolds.z;
+  vAt = vec3(dot(x, p), dot(y, p), dot(z, p));
+  vFace = normalize(vec3(dot(x.xyz, aFace.xyz), dot(y.xyz, aFace.xyz), dot(z.xyz, aFace.xyz)));
+  if (int(aBones.x) >= ${OF_BEAST.horns} && int(aBones.x) < ${OF_BEAST.tail}) vAt += vFace * uThick;
+  vAt += uSway.xyz * max(aFace.w, 0.) * (.65 + .5 * sin(uSway.w + aAt.z * 7. + aAt.y * 4.));
+  int leg = clamp((int(aBones.w) - ${OF_BEAST.legs}) / 4, 0, 3);
+  vec3 hue = mix(aHue.rgb * aHue.rgb, uCoat, aHue.a);
+  vHue = mix(mix(hue, uSocks[leg], aMask.x), uPale, aMask.y * uWears.x) * aMask.w;
+  vOn = aHair.xyz; vRest = aAt;
+  vPart = vec4(uPart, floor(aHolds.w * 3. + .5), aMask.z * uWears.y, 0.); vLit = vec4(uLit, 0., ${BEAST}., 0.); vPlane = uGround;
+  vMid = vec4(0., 0., 0., aHair.w);
+  if (uPass == 0) {
+    // (its shadow, as LIFE_SHAPE has it)
+    vec3 g = uGround.xyz, s = uSun;
+    float high = dot(g, s);
+    if (high < .24) { s = normalize(s + g * (.24 - high)); high = dot(g, s); }
+    vAt -= s * (dot(g, vAt) - uGround.w) / high;
+  }
+${BENT}  float far = dot(vAt, uFwd);
+  gl_Position = vec4(dot(vAt, uRight) / uFov.x, dot(vAt, uUp) / uFov.y, far - .2, far);
+}`;
+const HIDE_LOOK = [
+  ['flat in vec4 vCoat, vLit, vPlane, vMid;', 'in vec3 vHue, vRest;\nflat in vec4 vPart, vLit, vPlane, vMid;\n#define vCoat vec4(vHue, vPart.x)'],
+  ['  float r = max(vMid.w, .03),', '  if (vMid.w <= 0.) return 0;\n  float r = max(vMid.w, .03),'],
+  ['void looks() {', `// its colour there. An eye is dark, brown round the pupil and lighter below, where the light falls in; a young one has spots on its back
+vec3 worn() {
+  if (vPart.y == 1.) {
+    vec3 e = normalize(vOn);
+    vec3 iris = mix(vec3(.15, .062, .02), vec3(.034, .014, .007), smoothstep(-.6, .3, e.y));
+    iris = mix(iris, vec3(.016, .008, .006), smoothstep(.55, .82, length(e.xy)));
+    return mix(iris, vec3(.004, .003, .004), smoothstep(.5, .38, length(e.xy * vec2(.86, 1.45))));
+  }
+  if (vPart.z <= 0.) return vHue;
+  vec2 at = vRest.zy * 6.2 + step(0., vRest.x) * 17., i = floor(at), own = vec2(speck(vec3(i, 3.)), speck(vec3(i, 8.)));
+  return mix(vHue, vec3(.8, .7, .55), vPart.z * smoothstep(.25, .14, length(at - i - .5 - (own - .5) * .45)) * step(own.x + own.y, 1.5));
+}
+// and what an eye gives back: a window of sky high up in it, from wherever one looks into it, and at night the point of a lamp
+vec3 gleams(vec3 n, vec3 rd, vec3 d, float t) {
+  if (vPart.y != 1.) return vec3(0.);
+  vec3 e = normalize(vOn);
+  float there = smoothstep(.22, .12, length((e.xy - vec2(0., .34)) * vec2(1., .8))) * step(0., e.z) * smoothstep(16., 8., t), edge = 1. - max(dot(n, -rd), 0.);
+  return (uSkyL * 1.3 + uSunL * vLit.x * .4 + uMoonL * .8 + vec3(.26, .22, .16) * uDark / (1. + t * t * .03)) * there + uSkyL * .3 * edge * edge * edge;
+}
+void looks() {`],
+  ['  vec3 coat = vCoat.rgb;\n  if (vCoat.a < 253.5) {\n    coat *= .8 + .4 * mottle(vOn * 3.4 + vCoat.a);',
+    '  vec3 coat = worn();\n  if (vPart.y != 1.) {\n    coat *= .8 + .4 * mottle(vRest * 3.4 + vCoat.a);'],
+  ['  o = throughAir(coat * (light + vLit.y * 6.), rd, t);', '  o = throughAir(coat * light + gleams(n, rd, d, t), rd, t);']
+].reduce((s, [a, b]) => { if (s.split(a).length !== 2) throw new Error('HIDE_LOOK: ' + a); return s.replace(a, () => b); }, LIFE_LOOK);
+
 // The water of a stream: a ribbon of triangles in its bed, drawn over the scene as the animals are. Slow water is the sea's
 // shallows with flecks going down it; where it falls it is white, in upright strokes, as the beams are.
 const STREAM_SHAPE = `#version 300 es
@@ -7268,12 +7483,14 @@ function bigOnes() {
   scene = program(QUAD, sceneWith(dream.on ? dream.kind : null)); level = program(QUAD, LEVEL);
   wonderPic.p = program(WONDER_SHAPE, WONDER_LOOK);
   [sift, fill, deepen] = [SIFT, FILL, DEEPEN].map(p => program(QUAD, p));
-  life = program(LIFE_SHAPE, LIFE_LOOK); figure_.p = program(HIS_SHAPE, HIS_LOOK);
+  life = program(LIFE_SHAPE, LIFE_LOOK); figure_.p = program(HIS_SHAPE, HIS_LOOK); sod.p = program(SOD_SHAPE, SOD_LOOK);
+  pelts.p = program(HIDE_SHAPE, HIDE_LOOK); sod.vao = null;
+  for (const S of Object.values(pelts.skins)) S.vao = null;
   stream = program(STREAM_SHAPE, STREAM_LOOK);
   [craft.p, craft.q] = [CRAFT_LOOK, CRAFT_MARK].map(f => program(CRAFT_SHAPE, f));
   craft.made = false; SORTS[TREE].p = program(WOOD_SHAPE, WOOD_LOOK); SORTS[CRYSTAL].p = program(GEM_SHAPE, GEM_LOOK);
   SORTS[SPIRE].p = program(TOWER_SHAPE, TOWER_LOOK);
-  owed = [scene, sift, fill, deepen, level, life, figure_.p, stream, ...Object.values(SORTS).map(q => q.p), wonderPic.p];
+  owed = [scene, sift, fill, deepen, level, life, figure_.p, sod.p, pelts.p, stream, ...Object.values(SORTS).map(q => q.p), wonderPic.p];
   townPic.p = townPic.vao = townPic.tex = null; bigAsked = true; setsFence();
 }
 const isMade = q => (sideways ? gl.getProgramParameter(q.p, sideways.COMPLETION_STATUS_KHR) : passed());
@@ -8290,6 +8507,8 @@ function plantsFor({ pos: c, fwd: F, right: R }, Q, seen = true) {
   if (!seen) return;
   const { cw, ch } = view, W = view.wide, H = view.high, f = lens(), t = time, air = planet.atmo > 0 ? 1 - .85 * murk.now : 0, blow = levelAt(up)[0],
     hues = huesNow(), out = (1 - .42 * murk.now) * (1 - murk.shuts) * lerp(.64, 1, P.reach);
+  // (how far out what is at his feet is there itself: sodStep())
+  const inTheRound = Q === P && sod.items.length ? sod.reach : 0;
   // (these are of the plant being drawn. deep: as far off as it is, as the letters have that)
   let q, X, Y, far, deep, shows, fx, fy;
   // one letter of it: how far to the side of the foot and over it, in pixels, and how light, 0 low down to 1 at the tip
@@ -8360,6 +8579,10 @@ function plantsFor({ pos: c, fwd: F, right: R }, Q, seen = true) {
       shows = Math.min((reach - far) / Math.min(soft, reach / 2), (z - .8) * 2.5, 1); fx = clamp(x, 0, W);
       fy = clamp(y, 0, H);
       if (hunt.draws) shows *= leansBy(q.p, R);
+      if (inTheRound && far < inTheRound) {
+        shows *= lerp(q.kind === 'tuft' ? .35 : 0, 1, smooth(.55 * inTheRound, .92 * inTheRound, far));
+        if (shows < .03) continue;
+      }
       // the wind: a little always, and gusts that cross the ground
       const swell_ = Math.max(Math.sin(t * .55 - dot(q.p, blow) * .11), 0), half = swell_ * swell_, gust = half * half,
         lean = air * (.1 * Math.sin(t * 1.4 + q.ph) + .5 * gust + .07 * gust * Math.sin(t * 6 + q.ph)) + (ringing.length ? bowed(q.p, R) : 0);
@@ -8400,6 +8623,911 @@ function plantsFor({ pos: c, fwd: F, right: R }, Q, seen = true) {
         }
       }
     }
+}
+// ---- what is at his feet, in the round (SOD_SHAPE)
+//
+// SODS: the shapes there are, each made once out of a few triangles and then set down by the hundred, as large and turned as it is wanted, in two colours of
+// its own. A shape is made about its foot, up along y, as large as it is in life unless it says so.
+
+function sodShapes() {
+  const at = [], tri = [], SODS = {}, r = mulberry(20812), TAU = 2 * Math.PI, any = (a, b) => a + (b - a) * r();
+  let n = 0;
+  // one point: where, how far the wind bends it, which way it faces, its colour, how far to the side of its blade, and how light it is there
+  const point = (p, bends, face, tone, light = 1, sx = 0, sz = 0) => {
+    at.push(p[0], p[1], p[2], bends, ...norm(face), tone, sx, sz, light);
+    return n++;
+  };
+  const shape = (name, makes) => {
+    const from = tri.length;
+    makes(); SODS[name] = [from, tri.length - from];
+  };
+  // A blade from (x, y, z), so tall and wide, that bends over the way `way`: two sides of it to each of its rows, and a point
+  const blade = (x, z, way, tall, wide, bends, { y = 0, tones = [0, 1], lights = [.34, 1], rows = [0, .5], tip = 0, turn = any(-.7, .7) } = {}) => {
+    const c = Math.cos(way), s = Math.sin(way), sx = -Math.sin(way + turn), sz = Math.cos(way + turn), face = [c * .4, .9, s * .4], row = [];
+    for (const u of [...rows, 1]) {
+      const out = bends * tall * u ** 1.8, high = y + tall * (u - .2 * bends * u * u),
+        w = u === 1 ? tip * wide : wide * (u ? 1.08 * (1 - u) ** .6 : .8), p = [x + c * out, high, z + s * out], tone = lerp(...tones, u),
+        light = lerp(...lights, Math.min(u * 1.5, 1)), much = (y + tall * u) * u;
+      row.push(
+        w
+          ? [point(p, much, face, tone, light, (sx * w) / 2, (sz * w) / 2), point(p, much, face, tone, light, (-sx * w) / 2, (-sz * w) / 2)]
+          : [point(p, much, face, tone, light)]
+      );
+    }
+    for (let i = 0; i + 1 < row.length; i++) {
+      const [a, b] = row[i], [c_, d] = row[i + 1];
+      tri.push(a, b, c_);
+      if (d !== undefined) tri.push(b, d, c_);
+    }
+  };
+  // a leaf that has fallen, so long and wide
+  const fallen = (x, z, long, wide, tones) => {
+    const a = any(0, TAU), c = Math.cos(a), s = Math.sin(a), y = any(.008, .02),
+      P = (u, v, h) =>
+        point(
+          [x + (c * u - s * v) * long, y + h * long, z + (s * u + c * v) * long],
+          0,
+          [any(-.3, .3), 1, any(-.3, .3)],
+          lerp(...tones, u),
+          any(.8, 1)
+        ),
+      A = P(0, 0, any(0, .15)),
+      B = P(.5, wide, .02),
+      C = P(.5, -wide, any(0, .2)),
+      D = P(1, 0, any(0, .3));
+    tri.push(A, B, C, B, D, C);
+  };
+  // Something round along the places P, [x, y, z, radius] each, with so many sides, pointed at its end
+  const limb = (P, sides, tones = [0, 0], lights = [.5, 1], bends = 0) => {
+    let was = null;
+    P.forEach(([x, y, z, w], i) => {
+      const q = P[Math.min(i + 1, P.length - 1)], o = P[Math.max(i - 1, 0)], way = norm([q[0] - o[0], q[1] - o[1], q[2] - o[2]]),
+        u = i / (P.length - 1), e = norm(cross(way, Math.abs(way[1]) < .9 ? [0, 1, 0] : [1, 0, 0])), g = cross(way, e), tone = lerp(...tones, u),
+        light = lerp(...lights, u), ring = [];
+      for (let k = 0; k < (w ? sides : 1); k++) {
+        const a = (k / sides) * TAU, f = add(mul(e, Math.cos(a)), mul(g, Math.sin(a)));
+        ring.push(point([x + f[0] * w, y + f[1] * w, z + f[2] * w], bends * y * u, w ? f : way, tone, light));
+      }
+      if (was)
+        for (let k = 0; k < sides; k++) {
+          const a = was[k], b = was[(k + 1) % sides], c = ring[k % ring.length], d = ring[(k + 1) % ring.length];
+          tri.push(a, b, c);
+          if (c !== d) tri.push(b, d, c);
+        }
+      was = ring;
+    });
+  };
+  // A stone about a middle, r across: twelve corners, or with their middles forty-two, none of them quite where it should be. flat: how much lower than wide;
+  // top: how much of the other colour lies on it
+  const X = .525731, Z = .850651,
+    CORNERS = [
+      [-X, 0, Z], [X, 0, Z], [-X, 0, -Z], [X, 0, -Z], [0, Z, X], [0, Z, -X], [0, -Z, X], [0, -Z, -X], [Z, X, 0], [-Z, X, 0], [Z, -X, 0],
+      [-Z, -X, 0]
+    ],
+    SIDES = [
+      0, 4, 1, 0, 9, 4, 9, 5, 4, 4, 5, 8, 4, 8, 1, 8, 10, 1, 8, 3, 10, 5, 3, 8, 5, 2, 3, 2, 7, 3, 7, 10, 3, 7, 6, 10, 7, 11, 6, 11, 0, 6, 0, 1, 6, 6, 1,
+      10, 9, 0, 11, 9, 11, 2, 9, 2, 5, 7, 2, 11
+    ];
+  const stone = (x, y, z, big, flat, rough, { fine = false, top = 1, long = 1 } = {}) => {
+    const P = CORNERS.map(v => v.slice()), T = [], turn = any(0, TAU), mids = new Map();
+    const mid = (a, b) => {
+      const key = Math.min(a, b) * 99 + Math.max(a, b);
+      if (!mids.has(key)) {
+        mids.set(key, P.length); P.push(norm(add(P[a], P[b])));
+      }
+      return mids.get(key);
+    };
+    for (let i = 0; i < SIDES.length; i += 3) {
+      const [a, b, c] = SIDES.slice(i, i + 3);
+      if (fine) {
+        const d = mid(a, b), e = mid(b, c), f = mid(c, a);
+        T.push(a, d, f, d, b, e, f, e, c, d, e, f);
+      } else T.push(a, b, c);
+    }
+    const from = n;
+    for (const v of P) {
+      const w = big * (1 + rough * (r() - .55)), q = [v[0] * w * long, v[1] * w * flat, v[2] * w], c = Math.cos(turn), s = Math.sin(turn);
+      point(
+        [x + q[0] * c - q[2] * s, y + q[1], z + q[0] * s + q[2] * c],
+        0,
+        v,
+        top * smooth(.3, .8, v[1]) * any(.45, 1),
+        lerp(.45, 1, smooth(-.35, .35, v[1]))
+      );
+    }
+    T.forEach(i => tri.push(from + i));
+  };
+  const round = (k, of, w = 0) => {
+    const a = (k / of) * TAU + any(-.3, .3) + w;
+    return [Math.cos(a), Math.sin(a), a];
+  };
+  // (a place anywhere within so far of the foot)
+  const within = far => {
+    const a = any(0, TAU), m = far * Math.sqrt(r());
+    return [Math.cos(a) * m, Math.sin(a) * m, a];
+  };
+
+  for (const name of ['lush', 'lush2'])
+    shape(name, () => {
+      for (let k = 0; k < 34; k++) {
+        const [x, z, a] = within(.54), tall = any(.13, .4) * (1 - .5 * Math.hypot(x, z));
+        blade(x, z, a + any(-1.2, 1.2), tall, any(.015, .03), any(.3, 1), { tones: [0, any(.5, 1)], rows: [0, .38, .72] });
+      }
+    });
+  shape('turf', () => {
+    for (let k = 0; k < 36; k++) {
+      const [x, z, a] = within(.58);
+      blade(x, z, a + any(-1.5, 1.5), any(.07, .2), any(.014, .026), any(.4, 1.1), { tones: [0, any(.5, 1)] });
+    }
+  });
+  shape('eared', () => {
+    for (let k = 0; k < 16; k++) {
+      const [x, z, a] = within(.36);
+      blade(x, z, a, any(.14, .34), any(.013, .024), any(.3, .9), { tones: [0, .7], rows: [0, .38, .72] });
+    }
+    for (let k = 0; k < 7; k++) {
+      const [x, z, a] = within(.26), tall = any(.42, .66), bends = any(.12, .32), out = bends * tall * .8 ** 1.8,
+        high = tall * (.8 - .2 * bends * .64);
+      blade(x, z, a, tall * .86, .013, bends, { tones: [.1, .8], tip: .9 });
+      blade(x + Math.cos(a) * out, z + Math.sin(a) * out, a, tall * .26, .03, .5, { y: high, tones: [.85, 1], lights: [.9, 1], rows: [0, .35] });
+    }
+  });
+  shape('reed', () => {
+    for (let k = 0; k < 11; k++) {
+      const [x, z, a] = within(.22);
+      blade(x, z, a, any(.7, 1.25), any(.026, .04), any(.08, .34), { tones: [0, .35], rows: [0, .4, .75] });
+    }
+    for (let k = 0; k < 3; k++) {
+      const [x, z] = within(.16), tall = any(1, 1.35), lean = any(-.05, .05);
+      limb(
+        [
+          [x, 0, z, .008],
+          [x + lean, tall, z, .007]
+        ],
+        3,
+        [.1, .2], [.4, 1],
+        .6
+      );
+      limb(
+        [
+          [x + lean, tall - .02, z, .012],
+          [x + lean, tall + .02, z, .024],
+          [x + lean, tall + .15, z, .022],
+          [x + lean, tall + .19, z, 0]
+        ],
+        5,
+        [1, 1], [.9, 1],
+        .6
+      );
+    }
+  });
+  shape('fern', () => {
+    for (let k = 0; k < 7; k++) {
+      const [c, s] = round(k, 7), long = any(.42, .66), rise = any(.75, 1.15),
+        P = u => [c * long * u, long * (rise * u - (rise + .12) * u * u * .92) + .02, s * long * u], sx = -s, sz = c, parts = 11;
+      for (let j = 0; j < parts; j++) {
+        const u0 = .1 + (j / parts) * .84, u1 = u0 + .062, w = .2 * long * Math.sin(Math.PI * Math.min(.18 + .86 * u0, 1)) + .012, p0 = P(u0),
+          p1 = P(u1), mid = P(u0 + .1), face = [c * .25, .95, s * .25];
+        for (const side of [-1, 1]) {
+          const A = point(p0, u0 * u0 * .3, face, .25 + .3 * u0, lerp(.4, .95, u0)),
+            B = point(p1, u1 * u1 * .3, face, .3 + .4 * u0, lerp(.45, 1, u0)),
+            C = point(
+              [mid[0] + sx * side * w, mid[1] - .42 * w, mid[2] + sz * side * w],
+              u1 * u1 * .3,
+              [face[0] + sx * side * .4, .9, face[2] + sz * side * .4],
+              .75 + .25 * r(),
+              lerp(.7, 1, u0)
+            );
+          tri.push(A, B, C);
+        }
+      }
+    }
+  });
+  shape('leafy', () => {
+    for (let k = 0; k < 11; k++) {
+      const [x, z] = within(.34), a = any(0, TAU), long = any(.05, .1), y = any(.03, .1);
+      blade(x, z, a, long, long * .85, 1.6, { y: y * .5, tones: [.15, .7], lights: [.55, .95], rows: [0, .55], tip: .25, turn: 0 });
+    }
+  });
+  // Flowers, three or four together, by what head they have. (The stalk and the leaves are of the one colour, the petals of the other)
+  const stalk = (tall, spread) => {
+    const [x, z, a] = within(spread), bends = any(.05, .25);
+    blade(x, z, a, tall, .013, bends, { tones: [.05, .25], tip: .9, rows: [0, .5], lights: [.4, .9] });
+    for (let k = 0; k < 3; k++) blade(x, z, a + k * 2.1, any(.08, .16), .034, .7, { tones: [0, .3] });
+    return [x + Math.cos(a) * bends * tall, tall * (1 - .2 * bends), z + Math.sin(a) * bends * tall, a];
+  };
+  const petal = ([x, y, z], a, long, wide, rise, bends) => {
+    const c = Math.cos(a), s = Math.sin(a), up = [c * .2, 1, s * .2], M = .62;
+    const A = point([x, y, z], bends, up, .8, .8),
+      B = point([x + (c * M - s * wide) * long, y + rise * long * M, z + (s * M + c * wide) * long], bends, up, 1, 1),
+      C = point([x + (c * M + s * wide) * long, y + rise * long * M, z + (s * M - c * wide) * long], bends, up, 1, .94),
+      D = point([x + c * long, y + rise * long * .8, z + s * long], bends, up, 1, 1);
+    tri.push(A, B, C, B, D, C);
+  };
+  const yolk = ([x, y, z], big, bends) => {
+    const top = point([x, y + big * .7, z], bends, [0, 1, 0], 2, 1.1),
+      ring = [0, 1, 2, 3, 4, 5].map(k =>
+        point([x + Math.cos(k * 1.047) * big, y + .004, z + Math.sin(k * 1.047) * big], bends, [Math.cos(k * 1.047), .7, Math.sin(k * 1.047)], 2, .8)
+      );
+    ring.forEach((a, k) => tri.push(top, a, ring[(k + 1) % 6]));
+  };
+  shape('daisy', () => {
+    for (let k = 0; k < 4; k++) {
+      const tall = any(.2, .36), P = stalk(tall, .26);
+      for (let j = 0; j < 8; j++) petal(P, (j / 8) * TAU + P[3], any(.05, .062), .22, any(0, .22), tall);
+      yolk(P, .019, tall);
+    }
+  });
+  shape('cup', () => {
+    for (let k = 0; k < 3; k++) {
+      const tall = any(.22, .4), P = stalk(tall, .22);
+      for (let j = 0; j < 5; j++) petal(P, (j / 5) * TAU + P[3], any(.06, .075), .44, any(.75, 1.05), tall);
+      yolk(P, .014, tall);
+    }
+  });
+  shape('spike', () => {
+    for (let k = 0; k < 3; k++) {
+      const tall = any(.3, .5), P = stalk(tall, .2);
+      for (let j = 0; j < 14; j++) {
+        const u = j / 13;
+        petal([P[0], P[1] - .2 * (1 - u), P[2]], j * 2.4, .042 * (1.1 - .72 * u), .42, .5, tall * (.6 + .4 * u));
+      }
+    }
+  });
+  // What has fallen: leaves, needles with a cone or two among them, a branch
+  shape('leaves', () => {
+    for (let k = 0; k < 15; k++) {
+      const [x, z] = within(.52);
+      fallen(x, z, any(.06, .11), any(.24, .36), [r(), r()]);
+    }
+  });
+  const cone = (x, z) => {
+    const a = any(0, TAU), c = Math.cos(a), s = Math.sin(a), l = any(.05, .075);
+    limb(
+      [
+        [x, .02, z, .012],
+        [x + c * l * .35, .026, z + s * l * .35, .025],
+        [x + c * l * .8, .024, z + s * l * .8, .018],
+        [x + c * l, .022, z + s * l, 0]
+      ],
+      5,
+      [.2, .9], [.6, 1]
+    );
+  };
+  shape('needles', () => {
+    for (let k = 0; k < 24; k++) {
+      const [x, z] = within(.55), a = any(0, TAU);
+      blade(x, z, a, any(.012, .02), any(.007, .01), any(5, 9), { y: .008, tones: [.3 * r(), r()], lights: [.75, 1], rows: [0], turn: 0 });
+    }
+    for (let k = 0; k < 3; k++) cone(...within(.45));
+  });
+  shape('twig', () => {
+    const P = [
+      [-.42, .02, -.05, .02], [-.12, .045, .04, .018], [.16, .03, .01, .014], [.46, .05, .1, 0]
+    ];
+    limb(P, 4, [0, .4], [.7, 1]);
+    limb(
+      [
+        [-.12, .045, .04, .012], [.02, .1, .2, .008], [.12, .13, .3, 0]
+      ],
+      4,
+      [0, .5], [.8, 1]
+    );
+    limb(
+      [
+        [.16, .03, .01, .01], [.26, .07, -.12, .007], [.38, .06, -.2, 0]
+      ],
+      4,
+      [0, .5], [.8, 1]
+    );
+    for (let k = 0; k < 4; k++) {
+      const [x, z] = within(.4);
+      fallen(x, z, any(.05, .08), .3, [.6, 1]);
+    }
+  });
+  // A root, that comes up out of the ground under a tree's boughs and goes down into it again, along x
+  shape('root', () => {
+    limb(
+      [
+        [-.75, -.05, 0, .07], [-.42, .02, .05, .062], [-.08, .045, -.02, .055], [.28, .015, .06, .045], [.62, -.05, .02, .03]
+      ],
+      6,
+      [0, .3], [.55, 1]
+    );
+    limb(
+      [
+        [-.08, .03, 0, .04], [.16, .03, -.2, .034], [.4, -.03, -.36, .02]
+      ],
+      5,
+      [0, .4], [.6, 1]
+    );
+  });
+  shape('caps', () => {
+    for (let k = 0; k < 4; k++) {
+      const [x, z] = within(.2), tall = any(.06, .16), wide = tall * any(.42, .62), lean = any(-.02, .02);
+      limb(
+        [
+          [x, 0, z, .3 * wide],
+          [x + lean, tall * .85, z, .2 * wide]
+        ],
+        5,
+        [0, 0], [.45, .8]
+      );
+      const rings = [
+          [1, .86], [.92, .96], [.55, 1.14]
+        ].map(([m, h]) =>
+          [0, 1, 2, 3, 4, 5, 6].map(j => {
+            const a = (j / 7) * TAU;
+            return point(
+              [x + lean + Math.cos(a) * wide * m, tall * h, z + Math.sin(a) * wide * m],
+              0,
+              [Math.cos(a) * m, 1.3 - m, Math.sin(a) * m],
+              1,
+              .7 + .3 * (1 - m) + (h > .9 ? .15 : 0)
+            );
+          })
+        ),
+        top = point([x + lean, tall * 1.2, z], 0, [0, 1, 0], 1, 1.05);
+      for (let i = 0; i < 2; i++)
+        for (let j = 0; j < 7; j++) {
+          const a = rings[i][j], b = rings[i][(j + 1) % 7], c = rings[i + 1][j], d = rings[i + 1][(j + 1) % 7];
+          tri.push(a, b, c, b, d, c);
+        }
+      rings[2].forEach((a, j) => tri.push(a, rings[2][(j + 1) % 7], top));
+    }
+  });
+  // Stones: whole ones, with a few splinters by them; small ones by the handful; plates and splinters with edges to them
+  for (const [name, flat, rough] of [
+    ['stone', .62, .34], ['stone2', .8, .5], ['stone3', .5, .42]
+  ])
+    shape(name, () => {
+      stone(0, .24 * flat, 0, 1, flat, rough, { fine: true, long: any(1, 1.35) });
+      for (let k = 0; k < 2; k++) {
+        const [c, s] = round(k, 2, any(0, 3));
+        stone(c * 1.35, .05, s * 1.35, any(.18, .34), .7, .4);
+      }
+    });
+  // (few and large, or many and small; most of each in the ground)
+  for (const [name, n, from, to, out] of [
+    ['pebbles', 9, .018, .06, .5], ['pebbles2', 5, .03, .1, .42], ['pebbles3', 14, .012, .042, .6]
+  ])
+    shape(name, () => {
+      for (let k = 0; k < n; k++) {
+        const [x, z] = within(out), w = r(), big = lerp(from, to, w * w);
+        stone(x, big * .08, z, big, any(.5, .75), .34, { top: r(), long: any(1, 1.5) });
+      }
+    });
+  shape('shards', () => {
+    for (let k = 0; k < 5; k++) {
+      const [c, s, a] = round(k, 5), m = k ? any(.12, .3) : 0, tall = k ? any(.2, .5) : any(.6, .9), wide = tall * any(.13, .2),
+        lean = k ? .35 * tall : .05, x = c * m, z = s * m, from = [];
+      for (const [h, w] of [
+        [-.05, 1],
+        [tall * .78, .82]
+      ])
+        from.push(
+          [0, 1, 2, 3, 4].map(j => {
+            const b = (j / 5) * TAU + a;
+            return point(
+              [x + (c * lean * h) / tall + Math.cos(b) * wide * w, h, z + (s * lean * h) / tall + Math.sin(b) * wide * w],
+              0,
+              [Math.cos(b), .2, Math.sin(b)],
+              h > 0 ? .75 : .1,
+              h > 0 ? 1 : .6
+            );
+          })
+        );
+      const top = point([x + c * lean, tall, z + s * lean], 0, [0, 1, 0], 1, 1.1);
+      for (let j = 0; j < 5; j++) {
+        const [p, q] = from, i = (j + 1) % 5;
+        tri.push(p[j], p[i], q[j], p[i], q[i], q[j], q[j], q[i], top);
+      }
+    }
+  });
+  shape('plates', () => {
+    for (let k = 0; k < 4; k++) {
+      const [x, z] = k ? within(.55) : [0, 0];
+      stone(x, .02, z, any(.16, .34), any(.24, .42), .55, { top: 0, long: any(1, 1.5) });
+    }
+  });
+  shape('shells', () => {
+    for (let k = 0; k < 3; k++) {
+      const [x, z] = within(.36), a = any(0, TAU), big = any(.035, .06), foot = point([x, .008, z], 0, [0, 1, 0], .3, .8),
+        rim = [0, 1, 2, 3, 4, 5].map(j => {
+          const b = a - .95 + j * .38;
+          return point(
+            [x + Math.cos(b) * big, .012 + .3 * big * (j % 2 ? 1 : .55), z + Math.sin(b) * big],
+            0,
+            [Math.cos(b) * .4, 1, Math.sin(b) * .4],
+            j % 2 ? 1 : .55,
+            1
+          );
+        });
+      for (let j = 0; j < 5; j++) tri.push(foot, rim[j], rim[j + 1]);
+    }
+    const [x, z] = within(.3), mid = point([x, .03, z], 0, [0, 1, 0], .8, 1),
+      arms = Array.from({ length: 10 }, (_, j) => {
+        const b = j * .6283, m = j % 2 ? .026 : .085;
+        return point([x + Math.cos(b) * m, .008, z + Math.sin(b) * m], 0, [Math.cos(b) * .3, 1, Math.sin(b) * .3], 1, .9);
+      });
+    arms.forEach((a, j) => tri.push(mid, a, arms[(j + 1) % 10]));
+    for (let k = 0; k < 5; k++) {
+      const [px, pz] = within(.45), big = any(.015, .035);
+      stone(px, big * .25, pz, big, .6, .3, { top: r() });
+    }
+  });
+  // For dry ground: a bush of bare twigs, and thick leaves in a rose
+  shape('scrub', () => {
+    for (let k = 0; k < 11; k++) {
+      const [c, s] = round(k, 11), tall = any(.24, .5), m = any(.12, .34), b = any(-.5, .5);
+      limb(
+        [
+          [c * .03, 0, s * .03, .012],
+          [c * m * .6, tall * .55, s * m * .6, .008],
+          [c * m + b * .1, tall, s * m - b * .1, 0]
+        ],
+        3,
+        [0, .8], [.5, 1],
+        .25
+      );
+      limb(
+        [
+          [c * m * .6, tall * .55, s * m * .6, .007],
+          [c * m * .9 + s * .12, tall * .85, s * m * .9 - c * .12, 0]
+        ],
+        3,
+        [.4, 1], [.8, 1],
+        .25
+      );
+    }
+  });
+  shape('rose', () => {
+    for (let ring = 0; ring < 3; ring++)
+      for (let k = 0; k < 8 - ring * 2; k++) {
+        const [c, s, a] = round(k, 8 - ring * 2, ring * .4), m = .05 - ring * .012;
+        blade(c * m, s * m, a, .26 - ring * .03, .085 - ring * .012, 1.25 - ring * .4, {
+          tones: [.05, any(.6, 1)],
+          lights: [.45, 1],
+          rows: [0, .4, .75],
+          turn: 0
+        });
+      }
+  });
+  return { SODS, at: new Float32Array(at), tri: new Uint16Array(tri), n };
+}
+// What there is of them on what ground, in each kind of world: [what, how often (there are three places to a texel of the maps), how large, from and to, which
+// of SOD_COATS it wears]. wood: what there is besides close to a fir; street: and on one
+const STREWN = {
+  temperate: {
+    [GRASS]: [
+      ['lush', .34, .8, 1.25, 'grass'], ['lush2', .28, .8, 1.25, 'grass'], ['turf', .16, .9, 1.3, 'grass'],
+      ['eared', .07, .8, 1.15, 'grass'], ['leafy', .05, .9, 1.4, 'grass'], ['stone', .007, .06, .21, 'rock'],
+      ['pebbles', .008, .8, 1.3, 'rock'], ['twig', .006, .8, 1.2, 'dead']
+    ],
+    [DRY]: [
+      ['eared', .17, .8, 1.15, 'straw'], ['turf', .15, .9, 1.3, 'straw'], ['leafy', .04, .8, 1.2, 'grass'],
+      ['leaves', .04, .9, 1.2, 'dead'], ['pebbles', .03, .8, 1.5, 'rock'], ['stone2', .012, .06, .17, 'rock'],
+      ['twig', .01, .8, 1.3, 'dead']
+    ],
+    [ROCK]: [
+      ['pebbles', .15, .9, 1.8, 'rock'], ['stone', .04, .06, .21, 'rock'], ['stone2', .03, .06, .17, 'rock'],
+      ['plates', .03, .4, .85, 'rock'], ['turf', .05, .7, 1, 'straw']
+    ],
+    [SAND]: [
+      ['pebbles', .1, .8, 1.4, 'rock'], ['shells', .03, .8, 1.2, 'shell'], ['stone3', .01, .06, .24, 'rock'],
+      ['eared', .03, .8, 1.1, 'straw']
+    ],
+    [SNOW]: [
+      ['stone', .014, .06, .21, 'rock'], ['eared', .022, .7, 1, 'straw'], ['twig', .006, .8, 1.2, 'dead']
+    ],
+    wood: [
+      ['needles', .36, .9, 1.3, 'dead'], ['fern', .13, .64, 1.05, 'fern'], ['twig', .05, .8, 1.4, 'dead'], ['leaves', .04, .9, 1.2, 'dead'],
+      ['caps', .03, .8, 1.5, 'cap']
+    ]
+  },
+  ocean: {
+    [GRASS]: [
+      ['lush', .38, .85, 1.35, 'grass'], ['lush2', .32, .85, 1.35, 'grass'], ['leafy', .09, .9, 1.5, 'grass'],
+      ['eared', .05, .8, 1.2, 'grass'], ['stone', .004, .06, .21, 'rock']
+    ],
+    [DRY]: [
+      ['turf', .28, .9, 1.3, 'straw'], ['leafy', .09, .9, 1.3, 'grass'], ['eared', .12, .8, 1.2, 'straw'],
+      ['pebbles', .03, .8, 1.4, 'rock'], ['stone2', .01, .06, .17, 'rock']
+    ],
+    [ROCK]: [
+      ['pebbles', .15, .9, 1.7, 'rock'], ['stone', .05, .06, .21, 'rock'], ['plates', .03, .4, .85, 'rock'],
+      ['leafy', .05, .8, 1.2, 'grass']
+    ],
+    [SAND]: [
+      ['shells', .06, .8, 1.35, 'shell'], ['pebbles', .08, .7, 1.3, 'rock'], ['twig', .01, 1, 1.7, 'drift'],
+      ['eared', .035, .9, 1.3, 'straw'], ['stone3', .007, .06, .24, 'rock']
+    ],
+    wood: [
+      ['leafy', .2, 1, 1.6, 'grass'], ['fern', .18, .72, 1.09, 'fern'], ['leaves', .1, .9, 1.3, 'dead']
+    ]
+  },
+  overgrown: {
+    [GRASS]: [
+      ['lush', .28, .85, 1.3, 'grass'], ['lush2', .22, .85, 1.3, 'grass'], ['turf', .14, .9, 1.3, 'grass'],
+      ['fern', .045, .48, .86, 'fern'], ['leafy', .09, 1, 1.6, 'fern'], ['caps', .02, .8, 1.5, 'lamp'], ['stone', .006, .06, .21, 'rock']
+    ],
+    [DRY]: [
+      ['turf', .2, .9, 1.3, 'straw'], ['eared', .12, .8, 1.2, 'straw'], ['fern', .035, .48, .78, 'fern'], ['leaves', .07, .9, 1.3, 'dead'],
+      ['caps', .022, .9, 1.7, 'lamp'], ['twig', .014, .9, 1.4, 'dead'], ['pebbles', .02, .8, 1.3, 'rock']
+    ],
+    [ROCK]: [
+      ['pebbles', .13, .9, 1.7, 'rock'], ['stone', .05, .06, .21, 'rock'], ['plates', .03, .4, .85, 'rock'], ['caps', .015, .8, 1.3, 'lamp']
+    ],
+    [SNOW]: [
+      ['stone', .012, .06, .21, 'rock'], ['eared', .02, .7, 1, 'straw']
+    ],
+    [SAND]: [
+      ['pebbles', .09, .8, 1.3, 'rock'], ['shells', .03, .8, 1.2, 'shell'], ['twig', .01, .9, 1.5, 'drift']
+    ],
+    wood: [
+      ['fern', .13, .52, .94, 'fern'], ['needles', .2, .9, 1.3, 'dead'], ['caps', .05, .9, 1.7, 'lamp'], ['leafy', .08, 1, 1.5, 'fern']
+    ]
+  },
+  arid: {
+    [SAND]: [
+      ['pebbles', .08, .8, 1.5, 'rock'], ['stone3', .014, .06, .24, 'rock'], ['scrub', .016, .8, 1.5, 'bare'],
+      ['rose', .007, .8, 1.6, 'rose'], ['eared', .02, .7, 1, 'straw'], ['plates', .008, .4, .85, 'rock']
+    ],
+    [DRY]: [
+      ['pebbles', .11, .8, 1.6, 'rock'], ['eared', .07, .7, 1.1, 'straw'], ['scrub', .045, .8, 1.6, 'bare'],
+      ['stone', .025, .06, .21, 'rock'], ['rose', .018, .8, 1.7, 'rose'], ['plates', .02, .4, .85, 'rock']
+    ],
+    [ROCK]: [
+      ['pebbles', .18, .9, 1.9, 'rock'], ['plates', .08, .4, .85, 'rock'], ['stone2', .05, .06, .17, 'rock'],
+      ['scrub', .012, .7, 1.2, 'bare']
+    ]
+  },
+  frozen: {
+    [SNOW]: [
+      ['stone', .012, .06, .21, 'rock'], ['shards', .008, .22, .6, 'ice'], ['eared', .012, .6, .95, 'straw']
+    ],
+    [ICE]: [
+      ['shards', .012, .22, .6, 'ice'], ['pebbles', .02, .8, 1.3, 'ice']
+    ],
+    [ROCK]: [
+      ['pebbles', .15, .9, 1.7, 'rock'], ['stone', .05, .06, .21, 'rock'], ['plates', .04, .4, .85, 'rock'],
+      ['shards', .012, .22, .6, 'ice']
+    ],
+    [DRY]: [
+      ['eared', .14, .7, 1.1, 'straw'], ['turf', .1, .8, 1.1, 'straw'], ['pebbles', .07, .8, 1.5, 'rock'], ['stone2', .03, .06, .17, 'rock']
+    ],
+    wood: [
+      ['needles', .1, .8, 1.1, 'dead'], ['twig', .03, .8, 1.3, 'dead']
+    ]
+  },
+  molten: {
+    [ROCK]: [
+      ['pebbles', .15, .9, 1.8, 'rock'], ['plates', .07, .4, .85, 'rock'], ['stone2', .035, .06, .17, 'rock'],
+      ['shards', .02, .22, .6, 'glass'], ['pebbles', .02, .6, 1, 'ember']
+    ],
+    [DRY]: [
+      ['pebbles', .13, .8, 1.6, 'rock'], ['plates', .04, .4, .85, 'rock'], ['scrub', .02, .7, 1.2, 'burnt'],
+      ['pebbles', .015, .6, 1, 'ember'], ['stone', .02, .06, .21, 'rock']
+    ],
+    [SAND]: [
+      ['pebbles', .13, .8, 1.6, 'rock'], ['plates', .03, .4, .85, 'rock'], ['pebbles', .012, .6, 1, 'ember'],
+      ['stone3', .02, .06, .24, 'rock']
+    ]
+  },
+  airless: {
+    [DRY]: [
+      ['pebbles', .11, .8, 1.8, 'rock'], ['stone', .014, .06, .21, 'rock'], ['stone3', .012, .06, .24, 'rock'],
+      ['plates', .008, .4, .85, 'rock']
+    ],
+    [ROCK]: [
+      ['pebbles', .17, .9, 2, 'rock'], ['stone2', .035, .06, .17, 'rock'], ['plates', .03, .4, .85, 'rock'],
+      ['stone', .02, .06, .21, 'rock']
+    ]
+  },
+  quiet: {
+    [GRASS]: [
+      ['lush', .18, .8, 1.15, 'straw'], ['eared', .17, .8, 1.15, 'straw'], ['turf', .2, .9, 1.3, 'straw'], ['leaves', .06, .9, 1.3, 'dead'],
+      ['leafy', .03, .8, 1.2, 'grass'], ['twig', .016, .8, 1.4, 'dead'], ['stone', .008, .06, .21, 'rock']
+    ],
+    [DRY]: [
+      ['leaves', .12, .9, 1.3, 'dead'], ['eared', .13, .8, 1.1, 'straw'], ['turf', .12, .8, 1.2, 'straw'], ['twig', .025, .8, 1.5, 'dead'],
+      ['pebbles', .04, .8, 1.4, 'rock']
+    ],
+    [ROCK]: [
+      ['pebbles', .14, .9, 1.6, 'rock'], ['stone', .04, .06, .21, 'rock'], ['plates', .03, .4, .85, 'rock']
+    ],
+    [SAND]: [
+      ['pebbles', .12, .8, 1.4, 'rock'], ['twig', .012, 1, 1.6, 'drift'], ['shells', .015, .8, 1.1, 'shell'],
+      ['stone3', .01, .06, .24, 'rock']
+    ],
+    wood: [
+      ['needles', .3, .9, 1.3, 'dead'], ['leaves', .1, .9, 1.3, 'dead'], ['twig', .06, .8, 1.5, 'dead'], ['caps', .02, .8, 1.4, 'cap']
+    ],
+    street: [
+      ['leaves', .08, .9, 1.4, 'dead'], ['twig', .006, .7, 1.1, 'dead']
+    ]
+  }
+};
+for (const ground of [GRASS, SAND, SNOW]) STREWN.airless[ground] = STREWN.airless[DRY];
+STREWN.arid[GRASS] = STREWN.arid[DRY]; STREWN.frozen[GRASS] = STREWN.frozen[DRY]; STREWN.molten[GRASS] = STREWN.molten[DRY];
+// What each wears: its two colours, by the ground's own (g), the world's grass, straw and flowers (h: HUES) and its rock (k), and by a number of its own; how
+// strongly the other glows; and its material and what its outlines go by
+const SOD_COATS = {
+  grass: (g, h, k, q) => [mix3(mul(g, .85), mul(h[0], .25), .35), mix3(mul(g, 1.6), mul(h[0], .95), .3 + .35 * q)],
+  straw: (g, h, k, q) => [mix3(mul(g, .85), mul(h[1], .25), .4), mix3(mul(g, 1.5), mul(h[1], .9), .35 + .35 * q)],
+  fern: (g, h, k, q, K) => [mul(K.fern[0], .7 + .5 * q), mul(K.fern[1], .75 + .4 * q), K.fern[2]],
+  rock: (g, h, k, q, K) => [mul(mix3(k, g, .35), 1 + .6 * q), mix3(mul(k, 1.05), K.moss, K.mossy), 0, ROCK, 3],
+  ice: () => [linear([.42, .64, .8]), linear([.86, .96, 1]), .02, ICE, 4],
+  glass: (g, h, k, q) => [linear([.13, .1, .13]), mul(linear([.36, .28, .34]), .7 + .6 * q), 0, ROCK, 4],
+  ember: () => [linear([.3, .13, .1]), linear([1, .42, .1]), .55, ROCK, 3],
+  dead: (g, h, k, q, K) => [mul(K.dead[0], .7 + .6 * q), mul(K.dead[1], .75 + .5 * q)],
+  drift: (g, h, k, q) => [mul(linear([.55, .5, .44]), .7 + .4 * q), linear([.8, .76, .68]), 0, TREE, 2],
+  bark: (g, h, k, q, K) => [mul(linear([.36, .29, .23]), .7 + .5 * q), mix3(linear([.45, .38, .3]), K.moss, .5), 0, TREE, 2],
+  bare: (g, h, k, q) => [mul(linear([.56, .43, .3]), .75 + .5 * q), mix3(linear([.68, .55, .36]), h[0], .5)],
+  burnt: (g, h, k, q) => [linear([.12, .1, .1]), mul(linear([.34, .29, .28]), .7 + .5 * q)],
+  rose: (g, h, k, q) => [linear([.24, .38, .3]), mix3(linear([.5, .66, .46]), linear([.8, .42, .3]), q)],
+  cap: (g, h, k, q) => [linear([.7, .64, .53]), q < .35 ? linear([.56, .22, .14]) : mul(linear([.58, .41, .26]), .7 + .6 * q)],
+  lamp: (g, h, k, q) => [linear([.5, .6, .6]), q < .5 ? linear([.36, .94, .8]) : linear([.78, .5, 1]), .16],
+  shell: (g, h, k, q) => [linear([.75, .6, .52]), q < .5 ? linear([1, .9, .84]) : linear([1, .68, .56])],
+  flower: (g, h, k, q, K, of) => [mix3(mul(g, .7), mul(h[0], .3), .5), h[of], 0, GRASS, 5]
+};
+// (what of that goes by the kind of world: its ferns, what grows on its stones or lies there and how much of that, and what has fallen from its trees)
+const WEARS_HERE = {
+  temperate: { fern: ['#33561f', '#7fae3f', 0], moss: '#6d8a34', mossy: .75, dead: ['#6b4420', '#b9813c'] },
+  ocean: { fern: ['#2f6a2a', '#8fce4a', 0], moss: '#7fae4a', mossy: .6, dead: ['#7a5a2c', '#c99a4c'] },
+  overgrown: { fern: ['#215a5c', '#6fd0b4', .015], moss: '#4d8f86', mossy: .75, dead: ['#5a2f52', '#b0647c'] },
+  arid: { fern: ['#6a5a30', '#a08a4a', 0], moss: '#e0a876', mossy: .55, dead: ['#7a5434', '#b88a58'] },
+  frozen: { fern: ['#4a5a58', '#8aa09a', 0], moss: '#eef4fa', mossy: 1, dead: ['#4f4238', '#857360'] },
+  molten: { fern: ['#3a3030', '#6a5a55', 0], moss: '#7a6c68', mossy: .4, dead: ['#2f2726', '#5a4c48'] },
+  airless: { fern: ['#6d6862', '#8f8a82', 0], moss: '#b9b4aa', mossy: .5, dead: ['#6d6862', '#8f8a82'] },
+  quiet: { fern: ['#4f554a', '#848a78', 0], moss: '#7d8468', mossy: .6, dead: ['#574b3e', '#8d7c64'] }
+};
+// Where they are is worked out by the patch, as the letters' plants are (grows()), and from the same numbers, so all of it is there again when he comes back.
+// Those near the eye are on the graphics card, in one list by what they are, gone through again when it has gone a little way; how much of the sun is on each
+// is looked up a few at a time, round and round.
+//
+// sod: at: where the eye was when the list was made, on which planet; items: what is in it; lots: [what, the first of them, how many]; later: patches
+// that are not worked out yet; reach: how far out they are to be seen just now, m; lit: which of them has its sun looked up next; steps: where he has
+// trodden, and when; left: the last such place; clock: when that was looked at last, and runs: whether the sky's clock was running ahead then
+const SOD_FAR = 13, SOD_SIZE = 20, SODS_MOST = 2600;
+const sod = {
+  p: null,
+  vao: null,
+  mesh: null,
+  box: null,
+  SODS: null,
+  of: null,
+  at: null,
+  items: [],
+  lots: [],
+  later: [],
+  reach: 0,
+  lit: 0,
+  steps: [],
+  left: null,
+  clock: 0,
+  runs: false,
+  data: new Float32Array(SODS_MOST * SOD_SIZE)
+};
+function strewnOn(b) {
+  const p = planet, R = p.R, label = p.quiet ? 'quiet' : p.K.label, table = STREWN[label] || {}, out = (b.strewn = []),
+    wears = WEARS_HERE[label] || WEARS_HERE.temperate, h = HUES[label].map(c => linear(hex(c))), k = linear(hex(p.K.rock)),
+    K = {
+      fern: [...wears.fern.slice(0, 2).map(c => linear(hex(c))), wears.fern[2]],
+      moss: linear(hex(wears.moss)),
+      mossy: wears.mossy,
+      dead: wears.dead.map(c => linear(hex(c)))
+    },
+    firs = sortHere() === TREE ? woods.some.filter(t => len(sub(t.pos, b.p)) < PATCH + 9) : [],
+    towers = sortHere() === SPIRE ? woods.some.filter(t => len(sub(t.pos, b.p)) < PATCH + 9) : [],
+    street = (p.old ? p.old.roads.flat() : []).filter(q => gapTo(q.d, b.d) < PATCH + 14);
+  // (a house of the town, with the porch before it)
+  const built = d =>
+    (p.old ? p.old.houses : []).some(o => {
+      const v = mul(sub(d, o.d), R), z = dot(v, o.f);
+      return Math.abs(dot(v, norm(cross(o.f, o.d)))) < o.w + .3 && z > -o.l - .3 && z < o.l + 2.1;
+    });
+  // what there is under a fir: into snow most of it sinks, and nothing grows there; and at the foot of a tower what has come down from it
+  const litter = m =>
+      m === SAND
+        ? []
+        : m === SNOW
+          ? (table.wood || []).filter(q => q[0] === 'needles' || q[0] === 'twig').map(([what, much, ...q]) => [what, much * .4, ...q])
+          : table.wood || [],
+    rubble = [
+      ['stone', .1, .08, .3, 'rock'], ['plates', .07, .4, .9, 'rock'], ['stone2', .07, .07, .24, 'rock'], ['pebbles', .3, .9, 1.9, 'rock']
+    ];
+  // one of them at d: what, how large, how it is coloured; turned so far round, or the way it is told
+  const lies = (d, what, size, coat, u, { way = null, of = 0, far = 1 } = {}) => {
+    const up = norm(d), [e, g] = levelAt(up), H = heightAt(up), by = w => (heightAt(outFrom(up, w, .4)) - heightAt(outFrom(up, w, -.4))) / .8,
+      x = by(e), y = by(g), steep = Math.hypot(x, y);
+    if (steep > (size < .7 ? 1.1 : .8) || housed(up, .5) || built(up)) return;
+    const n = norm(off3(up, e, -x, g, -y, EVEN, 0)), ax = norm(cross(n, Math.abs(n[1]) < .9 ? [0, 1, 0] : [1, 0, 0])), az = cross(ax, n),
+      [f, a, c] = cubeUV(up), q = (clamp(Math.round(c), 0, S - 1) * S + clamp(Math.round(a), 0, S - 1)) * 4, C = p.albedo[f],
+      ground = [C[q] / 255, C[q + 1] / 255, C[q + 2] / 255].map(v => v ** 2.2),
+      [coatOf, tips, glow = 0, mat = GRASS, pid = 0] = SOD_COATS[coat](ground, h, k, u, K, of);
+    if (what === 'pebbles') what += ['', 2, 3][Math.floor(3 * lot(q, 97))];
+    out.push({
+      at: mul(up, R + H - .01),
+      up: n,
+      what,
+      size,
+      turn: way ? Math.atan2(dot(way, az), dot(way, ax)) : 6.283 * lot(q, 91 + out.length),
+      coat: coatOf,
+      tips,
+      glow,
+      mat,
+      pid,
+      own: u,
+      share: far * (.62 + .38 * lot(q, 77 + out.length)),
+      sun: 1,
+      seen: null
+    });
+  };
+  // (as many to a square metre on every world, and in the corners of its maps as in the middle, where a texel is larger)
+  const each = ((2 * R) / S) ** 2 / 1.6;
+  for (let y = b.j; y < b.j + PATCH; y++)
+    for (let x = b.i; x < b.i + PATCH; x++) {
+      const key = (b.f * S + y) * S + x, s = (2 * x + 1) / S - 1, t = (2 * y + 1) / S - 1, few = (1 + s * s + t * t) ** 1.5 / each;
+      for (let n = 0; n < 3; n++) {
+        const u = i => lot(key, 200 + n * 8 + i), d = faceDir(b.f, x + u(0) - .5, y + u(1) - .5), m = matAt(d);
+        if ((p.sea && heightAt(d) < .12) || (solidGround(m) && m !== ICE) || wornAt(d)) continue;
+        const under = (all, wide, more) => all.some(t => len(sub(t.pos, mul(d, len(t.pos)))) < wide * t.r + more),
+          paved = street.some(q => gapTo(q.d, d) < 5.4);
+        let v = u(2) * few;
+        for (const [what, much, from, to, coat] of paved
+          ? table.street || []
+          : [...(under(firs, 1.5, 2.6) ? litter(m) : under(towers, 1, 1.7) ? rubble : []), ...(table[m] || [])]) {
+          if ((v -= much) >= 0) continue;
+          // (of stones there are more small ones than large)
+          const w = u(3);
+          lies(d, what, lerp(from, to, to < .3 ? w * w : w), coat, u(4));
+          break;
+        }
+      }
+    }
+  // the roots of the firs, where they come out from under the boughs
+  for (const t of firs)
+    for (let i = 0; i < 4; i++) {
+      const u = j => lot(Math.round(t.seed * 997), 40 + i * 4 + j), up = norm(t.pos), way = veer(levelAt(up)[0], up, 6.283 * u(0)),
+        d = outFrom(up, way, Math.min(1.5 * t.r + .45, t.h * .26 + .5) * (.95 + .35 * u(1)) + .3);
+      if (u(2) < .3 || matAt(d) === SNOW || solidGround(matAt(d)) || (p.sea && heightAt(d) < .3) || Math.abs(gapTo(d, b.d)) > 40) continue;
+      const [f, a, c] = cubeUV(d);
+      if (f === b.f && Math.floor(a + .5) >= b.i && Math.floor(a + .5) < b.i + PATCH && Math.floor(c + .5) >= b.j && Math.floor(c + .5) < b.j + PATCH)
+        lies(d, 'root', .8 + .7 * u(3), 'bark', u(3), { way: mul(way, 1) });
+    }
+  // and in the place of the letters that stand for them further off, flowers, reeds, stones and shells
+  for (const q of b.list || grows(b)) {
+    if (street.some(o => gapTo(o.d, q.up) < 5.4)) continue;
+    if (q.kind === 'flower') lies(q.up, ['daisy', 'cup', 'spike'][q.hue - 2] || 'daisy', .85 + .5 * q.lot, 'flower', q.lot, { of: q.hue });
+    else if (q.kind === 'reed') lies(q.up, 'reed', .75 + .5 * q.lot, 'straw', q.lot);
+    else if (q.kind === 'shell') lies(q.up, 'shells', .9 + .4 * q.lot, 'shell', q.lot);
+    else if (q.kind === 'stone') lies(q.up, 'stone', .08 + .12 * q.lot * q.lot, 'rock', q.lot);
+  }
+  return out;
+}
+// the list for an eye at c: of what is near enough, by what it is
+function sodRound(c, high) {
+  const W = sod, P = plants, up = norm(c), fresh = high < 6 && (W.of !== planet || !W.at || len(sub(c, W.at)) > 12), items = [];
+  Object.assign(W, { of: planet, at: c.slice(), later: [] });
+  texelsNear(up, SOD_FAR + 2, (f, k, d) => {
+    const b = P.known.get(f * S * S + k);
+    if (!b) return;
+    // (all of it at once after a jump; or else a patch at a time, and those that come into sight are not to be seen yet)
+    if (!b.strewn && !fresh) { W.later.push(b); return; }
+    for (const q of b.strewn || strewnOn(b)) {
+      q.off = len(sub(q.at, c));
+      if (q.off < SOD_FAR + 2.2) items.push(q);
+    }
+  }, PATCH);
+  if (items.length > SODS_MOST) { items.sort((a, b) => a.off - b.off); items.length = SODS_MOST; }
+  W.later.sort((a, b) => len(sub(b.p, c)) - len(sub(a.p, c))); items.sort((a, b) => (a.what < b.what ? -1 : a.what > b.what ? 1 : 0));
+  W.items = items; W.lots = [];
+  const D = W.data;
+  items.forEach((q, i) => {
+    const L = W.lots[W.lots.length - 1], k = i * SOD_SIZE;
+    if (L && L[0] === q.what) L[2]++; else W.lots.push([q.what, i, 1]);
+    if (q.seen === null) sunsIt(q);
+    D.set([q.at[0] - c[0], q.at[1] - c[1], q.at[2] - c[2], q.size, ...q.up, q.turn, ...q.coat, q.sun, ...q.tips, q.glow, q.mat, q.pid, q.own, q.share], k);
+  });
+  W.sent = false;
+}
+// (the sun on it, as it was at the last full eight seconds of the sky's own clock: whoever opens a link there has the same)
+const sunHour = () => Math.floor(skyTime() / 8);
+function sunsIt(q) {
+  const t = time;
+  q.seen = sunHour(); time -= skyTime() - q.seen * 8; q.sun = sunOn(norm(q.at), .25); time = t;
+}
+// (drawScene()) Those there are for the eye as it is now; whether there are any
+function sodStep() {
+  if (plants.of !== planet) sod.of = null; // (it is all to be worked out anew: a village stands there now, or a hill)
+  const W = sod, c = cam.pos, t = time, high = len(c) - planet.R - groundAt(norm(c)), foot = mode === 'walk' || mode === 'fly';
+  W.reach =
+    foot && !yonder.on && !(murk.now && !planet.quiet)
+      ? lerp(8.5, SOD_FAR, view.more) * (touched ? .75 : 1) * smooth(15, 8, high) * (1 - .4 * smooth(9, 22, plants.pace))
+      : 0;
+  if (W.reach < 2.5) return false;
+  if (plants.of !== planet) growRound(plants, c, cam.fwd); // (they go by the letters' patches, and are there from the first picture on)
+  // (a patch of those not worked out yet, however fast he goes)
+  const next = W.of === planet && W.later.pop();
+  if (next) strewnOn(next);
+  if (W.of !== planet || !W.at || len(sub(c, W.at)) > 1.6 || (next && !W.later.length)) sodRound(c, high);
+  if (!W.items.length) return false;
+  // (a few of those whose hour is over; and all of them where the clock has run ahead, as it does while he sits, and goes at its pace again)
+  const n = W.items.length, hour = sunHour(), sky_ = skyTime(), runs = Math.abs(sky_ - W.clock) > .5, all = W.runs && !runs;
+  W.clock = sky_; W.runs = runs;
+  for (let i = 0, some = 0; i < (all ? n : 300) && i < n && (all || some < 24); i++) {
+    const q = W.items[(W.lit = (W.lit + 1) % n)];
+    if (q.seen === hour) continue;
+    sunsIt(q);
+    W.data[W.lit * SOD_SIZE + 11] = q.sun;
+    W.sent = false; some++;
+  }
+  // where he has trodden: the grass there gets up again within a second or two
+  const S_ = W.steps, his = mode === 'walk' && !me.hang && !me.vr && !kite.open ? mul(me.dir, planet.R + heightAt(me.dir)) : null;
+  if (his) {
+    // (the first is where he is; the others are places he has left, half a metre apart)
+    S_[0] = { at: his, t };
+    if (!W.left || len(sub(W.left, his)) > 4) W.left = his;
+    if (len(sub(W.left, his)) > .5) {
+      S_.splice(1, 0, { at: W.left, t }); W.left = his;
+    }
+    S_.length = Math.min(S_.length, TRODS);
+  }
+  return true;
+}
+function sodGL() {
+  const W = sod, { SODS, at, tri } = sodShapes();
+  W.SODS = SODS; W.vao = gl.createVertexArray(); W.box = gl.createBuffer(); W.sent = false;
+  gl.bindVertexArray(W.vao);
+  const mesh = gl.createBuffer(), corners = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, mesh); gl.bufferData(gl.ARRAY_BUFFER, at, gl.STATIC_DRAW);
+  [[4, 0], [4, 16], [3, 32]].forEach(([n, from], i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, 44, from); });
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, corners); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, tri, gl.STATIC_DRAW);
+  for (let i = 3; i < 8; i++) { gl.enableVertexAttribArray(i); gl.vertexAttribDivisor(i, 1); }
+}
+// what throws a shade, that one sees
+const SHADES = ['stone', 'stone2', 'stone3', 'shards', 'plates', 'fern', 'rose', 'root', 'caps'],
+  THIN_SHADES = ['pebbles', 'pebbles2', 'pebbles3', 'scrub', 'twig', 'reed', 'cup', 'daisy', 'spike', 'lush', 'lush2', 'eared'];
+function drawSod(up, L) {
+  const W = sod, u = W.p.u, mu = L.mu, trod = new Float32Array(TRODS * 4), dims = .5 * smooth(.02, .16, mu) * (1 - murk.now);
+  if (!W.vao) sodGL();
+  gl.useProgram(W.p.p); gl.bindVertexArray(W.vao); gl.bindBuffer(gl.ARRAY_BUFFER, W.box);
+  if (!W.sent) {
+    gl.bufferData(gl.ARRAY_BUFFER, W.data.subarray(0, W.items.length * SOD_SIZE), gl.DYNAMIC_DRAW); W.sent = true;
+  }
+  lightUp(u, up, L); murkDrawn(u);
+  W.steps.forEach((s, i) => trod.set([...sub(s.at, cam.pos), time < s.t ? 0 : smooth(2.6, .3, time - s.t)], i * 4));
+  gl.uniform1i(u.uNoise, 3); gl.uniform3fv(u.uBounce, L.ground); gl.uniform1f(u.uShade, dims);
+  gl.uniform3fv(u.uRoot, sub(W.at, cam.pos)); gl.uniform1f(u.uPix, (2 * cam.fy) / (view.down * 6));
+  gl.uniform1f(u.uReach, W.reach); gl.uniform1f(u.uClock, time); gl.uniform4fv(u.uBlow, woodWind(cam.pos));
+  gl.uniform4fv(u.uTrod, trod);
+  // (there may be no ship)
+  const high = len(ship.pos), under = high > 1 ? norm(ship.pos) : up, over = high - planet.R - groundAt(under),
+    blast = high < 1 || ship.parked || !planet.atmo ? 0 : smooth(12, 3.5, over);
+  gl.uniform4f(u.uBlast, ...(blast ? sub(mul(under, high - over), cam.pos) : EVEN), blast);
+  const pass = (k, those = null) => {
+    gl.uniform1i(u.uPass, k);
+    for (const [what, from, n] of W.lots) {
+      if (those && !those.includes(what)) continue;
+      const [first, many] = W.SODS[what];
+      for (let i = 0; i < 5; i++) gl.vertexAttribPointer(i + 3, 4, gl.FLOAT, false, SOD_SIZE * 4, from * SOD_SIZE * 4 + i * 16);
+      gl.drawElementsInstanced(gl.TRIANGLES, many, gl.UNSIGNED_SHORT, first * 2, n);
+    }
+  };
+  // (their shades, their colour and what the cell pass goes by, one after the other as in drawLife())
+  gl.enable(gl.BLEND); gl.bindFramebuffer(gl.FRAMEBUFFER, lifeFbo[0]); gl.uniform1i(u.uInfo, 10);
+  if (mu > .02 && !murk.now) {
+    gl.disable(gl.DEPTH_TEST); gl.enable(gl.STENCIL_TEST); gl.stencilFunc(gl.EQUAL, 0, 255);
+    gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR); gl.blendFunc(gl.ZERO, gl.SRC_COLOR);
+    // (what is thin throws a thin one, and by a low sun no long one, or the ground would be full of bars)
+    gl.uniform1f(u.uLeast, .24); pass(0, SHADES); gl.uniform1f(u.uShade, dims * .45); gl.uniform1f(u.uLeast, .5);
+    pass(0, THIN_SHADES); gl.disable(gl.STENCIL_TEST); gl.enable(gl.DEPTH_TEST);
+    gl.clear(gl.STENCIL_BUFFER_BIT); // (his own lies on all of that)
+  }
+  gl.depthFunc(gl.LESS); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE); pass(1);
+  gl.disable(gl.BLEND); gl.bindFramebuffer(gl.FRAMEBUFFER, lifeFbo[1]); gl.uniform1i(u.uInfo, 4);
+  gl.depthFunc(gl.LEQUAL); gl.depthMask(false); pass(2); gl.depthMask(true); gl.bindVertexArray(lifeShapes.quad);
 }
 // the birds, the fireflies, the drops of spray, and the snow or the ash that falls
 function smallLetters(sparks) {
@@ -9044,11 +10172,14 @@ function walk(dt) {
   const f = held('w') - held('s') - stick.y, r = held('d') - held('a') + stick.x, amount = Math.min(1, Math.hypot(f, r)) * strolls();
   // You have weight: a step takes a moment to come up to its pace and another to come to rest, and in the air you go on much
   // as you left the ground. (go: over the ground, metres a second)
+  // (goes: he goes by himself, round an animal to get on it, or up to one to lay his hand on it)
+  const goes = boards() || stepsUp();
+  if (m.mount) return;
   {
-    const goes = boards();
-    if (m.mount) return;
     const pace = goes ? len(goes) : amount > .15 && !holdsItUp() ? (cloak.on ? CREEPS : held('shift') ? 7.4 : 5) * amount * inWater() : 0,
       to = goes || (pace ? mul(norm(add(mul(m.fwd, f), mul(right, r))), pace) : [0, 0, 0]);
+    // (whoever sets off at a walk stands on the one foot already, and it is not before him but under him: his first step is a short one)
+    if (pace && pace < 2.4 && len(m.go) < .1 && after.out) strode = Math.max(strode, .58);
     m.go = add(m.go, mul(sub(to, m.go), 1 - Math.exp(-dt * (!grounded || inDeep(m.dir) ? 3.2 : pace ? 13 : 10))));
     m.go = sub(m.go, mul(m.dir, dot(m.go, m.dir)));
     if (m.slid) runsOut(dt, to);
@@ -9089,7 +10220,7 @@ function walk(dt) {
       for (const H of living.herds)
         if (gapTo(H.mid, m.dir) < 60)
           for (const b of H.beasts)
-            if (gapTo(b.d, m.dir) < 7 && b !== boarding.b)
+            if (gapTo(b.d, m.dir) < 7 && b !== boarding.b && b !== petting.b)
               for (const z of [-.7, .7])
                 beasts.push([mul(outFrom(b.d, b.f, z * breedOf(b).long * b.size), len(here)), breedOf(b).girth * b.size + (b === pal.b ? .18 : .3)]);
     for (const p of peopleBy()) beasts.push([mul(p.d, len(here)), roomOf(p)]);
@@ -9161,7 +10292,7 @@ function walk(dt) {
   m.vr -= (planet.K.g || 7) * dt; m.h += m.vr * dt;
   if (m.h <= floor) {
     m.h = floor;
-    tread(amount > .15 || m.vr < -1.5 ? stride : 0, dt, -m.vr); // a footstep, or the thud of landing (and none as you come to rest)
+    tread(amount > .15 || (goes && len(goes) > .3) || m.vr < -1.5 ? stride : 0, dt, -m.vr); // a footstep, or the thud of landing (and none as you come to rest)
     if (m.vr < -12) {
       m.sit = 1; m.seated = false;
     } // (a long fall ends on hands and knees)
@@ -11063,7 +12194,7 @@ function holdsItself(how, dt, F) {
 }
 // all of that as a pose (poseCraft())
 function craftPose() {
-  const c = craft, up = norm(c.pos), r = len(c.pos), since = (time - c.beatAt) / BEAT, on = since >= 0 && since < c.beats && !STILL.matches ? 1 : 0,
+  const c = craft, r = len(c.pos), since = (time - c.beatAt) / BEAT, on = since >= 0 && since < c.beats && !STILL.matches ? 1 : 0,
     w = since % 1, hover = craft.how === 'holds' && !STILL.matches ? .3 * Math.sin(time * 5) : 0;
   const beat = on
     ? w < .3
@@ -13622,7 +14753,7 @@ function needle() {
   };
   // a sleeve: a seam at the shoulder, creases where the arm bends. wide: how many times as wide each of its rings is
   const sleeve = (j, wide = []) => {
-    const { x, b, y0, ey, wy, held } = armOf(j);
+    const { x, y0, ey, wy, held } = armOf(j);
     // (three creases inside the elbow and two behind it)
     const crease = (deep, rise) => ({
       x,
@@ -17702,8 +18833,9 @@ function onHisBones(B) {
     // the hand goes on from the forearm, its thumb ahead and inward; laid flat its back is up, and its fingers point away from him
     let Y = mul(w, -1), Z = square(add(mul(J.cz, .8), mul(J.cx, -.55 * j)), w);
     if (lies > .01) {
-      const n = B.how === 'climbs' ? mul(B.f, -1) : u, v = squarePart(sub(W, S), n),
-        to = norm(add(v, mul(squarePart(B.how === 'climbs' ? u : B.f, n), .25))), off = norm(mix3(Y, mul(to, -1), lies));
+      const lain = i && B.palm && Math.abs(B.t - B.palm.t) < .6 && B.how === 'foot' ? B.palm : null,
+        n = lain ? lain.n : B.how === 'climbs' ? mul(B.f, -1) : u, v = squarePart(sub(W, S), n),
+        to = lain ? square(lain.to, n) : norm(add(v, mul(squarePart(B.how === 'climbs' ? u : B.f, n), .25))), off = norm(mix3(Y, mul(to, -1), lies));
       Y = off; Z = square(mix3(Z, mul(cross(n, to), j), lies), Y);
     } else {
       // (a loose wrist gives a little)
@@ -19553,24 +20685,6 @@ const strideAt = (G, psi, stays) => (psi < stays ? (psi / stays) * G.off : G.off
 const paceOf = v => { const run = smooth(2.4, 4.4, v), fast = smooth(5.4, 7.4, v); return [1 - run, run * (1 - fast), run * fast]; };
 const KINDS_ = [GAITS.walk, GAITS.lope, GAITS.run];
 
-// The way from one state to another, for the time in between (k, 0 to 1): what is a place or a way goes straight there
-function between(a, b, k) {
-  const s = k < .5 ? { ...a } : { ...b };
-  for (const q of Object.keys(b)) {
-    const x = a[q], y = b[q];
-    if (typeof x === 'number' && typeof y === 'number' && q !== 'foot' && q !== 'stride') s[q] = lerp(x, y, k);
-    else if (Array.isArray(x) && Array.isArray(y) && x.length === 3 && y.length === 3) {
-      s[q] = mix3(x, y, k);
-      if (Math.abs(len(y) - 1) < .02) s[q] = norm(s[q]);
-    }
-  }
-  if (a.stride !== undefined && b.stride !== undefined) {
-    const w = lerp(a.stride, b.stride + (a.foot !== b.foot ? 1 : 0), k);
-    s.foot = w < 1 ? a.foot : b.foot; s.stride = w % 1;
-  }
-  return s;
-}
-
 // He is moved on to s, from where he was a frame ago (B). With no time gone by, or somewhere else at once, he stands there as if he
 // had always stood there
 function movesOn(B, s) {
@@ -20935,11 +22049,12 @@ const DOES = {
       for (let i = 0; i < 2; i++) {
         mixV(T, HIS.balls + i * 3, b[i], low); mixV(T, HIS.toes + i * 3, d[i], low);
       }
-    // (along the coat, and not into it)
-    const go = .07 * Math.sin(t * 3.4),
+    // (along the coat, and not into it; a hand that is told where it lies is laid flat there: onHisBones())
+    const go = s.palm ? 0 : .07 * Math.sin(t * 3.4),
       to = low > .5 ? [x + go * .4, y + .035 - Math.abs(go) * .15, z - .03 + go] : [x + go * .7, y + go, z - .3 * Math.abs(go)];
     mixV(T, HIS.hands + 3, to, k); setV(T, HIS.elbows + 3, .8, -.8, -.2);
     T[HIS.grips + 1] = 0;
+    if (s.palm) { B.palm = { ...s.palm, t }; T[HIS.flat + 1] = k; }
     if (low) mixV(T, HIS.hands, fromChest(chestOf(T), -.2, -.42, .24), low);
   },
   // the flute, held out to his right; he sways a little with it
@@ -21078,6 +22193,13 @@ function yours() {
       if (act === 'pet') {
         const left = runner.secs ? runner.since + runner.secs - time : 9;
         s.at = add(s.at, mul(s.fwd, clamp(len(f) - .62, 0, .8) * smooth(0, .4, time - runner.since) * smooth(0, .35, left)));
+        // (before a large one he stands as he has come to stand, and does not turn after his hand; and it is its eyes he looks at)
+        if (petting.b && petting.palm) {
+          s.palm = petting.palm; s.look = norm(sub(petting.eyes, cam.pos));
+          if (petting.faces) s.fwd = petting.faces;
+          // (sitting he stays as he sits)
+          else Object.assign(s, { fwd: m.fwd, at: mul(up, R + m.h) });
+        }
       }
     }
   }
@@ -21676,7 +22798,8 @@ function followed(dt, anew) {
     x = dot(behind, up) + Math.max(len(from) - under - .5, .3), w = .15 + .1 * A.falls,
     sinks = x < -w ? x : x < w ? (-(x - w) * (x - w)) / (4 * w) : 0; // (and is there softly, the more so the faster he falls)
   // (rises: how far it may go up over the land there, for all of the way back; less where he looks up, or he would be out of the picture)
-  const rises = lerp(1.15, .4, smooth(-.05, .25, pitch)), back = add(behind, mul(up, -sinks)), [land, need] = roomOver(from, back, A.long, v, rises);
+  const rises = lerp(1.15, .4, smooth(-.05, .25, pitch)), back = add(behind, mul(up, -sinks)), [land, needs] = roomOver(from, back, A.long, v, rises),
+    need = Math.max(needs, jump ? 0 : seesOver(add(from, mul(back, A.long)), A.v) * smooth(.35, .05, pitch));
   if (jump || time - A.looked > .3 || time < A.looked) {
     A.looked = time; A.solid = standsAbout(A.p, v);
   }
@@ -21687,7 +22810,7 @@ function followed(dt, anew) {
   } else {
     drawsIn(A, soft, dt, soft < land ? 13 : 7);
     for (let i = 0, n = Math.ceil(dt * 120); i < n; i++) {
-      const h = dt / n, W = need > A.lift ? 10 : 3.2;
+      const h = dt / n, W = need > A.lift ? (need > needs ? 20 : 10) : 3.2;
       A.lifts += (W * W * (need - A.lift) - 2 * W * A.lifts) * h; A.lift += A.lifts * h;
     }
   }
@@ -21699,9 +22822,23 @@ function followed(dt, anew) {
   const o = (A.o = smooth(0, 1, A.out) * (1 - smooth(0, 1, A.shut)));
   if (o <= 0) return null;
   // (gone up over the land behind him it looks down by as much, and he stays where he was in the picture; downhill there is the more to see for it)
-  const dips = o * smooth(.3, -.05, pitch) * Math.min(.8 * Math.atan2(A.lift, A.far * clamp(A.long, .4, 1)), .36),
+  const dips = o * smooth(.3, -.05, pitch) * Math.min(.8 * Math.atan2(A.lift, A.far * clamp(A.long, .4, 1)), .5),
     low = Math.max(pitch - dips, Math.min(pitch, -1.2)), sees = dips > .001 ? add(mul(m.fwd, Math.cos(low)), mul(m.dir, Math.sin(low))) : fwd;
   return { pos: o < 1 ? mix3(cam.pos, at, o) : at, fwd: sees, up: over };
+}
+// How far up an eye at `at` that goes so fast has to be to see him past the land between the two, now and in a moment: he has gone over an edge
+function seesOver(at, goes) {
+  if (him.how === 'swims' || him.how === 'climbs' || him.how === 'floats') return 0;
+  const breast = add(him.at, mul(norm(him.at), 1.15));
+  let need = 0;
+  for (const t of [0, .12, .25]) {
+    const a = add(at, mul(goes, t)), b = add(breast, mul(him.vel, t));
+    for (let i = 1; i < 9; i++) {
+      const p = mix3(a, b, i / 11);
+      need = Math.max(need, (landAt(norm(p)) + .2 - len(p) + planet.R) / (1 - i / 11));
+    }
+  }
+  return Math.min(need, 3);
 }
 // (E.long, how much of the way there is taken, on a spring to what there is room for: quickly in, slowly out)
 function drawsIn(E, soft, dt, quick) {
@@ -22042,6 +23179,8 @@ function layHim() {
     if (B.how === 'foot' || B.how === 'sits') {
       const n = bedFaces(d);
       g = n; gw = dot(n, sub(mul(d, planet.R + Math.max(floorAt(d), heightAt(d))), cam.pos));
+    } else if (me.mount && me.mount.shades) {
+      ({ g } = me.mount.shades); gw = dot(g, sub(me.mount.shades.at, cam.pos));
     } else {
       const q = shadeUnder(B.J.hip);
       if (q) {
@@ -22225,7 +23364,7 @@ const BREEDS = {
   }
 };
 // a breed with its colours as numbers
-const dyed = label => Object.assign({}, BREEDS[label], ...['coat', 'pale', 'dark', 'hoof', 'bone'].map(k => ({ [k]: linear(hex(BREEDS[label][k])) })));
+const dyed = label => Object.assign({ label }, BREEDS[label], ...['coat', 'pale', 'dark', 'hoof', 'bone'].map(k => ({ [k]: linear(hex(BREEDS[label][k])) })));
 // its neck, a frame further toward where it should be (0 down to the grass, 1 held high), rate times a second
 const easesNeck = (b, to, rate, dt) => {
   b.neck += (to - b.neck) * (1 - Math.exp(-dt * rate));
@@ -22587,8 +23726,8 @@ function comesToLook(b, i, H, ranks, dt) {
   } else if (k < 3 || Math.sin(t * .4 + i * 2) > .2) {
     b.look = me.dir; neck = k < 2 ? .27 + .1 * Math.sin(t * .6 + i * 2) : .85; b.sniffs = k < 2;
   }
-  // (one that has looked you over for a while trusts you from then on)
-  if (b.sniffs && far < 1.6) {
+  // (one that has looked you over for a while trusts you from then on; and so does one that has stopped in reach of your hand)
+  if (b.sniffs && (far < 1.6 || besideIt(b)[2] <= PET.reach)) {
     b.trust = (b.trust || 0) + dt;
     if (b.trust > RIDE.trust && !b.friend) {
       b.friend = true; H.call = t;
@@ -22834,6 +23973,894 @@ function sparksNow() {
   return out;
 }
 
+// ---- what the animals are made of
+//
+// Near the eye an animal has a skin: one net of triangles for each breed, drawn over the bones that layBeast() moves. Nobody has drawn that net. fleshOf()
+// says where on a standing animal there is muscle and where bone comes through, as rounded cones that run into one another; netOver() throws a net over all
+// of them, and every knot of it holds to the bones it lies nearest to. What is no flesh is set on it afterwards: eyes and their lids, ears, hooves, horns
+// and hair (trims()). Further off it is laid in rounded pieces as ever.
+//
+// To change an animal: its proportions and its colours are in BREEDS, its head in SKULLS, its muscles in fleshOf(), and what is painted where in dyesAt().
+// Everything here is in metres of an animal of size 1 that stands on level ground at 0, up along y, its head toward z (and its right, as in the world,
+// where cross(ahead, up) points: -x).
+// Its head, as it differs from that of the ones with antlers: long, deep, wide: so many times as long and so on; snout: how thick at the end; eye: how
+// large its eyes are; ear: how long, m, and how wide of that; droops: how far its ears hang; nose: the colour of its nose; lashes: how long, m
+const SKULLS = {
+  temperate: { long: 1, deep: 1, wide: 1, snout: 1, eye: 1.14, ear: [.27, .42], droops: 0, nose: '#1b1312', lashes: .02 },
+  ocean: { long: .86, deep: 1, wide: .98, snout: .84, eye: 1.12, ear: [.27, .5], droops: .02, nose: '#17110f', lashes: .024 },
+  overgrown: { long: 1.02, deep: .98, wide: .94, snout: .9, eye: 1.12, ear: [.26, .34], droops: .08, nose: '#3a3140', lashes: .024 },
+  arid: { long: .98, deep: .94, wide: .96, snout: 1.12, eye: 1.1, ear: [.15, .55], droops: 0, nose: '#5a3826', lashes: .034 },
+  frozen: { long: .9, deep: 1.16, wide: 1.26, snout: 1.34, eye: 1.02, ear: [.2, .5], droops: .14, nose: '#1a1412', lashes: .02 }
+};
+// where its bones are as it stands: from where, its right, along it, and square to both; and how long
+function asItStands(B) {
+  const { leg, long: l, girth: G, neck: N } = B, right = [-1, 0, 0], ahead = [0, 0, 1], up = [0, 1, 0], out = [],
+    on = (x, y, z) => [-x, leg + .5 * G + .04 * (z + l) + y, z];
+  const bone = (from, to) => {
+    const v = sub(to, from), long = len(v), Y = mul(v, 1 / long), X = square(right, Y);
+    out.push({ o: from, X, Y, Z: cross(Y, X), long });
+  };
+  const frame = (o, X, Y, Z) => out.push({ o, X, Y, Z, long: 1 });
+  bone(on(0, 0, .72 * l), on(0, 0, -.12 * l)); bone(on(0, 0, -.12 * l), on(0, 0, -.5 * l));
+  bone(on(0, 0, -.5 * l), on(0, 0, -.82 * l));
+  for (let k = 0; k < 4; k++) {
+    const fore = k < 2, j = k & 1 ? 1 : -1, z = (fore ? .66 : -.78) * l, high = leg + (fore ? .45 : .55) * G,
+      hip = fore ? on(j * G * .42, -.05 * G, z) : on(j * G * .4, .08 * G, z), foot = [-j * G * .48, .06, z - (fore ? 0 : .08 * l)],
+      last = [foot[0], .06 + .085 * high, foot[2] - (fore ? .02 : .035) * high],
+      bent = joint(hip, last, (fore ? .592 : .6) * high, (fore ? .325 : .345) * high, fore ? ahead : mul(ahead, -1)),
+      first = add(mix3(hip, bent, fore ? .5 : .46), [0, 0, (fore ? -.045 : .1) * leg]);
+    bone(hip, first); bone(first, bent); bone(bent, last); bone(last, foot);
+  }
+  // (its neck halfway between grazing and looking about, and its head the same)
+  const a = .45, base = on(0, B.set * G, .78 * l + .34 * G), rise = [0, Math.sin(a), Math.cos(a)], crest = [0, Math.cos(a), -Math.sin(a)],
+    hd = off3(base, rise, N, up, 0, up, 0), along = u => off3(mix3(base, hd, u), crest, .08 * N * Math.sin(Math.PI * u), up, 0, up, 0);
+  bone(base, along(.33)); bone(along(.33), along(.68)); bone(along(.68), hd);
+  const face = [0, -Math.sin(.4), Math.cos(.4)], brow = square(up, face), on2 = (x, y, z) => off3(hd, right, x, brow, y, face, z);
+  frame(hd, right, brow, face); frame(hd, right, brow, face);
+  for (const j of [-1, 1]) {
+    const [a, c] = itsEar(j, .23, .33, -.09), from = on2(...a), Y = norm(sub(on2(...c), from)), Z = square(add(face, mul(right, .7 * j)), Y);
+    frame(from, cross(Z, Y), Y, Z);
+  }
+  for (const j of [-1, 1]) {
+    const E = itsEye(B, j);
+    frame(on2(...E.at), ...E.axes.map(v => off3(EVEN, right, v[0], brow, v[1], face, v[2])));
+  }
+  for (const j of [-1, 1]) frame(on2(.06 * j, .13, 0), right, brow, face);
+  const dock = on(0, .6 * G, -.8 * l - .6 * G), t1 = B.tail > .3 ? add(dock, [0, -.32 * B.tail, -.14]) : add(dock, [0, -B.tail, -.12]);
+  bone(dock, t1); bone(t1, add(t1, [0, -.6 * B.tail, -.04]));
+  return { bones: out, on, along, crest, rise, hd, on2, face, brow };
+}
+// An ear, from its root to its tip, the same way, by how far aside, up and ahead layBeast() has the tip: out to the side, clear of the horns
+const itsEar = (j, x, y, z) => [[.112 * j, .098, -.035], [(x + .17) * j, y - .085, z - .02]];
+// An eye: where in its head, to its right, up along its brow and ahead; how large; and its axes, the same way: from its hind corner to the one by its nose,
+// up, and where it looks
+function itsEye(B, j) {
+  const K = SKULLS[B.label], Z = norm([.68 * j, -.12, .7]), X0 = norm(cross([0, 1, 0], Z)), X1 = X0[2] < 0 ? mul(X0, -1) : X0,
+    Y0 = norm(sub([0, 1, 0], mul(Z, Z[1]))), c = Math.cos(.03), s = Math.sin(.03);
+  return {
+    at: [.1 * K.wide * j, .044 * K.deep, .214 * K.long],
+    r: .047 * K.eye,
+    axes: [off3(EVEN, X1, c, Y0, -s, Z, 0), off3(EVEN, X1, s, Y0, c, Z, 0), Z]
+  };
+}
+// Its flesh: [bone, one end, how thick there, the other, how thick, how softly it runs into what is there already, and how wide it is for its depth]
+function fleshOf(B, R) {
+  const { long: l, girth: G } = B, { bones: Q, on, along, on2 } = R, K = SKULLS[B.label], thick = .5 + .75 * G, all = [], cuts = [],
+    put = (bone, a, ra, c, rc, soft = .09, wide = 1) => all.push([bone, a, ra, c, rc, soft, wide]), T = OF_BEAST.trunk;
+  put(T, on(0, -.05 * G, .5 * l), .91 * G, on(0, .02 * G, -.1 * l), .89 * G, .1, .8);
+  put(T + 1, on(0, .05 * G, -.1 * l), .88 * G, on(0, .19 * G, -.5 * l), .73 * G, .2, .82);
+  put(T + 2, on(0, .17 * G, -.5 * l), .75 * G, on(0, .1 * G, -.8 * l), .73 * G, .2, .84);
+  put(T, on(0, -.14 * G, .74 * l), .68 * G, on(0, -.06 * G, .5 * l), .86 * G, .2, .76);
+  put(T, on(0, (.45 + B.hump) * G, B.humpAt * l), .56 * G, on(0, .4 * G, (B.humpAt - .55) * l), .5 * G, B.shag ? .4 : .22, B.shag ? .8 : .66);
+  if (B.shag) {
+    put(T, on(0, -.42 * G, .62 * l), .66 * G, on(0, -.4 * G, -.1 * l), .62 * G, .2, .9);
+    put(T + 1, on(0, -.4 * G, -.1 * l), .62 * G, on(0, -.34 * G, -.72 * l), .56 * G, .2, .9);
+  }
+  for (let k = 0; k < 4; k++) {
+    const b = OF_BEAST.legs + 4 * k, fore = k < 2, j = k & 1 ? 1 : -1, [hip, first, bent, last] = [0, 1, 2, 3].map(i => Q[b + i].o),
+      foot = off3(last, Q[b + 3].Y, Q[b + 3].long, EVEN, 0, EVEN, 0);
+    if (fore) {
+      // the shoulder blade, the arm, and the fore arm with its muscle high up on it
+      put(T, on(j * .36 * G, .42 * G, .44 * l), .24 * G, on(j * .44 * G, -.1 * G, .68 * l), .34 * G, .16, .7);
+      put(b, hip, .4 * G, first, .19 * thick, .14, .74);
+      put(b + 1, add(first, [0, .02, .015]), .185 * thick, mix3(first, bent, .6), .115 * thick, .1, .86);
+    } else {
+      // the haunch, and the thigh drawn in over the knee
+      put(b, on(j * .36 * G, .1 * G, -.68 * l), .54 * G, mix3(hip, first, .62), .37 * G, .2, .66);
+      put(b, hip, .46 * G, first, .24 * thick, .16, .7);
+      put(b + 1, first, .235 * thick, mix3(first, bent, .62), .125 * thick, .1, .8);
+      put(b + 1, add(bent, [0, .075, -.05]), .045 * thick, add(bent, [0, .02, -.025]), .07 * thick, .07);
+    }
+    put(b + 1, mix3(first, bent, .55), .115 * thick, bent, .092 * thick, .06, .9);
+    put(b + 2, add(bent, [0, .02, .008]), .098 * thick, add(bent, [0, -.05, .004]), .084 * thick, .05, .92);
+    put(b + 2, bent, .078 * thick, last, .06 * thick, .06, .88);
+    put(b + 2, last, .08 * thick, add(last, [0, -.02, .01]), .074 * thick, .04, .94);
+    put(b + 3, last, .064 * thick, foot, .078 * thick, .04);
+  }
+  const n = OF_BEAST.neck, base = Q[n].o;
+  put(n, add(base, [0, -.05 * G, -.3 * G]), .62 * G, along(.33), .39 * G, .2, .68);
+  put(n + 1, along(.33), .39 * G, along(.68), .28 * G + .025, .12, .7);
+  put(n + 2, along(.68), .28 * G + .025, off3(R.hd, R.brow, -.02, EVEN, 0, EVEN, 0), .148, .1, .78);
+  // its head: what is in it is as long, as high and as wide as it is told; radii go by how deep it is
+  const S = OF_BEAST.skull, h = (x, y, z) => on2(x * K.wide, y * K.deep, z * K.long),
+    bone = (a, ra, c, rc, soft = .05, wide = 1, b = S) => put(b, h(...a), ra * K.deep, h(...c), rc * K.deep, soft, (wide * K.wide) / K.deep),
+    m = K.snout / K.deep;
+  bone([0, .012, .01], .13, [0, .02, .15], .122, .08, .88); // the skull
+  bone([0, .035, .14], .092, [0, .012, .47], .05 * m, .07, .94); // its brow, down to the nose
+  bone([0, -.012, .3], .078, [0, -.022, .5], .068 * m, .07, .92); // the muzzle
+  bone([0, -.014, .5], .067 * m, [0, -.012, .565], .058 * m, .05, 1.04); // the end of it, round and soft
+  bone([0, -.07, .34], .042 * m, [0, -.083, .505], .04 * m, .035, 1.1, S + 1); // the under lip
+  for (const j of [-1, 1]) {
+    bone([.05 * j, -.062, .08], .086, [.036 * j, -.055, .27], .056, .06, .72); // the cheeks
+    bone([.066 * j, .078, .12], .036, [.082 * j, .078, .215], .026, .05); // the ridge over the eye, and the bone under it
+    bone([.09 * j, -.012, .2], .024, [.056 * j, -.014, .36], .026, .06);
+    const E = itsEye(B, j);
+    cuts.push([on2(...off3(E.at, E.axes[2], .012, EVEN, 0, EVEN, 0)), E.r * 1.16, .022]);
+    cuts.push([h(.05 * j * m, .014, .604), .019 * K.snout, .02]);
+  }
+  const F = new Float32Array(all.length * 12);
+  all.forEach(([b, a, ra, c, rc, soft, wide], i) => {
+    const v = sub(c, a);
+    F.set([...a, ra, ...v, rc - ra, 1 / Math.max(dot(v, v), 1e-9), soft, 1 / wide, b], i * 12);
+  });
+  return { F, n: all.length, cuts };
+}
+// how far a place is from one of the cones, and from all the flesh there is (below 0 in it)
+function coneFar(F, k, x, y, z) {
+  const px = x - F[k], py = y - F[k + 1], pz = z - F[k + 2], dx = F[k + 4], dy = F[k + 5], dz = F[k + 6],
+    t = Math.min(Math.max((px * dx + py * dy + pz * dz) * F[k + 8], 0), 1), vx = (px - dx * t) * F[k + 10], vy = py - dy * t, vz = pz - dz * t;
+  return Math.sqrt(vx * vx + vy * vy + vz * vz) - F[k + 3] - F[k + 7] * t;
+}
+function fleshFar({ F, n, cuts }, x, y, z) {
+  let d = 9;
+  for (let i = 0, k = 0; i < n; i++, k += 12) {
+    const e = coneFar(F, k, x, y, z), soft = F[k + 9], h = Math.max(soft - Math.abs(d - e), 0);
+    d = Math.min(d, e) - (h * h) / (4 * soft);
+  }
+  for (const [at, r, soft] of cuts) {
+    const e = r - Math.sqrt((x - at[0]) ** 2 + (y - at[1]) ** 2 + (z - at[2]) ** 2), h = Math.max(soft - Math.abs(d - e), 0);
+    d = Math.max(d, e) + (h * h) / (4 * soft);
+  }
+  return d;
+}
+// A net over it, between two corners of a box, its meshes h wide, of the part that is kept: a knot for every little cube the skin goes through, drawn onto
+// the skin, and a mesh round every edge that goes through it. Added to `at` (its knots) and `tri`. (A slice at a time: eased())
+const slopeOfFlesh = (S, x, y, z, e = .004) =>
+  [
+    fleshFar(S, x + e, y, z) - fleshFar(S, x - e, y, z),
+    fleshFar(S, x, y + e, z) - fleshFar(S, x, y - e, z),
+    fleshFar(S, x, y, z + e) - fleshFar(S, x, y, z - e)
+  ].map(v => v / (2 * e));
+function* netOver(S, lo, hi, h, keeps, at, tri) {
+  const [a, b, c] = lo.map((v, i) => Math.ceil((hi[i] - v) / h) + 1), D = new Float32Array(a * b * c).fill(1), knots = new Map(),
+    X = i => lo[0] + i * h, Y = i => lo[1] + i * h, Z = i => lo[2] + i * h;
+  // (four by four by four of them at once are passed over where nothing is near)
+  for (let k = 0; k < c; k += 4, yield)
+    for (let j = 0; j < b; j += 4)
+      for (let i = 0; i < a; i += 4) {
+        if (.55 * fleshFar(S, X(i + 1.5), Y(j + 1.5), Z(k + 1.5)) > 2.7 * h) continue;
+        for (let n = k; n < Math.min(k + 4, c); n++)
+          for (let m = j; m < Math.min(j + 4, b); m++)
+            for (let l = i; l < Math.min(i + 4, a); l++) D[(n * b + m) * a + l] = fleshFar(S, X(l), Y(m), Z(n));
+      }
+  const EDGES = [
+      [0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]
+    ],
+    v = new Float32Array(8);
+  for (let k = 0; k < c - 1; k++, yield)
+    for (let j = 0; j < b - 1; j++)
+      for (let i = 0; i < a - 1; i++) {
+        const o = (k * b + j) * a + i;
+        let inside = 0;
+        for (let q = 0; q < 8; q++) {
+          v[q] = D[o + (q & 1) + ((q >> 1) & 1) * a + (q >> 2) * a * b];
+          if (v[q] < 0) inside++;
+        }
+        if (!inside || inside === 8 || !keeps([X(i + .5), Y(j + .5), Z(k + .5)])) continue;
+        let x = 0, y = 0, z = 0, n = 0;
+        for (const [p, q] of EDGES) {
+          if (v[p] < 0 === v[q] < 0) continue;
+          const t = v[p] / (v[p] - v[q]);
+          x += lerp(p & 1, q & 1, t); y += lerp((p >> 1) & 1, (q >> 1) & 1, t); z += lerp(p >> 2, q >> 2, t); n++;
+        }
+        let P = [X(i + x / n), Y(j + y / n), Z(k + z / n)];
+        for (let turn = 0; turn < 2; turn++) {
+          const g = slopeOfFlesh(S, ...P), d = fleshFar(S, ...P);
+          P = add(P, mul(g, -clamp(d, -.6 * h, .6 * h) / Math.max(dot(g, g), .2)));
+        }
+        knots.set(o, at.length); at.push(P);
+      }
+  const steps = [1, a, a * b];
+  for (const o of knots.keys())
+    for (let e = 0; e < 3; e++) {
+      const s = steps[(e + 1) % 3], t = steps[(e + 2) % 3], p = D[o] < 0, q = D[o + steps[e]] < 0;
+      if (p === q) continue;
+      const [A, C, E, G] = [knots.get(o), knots.get(o - s), knots.get(o - s - t), knots.get(o - t)];
+      if ([A, C, E, G].includes(undefined)) continue;
+      tri.push(...(p ? [A, C, E, A, E, G] : [A, E, C, A, G, E]));
+    }
+}
+// What is painted where: the colour of a place on it, and how much of the animal's own coat shows there instead (own), how much of what it has below its knees
+// (sock) and of the blaze down its face (blaze), which not all of them have. p: the place, n: which way it faces; at: the same in the axes of its head
+function dyesAt(B, R, p, n, bone) {
+  const { leg, long: l, girth: G } = B, K = SKULLS[B.label], c = { hue: [0, 0, 0], own: 1, sock: 0, blaze: 0 }, low = Math.max(-n[1], 0), kin = B.kin;
+  const dab = (col, k) => {
+    k = clamp(k, 0, 1); c.hue = mix3(c.hue, col, k / Math.max(1 - c.own * (1 - k), 1e-6)); c.own *= 1 - k;
+  };
+  const nose = linear(hex(K.nose));
+  if (bone < OF_BEAST.legs) {
+    dab(B.pale, .85 * B.under * smooth(.3, .85, low)); c.spots = smooth(-.1 * G, .15 * G, p[1] - R.on(0, 0, p[2])[1]);
+    // (a patch over the tail that the others of a herd run after)
+    if (kin === 'horse' || kin === 'deer')
+      dab(B.pale, .75 * smooth(-.8 * l - .2 * G, -.8 * l - .6 * G, p[2]) * smooth(.5 * G, .34 * G, Math.abs(p[0])));
+    if (kin === 'goat' || kin === 'camel') dab(B.dark, .5 * smooth(.09, .03, Math.abs(p[0])) * smooth(.4, .8, n[1]));
+  } else if (bone < OF_BEAST.neck) {
+    const k = (bone - OF_BEAST.legs) >> 2, bent = R.bones[OF_BEAST.legs + 4 * k + 2].o, j = k & 1 ? 1 : -1;
+    dab(B.pale, .7 * B.under * smooth(.25, .8, low + Math.max(n[0] * j, 0) * .8) * smooth(bent[1], bent[1] + .3 * leg, p[1]));
+    c.sock = smooth(bent[1] + .09 * leg, bent[1] - .07 * leg, p[1]);
+  } else if (bone < OF_BEAST.skull) {
+    const under = -dot(n, R.crest);
+    if (kin === 'horse') dab(B.dark, .42 * smooth(-.7, .6, under) + .12);
+    if (kin === 'ox') dab(B.dark, .5);
+    dab(B.pale, .6 * B.under * smooth(.5, .95, under) * (kin === 'horse' ? .3 : 1));
+  }
+  if (bone >= OF_BEAST.neck) {
+    const v = sub(p, R.hd), x = -v[0] / K.wide, y = dot(v, R.brow) / K.deep, z = dot(v, R.face) / K.long, side = Math.abs(x), m = K.snout / K.deep,
+      on = smooth(-.12, .02, z);
+    dab(B.pale, on * .75 * smooth(-.25, -.85, dot(n, R.brow)) * (kin === 'ox' ? .3 : 1));
+    if (kin === 'horse' || kin === 'ox') dab(B.dark, .38 * on * smooth(.05, .1, y) * smooth(.3, .12, z));
+    if (kin === 'goat') {
+      // (a dark band through its eyes and down to its mouth, and one down its nose, as those have that live among reeds)
+      const line = lerp(.05, -.035, smooth(.2, .4, z));
+      dab(B.dark, .85 * smooth(.042, .02, Math.abs(y - line)) * smooth(.02, .1, z) * smooth(.46, .38, z) * smooth(.03, .05, side));
+      dab(B.dark, .7 * smooth(.03, .012, side) * smooth(.12, .2, z) * smooth(.52, .42, z) * smooth(0, .03, y));
+    } else
+      for (const j of [-1, 1]) {
+        const E = itsEye(B, j), far = Math.hypot(-v[0] - E.at[0], y * K.deep - E.at[1], z * K.long - E.at[2]);
+        dab(B.pale, .5 * smooth(1.75 * E.r, 1.25 * E.r, far) * smooth(.6 * E.r, -.4 * E.r, y * K.deep - E.at[1]));
+      }
+    dab(
+      B.pale,
+      (kin === 'camel' ? .5 : kin === 'horse' ? .66 : .88) *
+        smooth(kin === 'horse' ? .42 : .34, kin === 'horse' ? .57 : .5, z + .5 * Math.max(-y, 0))
+    );
+    dab(nose, smooth(1.16, .84, Math.hypot(x / (.045 * m), (y - .018) / .031, (z - .608) / .05)));
+    c.blaze = smooth(.036, .02, side) * smooth(.06, .13, z) * smooth(.53, .47, z) * smooth(.1, .5, dot(n, R.brow));
+  }
+  return c;
+}
+// Grows the hide of a breed: all that is in its mesh, and what of that is skin, hair and horn, in that order: lots. (A slice at a time, as a world is made)
+function* growsHide(B) {
+  const R = asItStands(B), S = fleshOf(B, R), K = SKULLS[B.label], { on, on2, along, bones, crest, rise, face, brow } = R, { long: l, girth: G } = B,
+    thick = .5 + .75 * G, right = [-1, 0, 0], r = mulberry(hashStr(B.label + ' hide')), any = (a, b) => a + (b - a) * r(), knots = [], tri = [],
+    lots = {};
+  const knot = (p, n, holds, dye, hair = null, kind = 2, sway = 0) => knots.push({ p, n, holds, dye, hair, kind, sway }) - 1,
+    plain = (hue, shade = 1) => ({ hue: mul(hue, shade), own: 0, sock: 0, blaze: 0, shade: 1 });
+  // the bones a place holds to, the nearest three, and how much to each
+  const SLACK = b => (b < OF_BEAST.legs ? .07 : b < OF_BEAST.neck ? ((b - OF_BEAST.legs) & 3 ? .026 : .05) : b < OF_BEAST.skull ? .075 : .04);
+  const holdsTo = p => {
+    const w = new Map();
+    for (let i = 0; i < S.n; i++) {
+      const b = S.F[i * 12 + 11];
+      w.set(b, (w.get(b) || 0) + Math.exp(-coneFar(S.F, i * 12, ...p) / SLACK(b)));
+    }
+    const all = [...w]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 3)
+        .filter((q, i, a) => q[1] > .05 * a[0][1]),
+      sum = all.reduce((s, q) => s + q[1], 0);
+    return all.map(([b, v]) => [b, v / sum]);
+  };
+  const facing = p => norm(slopeOfFlesh(S, ...p)),
+    ontoIt = (p, off = 0) => {
+      for (let i = 0; i < 3; i++) {
+        const g = slopeOfFlesh(S, ...p);
+        p = add(p, mul(g, -fleshFar(S, ...p) / Math.max(dot(g, g), .2)));
+      }
+      return off ? add(p, mul(facing(p), off)) : p;
+    };
+
+  // ---- the skin: the trunk and the neck with wide meshes, the legs with finer ones, the head with the finest
+  const at = [], net = [],
+    belly =
+      Math.min(
+        ...Array.from({ length: S.n }, (_, i) => i * 12)
+          .filter(k => S.F[k + 11] < OF_BEAST.legs)
+          .map(k => Math.min(S.F[k + 1], S.F[k + 1] + S.F[k + 5]) - Math.max(S.F[k + 3], S.F[k + 3] + S.F[k + 7]))
+      ) - .07,
+    ends = along(.84),
+    beyond = q => dot(sub(q, ends), rise),
+    wide = 1.12 * G + .08;
+  yield* netOver(
+    S,
+    [-wide, belly - .1, -.8 * l - 1.05 * G],
+    [wide, Math.max(R.hd[1] + .35, on(0, 1.3 * G, 0)[1]), Math.max(R.hd[2] + .1, .8 * l + G)],
+    .062,
+    q => q[1] > belly - .09 && beyond(q) < .075,
+    at,
+    net
+  );
+  for (let k = 0; k < 4; k++) {
+    const q = [0, 1, 2, 3].map(i => bones[OF_BEAST.legs + 4 * k + i].o), xs = q.map(v => v[0]), zs = q.map(v => v[2]), w = .26 * thick;
+    yield* netOver(
+      S,
+      [Math.min(...xs) - w, .02, Math.min(...zs) - w - .06],
+      [Math.max(...xs) + w, belly + .06, Math.max(...zs) + w + .06],
+      .034,
+      c => c[1] < belly + .03 && c[0] * xs[3] > 0,
+      at,
+      net
+    );
+  }
+  {
+    const far = on2(0, 0, .72 * K.long);
+    yield* netOver(S, [-.26 * K.wide, far[1] - .16, ends[2] - .22], [.26 * K.wide, R.hd[1] + .27, far[2]], .0175, q => beyond(q) > -.02, at, net);
+  }
+  const mine = [], had = new Map(),
+    knotOf = p => {
+      const n = facing(p), holds = holdsTo(p),
+        shade = clamp(.42 + 3.2 * fleshFar(S, ...add(p, mul(n, .1))) + 1.05 * fleshFar(S, ...add(p, mul(n, .26))), .45, 1);
+      return { p, n, holds, dye: Object.assign(dyesAt(B, R, p, n, holds[0][0]), { shade }) };
+    };
+  for (const p of at) {
+    mine.push(knotOf(p));
+    if (!(mine.length % 160)) yield;
+  }
+  // (its hairs lie along the bone it belongs to; where two meet a knot is there for either)
+  const ofBone = (i, b) => {
+    const key = i * 64 + b;
+    if (!had.has(key)) {
+      const { p, n, holds, dye } = mine[i], A = bones[b], v = sub(p, A.o), x = dot(v, A.X), y = dot(v, A.Y), z = dot(v, A.Z);
+      had.set(key, knot(p, n, holds, dye, b >= OF_BEAST.skull ? [x, z, y] : [x, y, z], 0));
+    }
+    return had.get(key);
+  };
+  for (let i = 0; i < net.length; i += 3) {
+    const [a, b, c] = [net[i], net[i + 1], net[i + 2]], [A, C, E] = [a, b, c].map(j => mine[j].holds[0][0]),
+      its = A === C || A === E ? A : C === E ? C : A;
+    tri.push(ofBone(a, its), ofBone(b, its), ofBone(c, its));
+  }
+  // (a sheet of rows of knots; round: each row closes. Whichever way round they come, it faces the way its knots do)
+  const sheet = (rows, round = false) => {
+    const from = tri.length;
+    let out = 0;
+    for (let i = 1; i < rows.length; i++)
+      for (let j = 0; j < rows[i].length - (round ? 0 : 1); j++) {
+        const m = (j + 1) % rows[i].length, [a, b, c, d] = [rows[i - 1][j], rows[i - 1][m], rows[i][j], rows[i][m]];
+        tri.push(a, c, b, b, c, d);
+      }
+    for (let i = from; i < tri.length; i += 3) {
+      const [a, b, c] = [0, 1, 2].map(k => knots[tri[i + k]]);
+      out += dot(cross(sub(b.p, a.p), sub(c.p, a.p)), add(add(a.n, b.n), c.n));
+    }
+    if (out < 0) for (let i = from; i < tri.length; i += 3) [tri[i + 1], tri[i + 2]] = [tri[i + 2], tri[i + 1]];
+  };
+
+  // ---- its eyes, their lids and lashes, its ears, its mouth and its hooves
+  [-1, 1].forEach((j, i) => {
+    const E = itsEye(B, j), A = bones[OF_BEAST.lids + i],
+      ball = (a, b, q) => off3(A.o, A.X, Math.sin(a) * E.r * q, A.Y, Math.cos(a) * Math.sin(b) * E.r * q, A.Z, Math.cos(a) * Math.cos(b) * E.r * q);
+    const patch = (from, to, n, q, bone, dyeOf, kind) =>
+      Array.from({ length: n + 1 }, (_, k) =>
+        Array.from({ length: 11 }, (_, m) => {
+          const a = -1.45 + .29 * m, b = lerp(from, to, k / n), p = ball(a, b, q(k / n, a)), w = norm(sub(p, A.o));
+          return knot(p, w, [[bone, 1]], dyeOf(k / n, a), [dot(w, A.X), dot(w, A.Y), dot(w, A.Z)], kind);
+        })
+      );
+    sheet(
+      patch(
+        1.5,
+        -1.5,
+        9,
+        () => 1,
+        OF_BEAST.skull,
+        () => plain([.02, .012, .01]),
+        1
+      )
+    );
+    // (the upper one covers a quarter of it when it is awake, and comes down over all of it; along their edges they are dark, and there the lashes grow)
+    const lid = k => {
+      const dark = smooth(.24, .06, k);
+      return { hue: mix3(mul(B.dark, 1.6), [.012, .008, .007], dark), own: .72 * (1 - dark), sock: 0, blaze: 0, shade: .9 };
+    };
+    sheet(
+      patch(
+        1.75,
+        .72,
+        5,
+        k => 1.12 - .03 * k,
+        OF_BEAST.lids + i,
+        k => lid(1 - k),
+        0
+      )
+    );
+    sheet(patch(-1.02, -1.75, 2, k => 1.07 + .02 * k, OF_BEAST.skull, lid, 0)); lots.lashes = lots.lashes || [];
+    lots.lashes.push(() => {
+      const rows = [0, 1, 2].map(k =>
+        Array.from({ length: 9 }, (_, m) => {
+          const a = -1.2 + .3 * m,
+            p = ball(a, .72 - .1 * k + .12 * k * k, 1.11 + (K.lashes / E.r) * k * .5 * (.55 + .45 * Math.sin(m * 2.4)) * (1 - .3 * Math.abs(a)));
+          return knot(p, A.Y, [[OF_BEAST.lids + i, 1]], plain([.014, .01, .009]));
+        })
+      );
+      sheet(rows);
+    });
+    {
+      // (two leaves, the outer one with the coat on it and the inner one bare; each knot faces square to the leaf there)
+      const [long, broad] = K.ear, Q = bones[OF_BEAST.ears + i], pink = mix3(B.pale, [.42, .2, .16], .45);
+      for (const outer of [1, 0]) {
+        const P = Array.from({ length: 9 }, (_, k) => {
+            const t = k / 8, w = long * broad * .5 * Math.max(Math.sin(Math.PI * (.13 + .87 * t) ** .82), 0) ** .8 + (k === 8 ? .001 : .006),
+              a0 = lerp(2, .85, smooth(0, .75, t));
+            return Array.from({ length: 7 }, (_, m) => {
+              const a = ((m - 3) / 3) * a0;
+              return [
+                w * Math.sin(a) + K.droops * j * t * t,
+                (t - .04) * long - .7 * K.droops * t * t,
+                -w * (1 - Math.cos(a)) * .85 - .05 * long * Math.sin(Math.PI * t) - outer * .007 * (1 - t * .7)
+              ];
+            });
+          }),
+          at = (k, m) => P[clamp(k, 0, 8)][clamp(m, 0, 6)];
+        sheet(
+          P.map((row, k) =>
+            row.map((q, m) => {
+              const t = k / 8, v = norm(cross(sub(at(k, m + 1), at(k, m - 1)), sub(at(k + 1, m), at(k - 1, m)))), n = mul(v, outer ? -1 : 1),
+                edge = smooth(.6, 1, Math.abs(m - 3) / 3);
+              const dye = outer
+                ? { hue: B.dark, own: 1 - .75 * smooth(.72, 1, t), sock: 0, blaze: 0, shade: 1 }
+                : plain(mix3(mix3(pink, [.05, .025, .02], .8 * smooth(.35, 0, t)), B.dark, .5 * smooth(.8, 1, t)), 1 - .2 * edge);
+              return knot(
+                off3(Q.o, Q.X, q[0], Q.Y, q[1], Q.Z, q[2]),
+                off3(EVEN, Q.X, n[0], Q.Y, n[1], Q.Z, n[2]),
+                [[OF_BEAST.ears + i, 1]],
+                dye,
+                outer ? q : null,
+                outer ? 0 : 2
+              );
+            })
+          )
+        );
+      }
+    }
+  });
+  const tube = (path, sides, holds, dyeOf, kind = 2) => {
+    let X = norm(
+      cross(sub(path[1][0], path[0][0]), Math.abs(path[1][0][1] - path[0][0][1]) > .7 * len(sub(path[1][0], path[0][0])) ? [1, 0, 0] : [0, 1, 0])
+    );
+    const rows = path.map(([p, w], i) => {
+      const T = norm(sub(path[Math.min(i + 1, path.length - 1)][0], path[Math.max(i - 1, 0)][0]));
+      X = square(X, T);
+      const Y = cross(T, X);
+      return Array.from({ length: sides }, (_, j) => {
+        const a = (-j / sides) * 2 * Math.PI, n = off3(EVEN, X, Math.cos(a), Y, Math.sin(a), T, 0);
+        return knot(add(p, mul(n, w)), n, holds, dyeOf(i / (path.length - 1)), null, kind);
+      });
+    });
+    sheet(rows, true);
+  };
+  // (its mouth goes back along its muzzle, and up a little at the corners)
+  {
+    const half = [
+        [0, -.055, .59], [.026, -.056, .575], [.046, -.053, .53], [.056, -.05, .47], [.06, -.042, .415], [.062, -.031, .385]
+      ],
+      m = K.snout / K.deep,
+      all = [
+        ...half
+          .slice(1)
+          .reverse()
+          .map(([x, y, z]) => [-x, y, z]),
+        ...half
+      ].map(([x, y, z]) => ontoIt(on2(x * m * K.wide, y * K.deep * m, z * K.long), .0005));
+    tube(
+      all.map((p, i) => [p, i && i < all.length - 1 ? .0048 : .001]),
+      4,
+      [[OF_BEAST.skull, 1]],
+      () => plain([.03, .017, .014])
+    );
+  }
+  for (let k = 0; k < 4; k++) {
+    const b = OF_BEAST.legs + 4 * k + 3, foot = off3(bones[b].o, bones[b].Y, bones[b].long, EVEN, 0, EVEN, 0),
+      ring = (y, w, c) =>
+        Array.from({ length: 12 }, (_, i) => {
+          const a = (-i / 12) * 2 * Math.PI, split = 1 - .2 * Math.exp((Math.cos(a) - 1) * 22), n = [Math.sin(a), .25, Math.cos(a)];
+          return knot(
+            [foot[0] + Math.sin(a) * w * .86 * thick, y * thick, foot[2] + (Math.cos(a) * w * split + .012) * thick],
+            norm(n),
+            [[b, 1]],
+            plain(B.hoof, c)
+          );
+        });
+    sheet([ring(0, .112, .8), ring(.03, .108, 1), ring(.085, .09, 1.25), ring(.125, .07, 1.6)], true);
+  }
+  lots.skin = [0, tri.length];
+
+  // ---- its hair: locks, each a ribbon that thins out: over its crest and between its horns, down from its throat, its tail, and on the heavy ones all round
+  const lock = (path, w, out, holds, hue, sway = .5, grown = 0) => {
+    const rows = path.map((p, i) => {
+      const u = i / (path.length - 1), T = norm(sub(path[Math.min(i + 1, path.length - 1)], path[Math.max(i - 1, 0)])), side = norm(cross(T, out[i])),
+        wide_ = w * (u < .25 ? lerp(.6, 1, u / .25) : 1 - .92 * ((u - .25) / .75) ** 1.6),
+        dye = { ...plain(hue, lerp(.8, 1.25, u)), own: grown * smooth(.7, .15, u) };
+      return [-1, 1].map(s =>
+        knot(add(p, mul(side, s * wide_ * .5)), norm(add(out[i], mul(side, .5 * s))), holds[Math.min(i, holds.length - 1)], dye, null, 2, sway * u * u)
+      );
+    });
+    sheet(rows);
+  };
+  // (one that lies on it: from a place on it so far along `way`, bending down)
+  // (grown: how far it has the coat's own colour where it comes out of it)
+  const lies = (from, way, long, w, hue, { lift = .012, falls = .25, sway = .5, rows = 5, grown = 0 } = {}) => {
+    const path = [], out = [], holds = [holdsTo(ontoIt(from))];
+    let p = ontoIt(from, .004), v = norm(way);
+    for (let i = 0; i < rows; i++) {
+      const n = facing(p);
+      path.push(p); out.push(n); v = norm(add(square(v, n), [0, -falls, 0]));
+      const next = add(p, mul(v, long / (rows - 1))), d = fleshFar(S, ...next), g = facing(next);
+      p = d < lift * (i + 1) ? add(next, mul(g, lift * (i + 1) - d)) : next;
+    }
+    lock(path, w, out, holds, hue, sway, grown);
+  };
+  yield;
+  const tone = () => mix3(mul(B.dark, any(.8, 1.7)), B.coat, any(0, .22));
+  if (B.mane === 1) {
+    for (let i = 0; i < 104; i++) {
+      const u = .01 + .97 * (i / 103), j = r() < .8 ? 1 : -1, top = off3(along(u), crest, .55 * G, right, j * any(0, .02), EVEN, 0);
+      lies(
+        ontoIt(top),
+        off3(EVEN, right, j * any(.7, 1), crest, .25, rise, -any(.05, .45)),
+        any(.18, .4) * (.7 + .3 * Math.sin(Math.PI * u)),
+        any(.032, .06),
+        tone(),
+        { falls: any(.3, .7), lift: any(.006, .016) }
+      );
+      if (!(i & 7)) yield;
+    }
+    for (let i = 0; i < 13; i++)
+      lies(
+        on2(any(-.05, .05), .16, any(-.03, .04)),
+        off3(EVEN, face, 1, right, any(-.4, .4), brow, .2),
+        any(.12, .25),
+        any(.02, .036),
+        tone(),
+        { falls: .1, sway: .25 }
+      );
+  }
+  if (B.mane === 2)
+    for (let i = 0; i < 120; i++) {
+      const u = i / 119, p = ontoIt(off3(along(u), crest, .5 * G, right, any(-.03, .03), EVEN, 0)), h = [holdsTo(p)],
+        v = off3(EVEN, crest, 1, rise, -any(.2, .7), right, any(-.3, .3)), long = any(.08, .15);
+      lock(
+        [-.1, .45, 1].map(q => add(p, mul(v, long * q))),
+        any(.026, .042),
+        [right, right, right],
+        h,
+        tone(),
+        .15
+      );
+    }
+  if (B.kin === 'horse' || B.kin === 'goat')
+    for (let i = 0; i < 44; i++) {
+      const u = any(.06, .66), p = ontoIt(off3(along(u), crest, -.5 * G, right, any(-.13, .13), EVEN, 0));
+      lies(
+        p,
+        off3(EVEN, rise, -any(.3, .9), crest, -1, right, any(-.4, .4)),
+        any(.1, .24),
+        any(.03, .05),
+        B.kin === 'goat' ? mul(B.pale, any(.7, .95)) : tone(),
+        { falls: .8, lift: .022 }
+      );
+    }
+  if (B.shag) {
+    for (const j of [-1, 1])
+      for (let i = 0; i < 300; i++) {
+        const z = lerp(-1.02, .98, r()) * l, y = .42 - 1.02 * Math.sqrt(r()) + .1 * Math.sin(z * 9), p = ontoIt(on(j * 1.4 * G, y * G, z));
+        lies(p, [any(-.2, .2), -1, any(-.25, .12)], any(.24, .46), any(.036, .066), mix3(tone(), B.coat, .3 + .4 * smooth(-.4, .3, y)), {
+          falls: 1,
+          lift: any(.008, .022),
+          sway: .3,
+          grown: 1
+        });
+        if (!(i & 15)) yield;
+      }
+    for (let i = 0; i < 180; i++) {
+      const u = any(-.1, .74), p = ontoIt(off3(along(u), crest, -.7 * G, right, any(-.3, .3), EVEN, 0));
+      lies(p, [any(-.3, .3), -1, -.15], any(.14, .3), any(.024, .042), tone(), { falls: 1, lift: any(.008, .02), grown: 1 });
+      if (!(i & 15)) yield;
+    }
+    for (let i = 0; i < 18; i++)
+      lies(
+        on2(any(-.1, .1), .2, any(-.08, .06)),
+        off3(EVEN, face, any(.4, 1), right, any(-.8, .8), brow, .1),
+        any(.12, .2),
+        any(.05, .08),
+        tone(),
+        { falls: .25, sway: .2 }
+      );
+  }
+  {
+    const [a, b] = [bones[OF_BEAST.tail], bones[OF_BEAST.tail + 1]], tip = off3(b.o, b.Y, b.long, EVEN, 0, EVEN, 0), T = OF_BEAST.tail,
+      holds = [
+        [[T, 1]],
+        [[T, 1]],
+        [
+          [T, .5],
+          [T + 1, .5]
+        ],
+        [[T + 1, 1]],
+        [[T + 1, 1]]
+      ];
+    if (B.tail > .3)
+      for (let i = 0; i < 16; i++) {
+        const w = i * 2.4, m = .02 + .035 * Math.sqrt(i / 16), o = [Math.cos(w) * m, 0, Math.sin(w) * m], n = norm(add(o, [0, 0, -.03])),
+          more = any(-.12, .12) * B.tail;
+        lock(
+          [
+            add(a.o, mul(o, .5)),
+            add(mix3(a.o, b.o, .5), o),
+            add(b.o, mul(o, 1.5)),
+            add(mix3(b.o, tip, .55), mul(o, 1.7)),
+            add(tip, add(mul(o, 1.1), [0, -more, 0]))
+          ],
+          any(.05, .075),
+          [n, n, n, n, n],
+          holds,
+          tone(),
+          .5
+        );
+      }
+    else
+      for (let i = 0; i < 9; i++) {
+        const s = (i - 4) / 4, pale = i & 1, n = [s * .5, .3, pale ? .7 : -.8];
+        lock(
+          [0, .3, .65, 1].map(q => add(mix3(a.o, b.o, q * 1.15), [s * .07 * Math.sin(Math.PI * (.2 + .7 * q)), 0, pale ? .02 : -.01])),
+          .06,
+          [n, n, n, n],
+          [[[T, 1]]],
+          pale ? B.pale : mul(B.coat, any(.8, 1)),
+          .1
+        );
+      }
+  }
+  yield;
+  lots.lashes.forEach(f => f()); lots.hair = [lots.skin[1], tri.length - lots.skin[1]];
+
+  // ---- its horns
+  const curve = (pts, n) =>
+    Array.from({ length: n + 1 }, (_, i) => {
+      const t = (i / n) * (pts.length - 1), k = Math.min(Math.floor(t), pts.length - 2), u = t - k,
+        [a, b, c, d] = [-1, 0, 1, 2].map(o => pts[clamp(k + o, 0, pts.length - 1)]);
+      return a.map(
+        (_, q) => .5 * (2 * b[q] + (c[q] - a[q]) * u + (2 * a[q] - 5 * b[q] + 4 * c[q] - d[q]) * u * u + (3 * b[q] - a[q] - 3 * c[q] + d[q]) * u ** 3)
+      );
+    });
+  if (B.horn)
+    [-1, 1].forEach((j, i) => {
+      const Q = bones[OF_BEAST.horns + i], T = B.horn, holds = [[OF_BEAST.horns + i, 1]],
+        beam = (pts, n, sides, hueOf, ringed = 0) =>
+          tube(
+            curve(pts, n).map(([x, y, z, w], k) => [
+              off3(Q.o, Q.X, x * T * j, Q.Y, y * T, Q.Z, z * T),
+              Math.max(w, .002) * (ringed && k < n * .8 ? 1 + ringed * (k & 1 ? 1 : -1) : 1)
+            ]),
+            sides,
+            holds,
+            hueOf
+          );
+      const old = mix3(mul(B.bone, .35), [.15, .075, .036], .65), pale = mix3(B.bone, [.75, .68, .55], .3),
+        aged = u => plain(mix3(old, pale, smooth(.1, 1, u)), any(.85, 1.1)),
+        tine = from => u => plain(mix3(mix3(old, pale, from), mul(pale, 1.15), u));
+      if (B.wears === 'antlers') {
+        beam(
+          [
+            [0, -.04, .01, .034], [.02, .05, -.02, .032], [.15, .3, -.2, .028], [.36, .62, -.4, .027], [.52, .98, -.36, .022],
+            [.58, 1.3, -.14, .014], [.5, 1.5, .06, .003]
+          ],
+          24,
+          7,
+          aged
+        );
+        beam(
+          [
+            [.002, .0, .006, .034], [.006, .012, .003, .05], [.01, .026, 0, .047], [.014, .04, -.006, .03]
+          ],
+          5,
+          9,
+          u => plain(old, any(.8, 1.3))
+        );
+        for (const [from, ...pts] of [
+          [.1, [.02, .07, 0, .023], [.06, .13, .16, .019], [.12, .26, .34, .013], [.13, .42, .42, .003]],
+          [.3, [.13, .27, -.18, .023], [.2, .4, .02, .018], [.24, .56, .16, .013], [.22, .72, .2, .003]],
+          [.6, [.4, .7, -.41, .022], [.44, .84, -.2, .017], [.44, 1.0, -.02, .012], [.4, 1.16, .06, .003]],
+          [.8, [.54, 1.08, -.32, .022], [.68, 1.22, -.36, .016], [.8, 1.42, -.3, .01], [.84, 1.56, -.22, .003]]
+        ])
+          beam(pts, 9, 6, tine(from));
+      } else if (B.wears === 'sweep')
+        beam(
+          [
+            [.01, -.04, .01, .058], [.03, .12, -.02, .055], [.1, .42, -.16, .05], [.2, .68, -.5, .042], [.32, .64, -.94, .03],
+            [.42, .42, -1.24, .016], [.46, .24, -1.4, .003]
+          ],
+          34,
+          8,
+          aged,
+          .07
+        );
+      else if (B.wears === 'boss')
+        beam(
+          [
+            [-.05, .0, .02, .1], [.06, .05, .03, .115], [.24, -.02, .03, .088], [.4, -.14, .06, .06], [.52, -.08, .16, .038],
+            [.56, .1, .24, .02], [.52, .26, .22, .003]
+          ],
+          20,
+          8,
+          aged
+        );
+      else {
+        beam(
+          [
+            [0, -.04, 0, .034], [.04, .2, -.08, .03], [.1, .6, -.22, .024], [.14, .86, -.2, .015], [.15, 1.08, -.1, .003]
+          ],
+          14,
+          6,
+          aged
+        );
+        beam(
+          [
+            [.1, .56, -.2, .02], [.12, .7, -.04, .013], [.12, .86, .05, .003]
+          ],
+          6,
+          6,
+          tine(.6)
+        );
+      }
+    });
+  lots.horns = [lots.hair[0] + lots.hair[1], tri.length - lots.hair[0] - lots.hair[1]];
+  // ---- and where one lays a hand on it (beingPetted()): lines on its coat, each a row of places as a knot has them, by what they are on and on which side: over
+  // its cheek and back along its neck, along the neck, and over its shoulder at the height of a man's
+  const lines = {}, high = clamp(1.42, belly + .07 + .35 * G, on(0, .3 * G, .3 * l)[1]),
+    place = p => {
+      const q = ontoIt(p);
+      return { p: q, n: facing(q), holds: holdsTo(q) };
+    };
+  for (const j of [-1, 1]) {
+    const beside = (u, low) => off3(along(u), right, .6 * G * j, crest, -low * G, EVEN, 0);
+    lines['face' + j] = [on2(.22 * j, -.02, .17 * K.long), on2(.22 * j, -.03, .06), beside(.93, .1), beside(.82, .1), beside(.7, .1)].map(
+      place
+    );
+    lines['neck' + j] = [.74, .64, .54, .44].map(u => place(beside(u, .1)));
+    lines['side' + j] = [.62, .49, .36, .23, .1].map(z => place([-j * 1.3 * G, high, z * l + .06]));
+  }
+  const thick_ = Array(OF_BEAST.bones).fill(.1);
+  for (let i = S.n - 1; i >= 0; i--) thick_[S.F[i * 12 + 11]] = S.F[i * 12 + 3];
+  yield;
+  return {
+    B,
+    bones,
+    knots,
+    tri,
+    lots,
+    lines,
+    brow: { p: on2(0, .04, .2), n: face, holds: [[OF_BEAST.skull, 1]] },
+    thick: thick_,
+    eyes: [-1, 1].map(j => itsEye(B, j)),
+    mid: on(0, 0, .3 * l),
+    wide: l + G + B.neck
+  };
+}
+// ---- and how that is drawn
+//
+// layBeast() lays an animal: further off than HIDE_FAR it lays rounded pieces, nearer it only says where its bones are (limbNow(), frameNow()) and has it
+// put down among those `here`; drawLife() draws them with the rest. skins: what has been grown, by breed; off: whether pieces are wanted however near it
+// is, by whoever asks what of it could be touched (bodyAs()); asked: what is to be told where its bones are, though nothing is to be drawn (bonesNow())
+const pelts = { p: null, skins: {}, here: [], off: false, asked: null }, HIDE_FAR = 42;
+function* skins(B) {
+  if (!pelts.skins[B.label]) { const H = yield* growsHide(B); pelts.skins[B.label] = { H: yield* packs(H), vao: null }; }
+  return pelts.skins[B.label];
+}
+// (newPlanet()) those that there are on this world, grown before one meets them
+function* skinsHere() { for (const B of new Set(living.herds.flatMap(H => H.beasts).map(breedOf).concat(living.breed || []))) yield* skins(B); }
+// (and what was not foreseen, at once)
+function hideOf(B) {
+  if (!pelts.skins[B.label]) for (const g = skins(B); !g.next().done;);
+  return pelts.skins[B.label];
+}
+// that of one animal, as it is laid just now: where each of its bones is, as three rows of four numbers
+function hideFor(b, B) {
+  if (!b.hide || b.hide.skin.H.B.label !== B.label) b.hide = { skin: hideOf(B), now: new Float32Array(OF_BEAST.bones * 12), b, size: 1 };
+  b.hide.size = b.size; pelts.here.push(b.hide);
+  return b.hide;
+}
+// bone k is at o now, and what was a metre of it along its axes as it stood is X, Y and Z now
+function frameNow(H, k, o, X, Y, Z) {
+  const A = H.skin.H.bones[k], M = H.now;
+  for (let a = 0; a < 3; a++) {
+    const i = k * 12 + a * 4, x = X[a] * A.X[0] + Y[a] * A.Y[0] + Z[a] * A.Z[0], y = X[a] * A.X[1] + Y[a] * A.Y[1] + Z[a] * A.Z[1],
+      z = X[a] * A.X[2] + Y[a] * A.Y[2] + Z[a] * A.Z[2];
+    M[i] = x;
+    M[i + 1] = y;
+    M[i + 2] = z;
+    M[i + 3] = o[a] - x * A.o[0] - y * A.o[1] - z * A.o[2];
+  }
+}
+// (one that goes from a to c, with its right as near to `right` as that lets it)
+function limbNow(H, k, a, c, right) {
+  const v = sub(c, a), long = len(v) || 1e-6, Y = mul(v, 1 / long), X = square(right, Y), s = H.size;
+  frameNow(H, k, a, mul(X, s), mul(Y, long / H.skin.H.bones[k].long), mul(cross(Y, X), s));
+}
+// its mesh as the graphics card takes it: for every knot so many bytes, as HIDE_SHAPE has them
+const HIDE_WIDE = 48;
+function* packs({ knots, tri, ...H }) {
+  const D = new DataView(new ArrayBuffer(knots.length * HIDE_WIDE)), part = v => clamp(Math.round(v * 255), 0, 255),
+    to = v => clamp(Math.round(v * 127), -127, 127);
+  for (const [i, { p, n, holds, dye, hair, kind, sway }] of knots.entries()) {
+    const o = i * HIDE_WIDE, w = [0, 1, 2].map(k => part(holds[k] ? holds[k][1] : 0));
+    w[0] += 255 - w[0] - w[1] - w[2]; p.forEach((v, k) => D.setFloat32(o + k * 4, v, true));
+    [...n, sway].forEach((v, k) => D.setInt8(o + 12 + k, to(v)));
+    [0, 1, 2].forEach(k => {
+      D.setUint8(o + 16 + k, holds[k] ? holds[k][0] : 0); D.setUint8(o + 20 + k, w[k]);
+    });
+    D.setUint8(o + 19, holds[0][0]); D.setUint8(o + 23, kind * 85);
+    [...dye.hue.map(v => Math.sqrt(Math.max(v, 0))), dye.own].forEach((v, k) => D.setUint8(o + 24 + k, part(v)));
+    [dye.sock, dye.blaze, dye.spots || 0, dye.shade].forEach((v, k) => D.setUint8(o + 28 + k, part(v)));
+    [...(hair || [0, 1, 0]), kind || !hair ? 0 : H.thick[holds[0][0]] || .1].forEach((v, k) => D.setFloat32(o + 32 + k * 4, v, true));
+    if (!(i % 600)) yield;
+  }
+  return { ...H, data: D.buffer, order: new Uint16Array(tri) };
+}
+function hideGL(S) {
+  S.vao = gl.createVertexArray(); S.held = [gl.createBuffer(), gl.createBuffer()]; gl.bindVertexArray(S.vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, S.held[0]); gl.bufferData(gl.ARRAY_BUFFER, S.H.data, gl.STATIC_DRAW);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, S.held[1]); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, S.H.order, gl.STATIC_DRAW);
+  for (let i = 0; i < 7; i++) gl.enableVertexAttribArray(i);
+  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, HIDE_WIDE, 0);
+  gl.vertexAttribPointer(1, 4, gl.BYTE, true, HIDE_WIDE, 12);
+  gl.vertexAttribIPointer(2, 4, gl.UNSIGNED_BYTE, HIDE_WIDE, 16);
+  gl.vertexAttribPointer(3, 4, gl.UNSIGNED_BYTE, true, HIDE_WIDE, 20);
+  gl.vertexAttribPointer(4, 4, gl.UNSIGNED_BYTE, true, HIDE_WIDE, 24);
+  gl.vertexAttribPointer(5, 4, gl.UNSIGNED_BYTE, true, HIDE_WIDE, 28);
+  gl.vertexAttribPointer(6, 4, gl.FLOAT, false, HIDE_WIDE, 32); gl.bindVertexArray(lifeShapes.quad);
+}
+// Those there are, before they are drawn; up, L: as drawLife() has them
+let hidesSeen = [];
+function hidesUp(up, L) {
+  hidesSeen = pelts.here.filter(H => {
+    const mid = [3, 7, 11].map(i => H.now[i] + H.now[i - 3] * H.skin.H.mid[0] + H.now[i - 2] * H.skin.H.mid[1] + H.now[i - 1] * H.skin.H.mid[2]);
+    H.far = len(mid);
+    return (H.shows = inPicture(mid, H.skin.H.wide * H.size)) || H.far < 30;
+  });
+  if (!hidesSeen.length) return;
+  const { p, u } = pelts.p;
+  gl.useProgram(p); lightUp(u, up, L); murkDrawn(u); gl.uniform1i(u.uNoise, 3); gl.uniform3fv(u.uBounce, L.ground);
+  gl.uniform1f(u.uShade, .5 * smooth(.02, .16, L.mu) * (1 - murk.now));
+}
+function drawsHides(pass) {
+  if (!hidesSeen.length) return;
+  const { p, u } = pelts.p;
+  gl.useProgram(p); gl.uniform1i(u.uPass, pass); gl.uniform1i(u.uInfo, pass === 2 ? 4 : 10);
+  for (const H of hidesSeen) {
+    const { b, skin } = H, { lots, B } = skin.H;
+    if (pass ? !H.shows : b.lit < .05) continue;
+    if (!skin.vao) {
+      hideGL(skin); gl.useProgram(p);
+    }
+    gl.bindVertexArray(skin.vao); gl.uniform4fv(u.uBone, H.now); gl.uniform4f(u.uGround, ...H.g, H.gw);
+    gl.uniform4f(u.uSway, ...H.blown, time * 2.1 + b.ph); gl.uniform1f(u.uPart, H.part);
+    gl.uniform1f(u.uThick, clamp(H.far * .0011 - .018, 0, .03)); gl.uniform1f(u.uLit, b.lit);
+    gl.uniform3fv(u.uCoat, b.coat); gl.uniform3fv(u.uPale, B.pale);
+    gl.uniform2f(u.uWears, b.bold > .5 && b.bold < .8 ? 1 : 0, b.kid ? 1 : 0);
+    gl.uniform3fv(
+      u.uSocks,
+      [0, 1, 2, 3].flatMap(k => (b.marks && b.marks.foot === k ? WHITE_FOOT : b.sock))
+    );
+    const lay = ([from, n]) => n && gl.drawElements(gl.TRIANGLES, n, gl.UNSIGNED_SHORT, from * 2);
+    if (H.far > 3 * H.size) gl.enable(gl.CULL_FACE);
+    lay(lots.skin);
+    if (B.horn && !b.kid) lay(lots.horns);
+    gl.disable(gl.CULL_FACE); lay(lots.hair);
+  }
+  gl.bindVertexArray(lifeShapes.vao);
+}
+
 // ---- how they are drawn (LIFE_SHAPE, drawLife()): each piece's two ends from the eye and their radii, its colour and
 // the number its outline goes by, how much sun it has, its glow and its material, and the ground under it
 const PIECE = 23, laid = new Float32Array(PIECE * 1200), EVEN = [0, 0, 0];
@@ -23005,12 +25032,18 @@ function layBeast(b, B, part, far) {
   const l = B.long, G = B.girth, leg = B.leg,
     lie = near ? b.lie : clamp((heightAt(outFrom(up, f, l * s)) - heightAt(outFrom(up, f, -l * s))) / (2 * l * s), -.7, .7),
     side = near ? b.side : clamp(heightAt(outFrom(up, r, .5)) - heightAt(outFrom(up, r, -.5)), -.7, .7);
-  const g = norm(sub(sub(up, mul(f, lie)), mul(r, side))), gw = dot(g, o);
+  // (where its shadow falls: on the ground or the water under it, however high it leaps with him on its back; and his on the same, layHim())
+  const g = norm(sub(sub(up, mul(f, lie)), mul(r, side))), bed = b === me.mount ? mul(up, R + Math.max(landAt(up), floorAt(up))) : null,
+    gw = dot(g, bed ? sub(bed, cam.pos) : o);
+  if (bed) b.shades = { g, at: bed };
   // (nothing thinner than the picture can show; the fine parts gone by 34 m)
-  const thin = (far * .0011) / s, fine = smooth(34, 24, far), close = smooth(17, 12, far), coat = coatOn(b, B);
-  const L = b.light,
+  const L = b.light, skin = pelts.asked || (!L && !pelts.off && pelts.p && comesUp === 1 && far < HIDE_FAR ? hideFor(b, B) : null);
+  const thin = (far * .0011) / s, fine = skin ? 1 : smooth(34, 24, far), close = smooth(17, 12, far), coat = coatOn(b, B),
     k_ = L ? L.shows * s : s; // (light: as his, dresses())
+  if (skin) Object.assign(skin, { part, g, gw, blown: EVEN });
+  // (near by it has a skin, and of the pieces only their places are worked out)
   const P = (a, ra, c, rc, col, under = 0, glow = 0, flat = EVEN) =>
+    skin ||
     piece(
       a,
       Math.max(ra, thin) * k_,
@@ -23036,6 +25069,12 @@ function layBeast(b, B, part, far) {
     over = z => (bend * z * z) / (2 * l) + .2 * lean * G;
   const on = (x, y, z) => at(x * cr + y * sr + over(z), line(z) - x * sr + y * cr, z),
     sides = [r[0] * cr - up[0] * sr, r[1] * cr - up[1] * sr, r[2] * cr - up[2] * sr];
+  if (skin) {
+    const T = OF_BEAST.trunk;
+    limbNow(skin, T, on(0, 0, .72 * l), on(0, 0, -.12 * l), sides);
+    limbNow(skin, T + 1, on(0, 0, -.12 * l), on(0, 0, -.5 * l), sides);
+    limbNow(skin, T + 2, on(0, 0, -.5 * l), on(0, 0, -.82 * l), sides);
+  }
   // the trunk, and the ridge of its shoulders
   if (far > 95) P(on(0, -.03 * G, .62 * l), .97 * G, on(0, .1 * G, -.8 * l), .85 * G, coat, B.under);
   else {
@@ -23106,6 +25145,12 @@ function layBeast(b, B, part, far) {
     }
     const first0 = out(mix3(hip, bent, fore ? .5 : .46), f, fore ? -.045 * leg : .1 * leg),
       first = lies ? mix3(first0, fore ? on(j * G * .55, -.42 * G, z - .06 * leg) : on(j * G * .82, -.12 * G, z + .3 * leg), lies) : first0;
+    if (skin) {
+      const n = OF_BEAST.legs + 4 * k;
+      limbNow(skin, n, hip, first, sides); limbNow(skin, n + 1, first, knee, sides);
+      limbNow(skin, n + 2, knee, last, sides); limbNow(skin, n + 3, last, foot, sides);
+      continue;
+    }
     P(hip, upper, first, (fore ? .2 : .25) * thick, coat, .4 * B.under);
     P(first, (fore ? .19 : .235) * thick, knee, .098 * thick, coat); P(knee, .094 * thick, last, .066 * thick, sock);
     P(last, .072 * thick, foot, .1 * thick, B.hoof);
@@ -23136,7 +25181,8 @@ function layBeast(b, B, part, far) {
   // (one that has come to look at you looks you in the eye)
   const lift = smooth(.1, .6, b.neck), nods = b.nods || 0,
     hang = norm(add(mul(way, lerp(.5, .9, lift) + .5 * nods), mul(up, lerp(-.86, -.42, lift) + .55 * nods + .5 * run * lift))),
-    face = norm(add(mul(hang, 1 - b.eyed), mul(norm(hd), -b.eyed)));
+    // (him, that is, and not whoever looks over his shoulder)
+    face = b.eyed ? norm(add(mul(hang, 1 - b.eyed), mul(norm(sub(isSeen() ? sub(mul(me.dir, R + me.h + 1.64), cam.pos) : EVEN, hd)), b.eyed))) : hang;
   const brow0 = norm(sub(up, mul(face, dot(up, face) - 1e-3))), wide0 = norm(cross(face, brow0)), twist = flap * 1.1 + (b.cocks || 0),
     brow = twist ? norm(add(mul(brow0, Math.cos(twist)), mul(wide0, Math.sin(twist)))) : brow0, wide = twist ? norm(cross(face, brow)) : wide0;
   if (far > 95) {
@@ -23146,6 +25192,10 @@ function layBeast(b, B, part, far) {
   const mid = on1(.5);
   if (fine) {
     const n1 = on1(.33), n2 = on1(.68), slim = .32 * G + .04;
+    if (skin) {
+      const n = OF_BEAST.neck;
+      limbNow(skin, n, base, n1, aside); limbNow(skin, n + 1, n1, n2, aside); limbNow(skin, n + 2, n2, hd, aside);
+    }
     P(base, .56 * G, n1, lerp(.56 * G, slim, .62), coat, .6 * B.under);
     P(n1, lerp(.56 * G, slim, .62), n2, lerp(slim, .17 * big, .4), coat, .5 * B.under);
     P(n2, lerp(slim, .17 * big, .4), hd, .168 * big, coat, .4 * B.under);
@@ -23155,6 +25205,12 @@ function layBeast(b, B, part, far) {
   const on2 = (x, y, z) => [0, 1, 2].map(i => hd[i] + (wide[i] * x + brow[i] * y + face[i] * z) * big * s);
   if (b.posed) {
     b.nose = add(on2(0, -.02, .64), cam.pos); b.faces = face;
+  }
+  const snub = b.kid ? .84 : 1; // (a young one has a short face)
+  if (skin) {
+    const m = big * s, X = mul(wide, m), Y = mul(brow, m), Z = mul(face, m * snub), chew = b.chews ? .014 * Math.sin(t * 7.5 + b.ph) : 0;
+    frameNow(skin, OF_BEAST.skull, hd, X, Y, Z);
+    frameNow(skin, OF_BEAST.jaw, off3(hd, X, chew, Y, -.6 * Math.abs(chew), Z, 0), X, Y, Z);
   }
   if (!planet.atmo && far < 45 && !L) bowled(on2, on1(.8), hd, big * s, part, b.lit, g, gw);
   if (fine) {
@@ -23177,8 +25233,17 @@ function layBeast(b, B, part, far) {
     const t1 = out(out(dock, f, -.14 - .3 * run), up, -.32 * B.tail + .2 * run),
       t2 = out(out(out(t1, f, -.04 - .5 * run), up, Math.max(-.6 * B.tail + .42 * run, -line(-l) + .1)), r, swing);
     P(dock, .06, t1, .1, B.dark); P(t1, .1, t2, .04, B.dark);
-  } else
-    P(dock, .07, out(out(out(dock, f, -.12), up, lerp(-B.tail, .2, Math.max(run, b.tails || 0))), r, .5 * swing), .05, run > .3 ? B.pale : coat);
+    if (skin) {
+      limbNow(skin, OF_BEAST.tail, dock, t1, r); limbNow(skin, OF_BEAST.tail + 1, t1, t2, r);
+    }
+  } else {
+    const end = out(out(out(dock, f, -.12), up, lerp(-B.tail, .2, Math.max(run, b.tails || 0))), r, .5 * swing);
+    P(dock, .07, end, .05, run > .3 ? B.pale : coat);
+    if (skin) {
+      limbNow(skin, OF_BEAST.tail, dock, end, r);
+      limbNow(skin, OF_BEAST.tail + 1, end, add(end, mul(sub(end, dock), .6)), r);
+    }
+  }
   // what it wears on its head
   const H = (from, r0, x, y, z, r1, j, T) => {
     const to = out(out(out(from, wide, x * T * j), brow, y * T), face, z * T);
@@ -23188,6 +25253,11 @@ function layBeast(b, B, part, far) {
   if (B.horn && !b.kid)
     for (const j of [-1, 1]) {
       const root = on2(.06 * j, .13, 0), short = M && M.horn === j, T = B.horn * (short ? .62 : 1);
+      if (skin) {
+        const [X, Y, Z] = [wide, brow, face].map(v => mul(v, s * (short ? .62 : 1)));
+        frameNow(skin, OF_BEAST.horns + (j > 0 ? 1 : 0), root, X, Y, Z);
+        continue;
+      }
       if (B.wears === 'antlers') {
         const p1 = H(root, .045, .3, .5, -.42, .036, j, T), p2 = H(p1, .036, .3, .52, .16, .014, j, short ? T * .45 : T);
         if (fine) {
@@ -23219,6 +25289,22 @@ function layBeast(b, B, part, far) {
   for (const j of [-1, 1]) {
     const e0 = on2(.1 * j, .13, 0), torn = M && M.ear === j, x = (.23 - .06 * fw - .1 * bk + flick + flap * .3 * j) * j,
       y = .33 + .04 * fw - .19 * bk, z = -.09 + .13 * fw - .17 * bk, e2 = on2(x, y, z);
+    if (skin) {
+      const i = j > 0 ? 1 : 0, m = big * s, [root, tip] = itsEar(j, x * j, y, z).map(q => on2(...q)), Y = norm(sub(tip, root)),
+        Z = square(add(face, mul(wide, .7 * j)), Y), long = torn ? .7 : 1, E = skin.skin.H.eyes[i],
+        ax = v => off3(EVEN, wide, v[0], brow, v[1], face, v[2] * snub), [Xe, Ye, Ze] = E.axes.map(ax), shut = 1.02 * blink, c = Math.cos(shut),
+        q = Math.sin(shut);
+      frameNow(skin, OF_BEAST.ears + i, root, mul(cross(Z, Y), m), mul(Y, m * long), mul(Z, m));
+      frameNow(
+        skin,
+        OF_BEAST.lids + i,
+        on2(E.at[0], E.at[1], E.at[2] * snub),
+        mul(Xe, m),
+        off3(EVEN, Ye, m * c, Ze, m * q, EVEN, 0),
+        off3(EVEN, Ye, -m * q, Ze, m * c, EVEN, 0)
+      );
+      continue;
+    }
     if (close) {
       const e1 = mix3(e0, e2, .5), flat = mul(norm(add(face, mul(wide, .7 * j))), .55);
       P(e0, .036 * big, e1, .062 * big, coat, 0, 0, flat);
@@ -23243,6 +25329,12 @@ function layBeast(b, B, part, far) {
         P(c, .0095, c, .0095, [.8, .82, .85]);
       }
     }
+  }
+  if (skin) {
+    // (its hair streams back as it runs, and hangs and stirs where it stands)
+    const wind = woodWind(cam.pos), away = -.02 * Math.min(Math.abs(b.v), 16);
+    skin.blown = mul(off3(mul(f, away), up, .25 * Math.abs(away), wind, wind[3] > 0 ? .05 + .1 * wind[3] : 0, r, .3 * shake * Math.sin(t * 31)), s);
+    return;
   }
   if (b.bold > .5 && b.bold < .8) P(on2(0, .14 / big, .1), .055 * fine, on2(0, .085 / big, .46), .04 * fine, B.pale);
   // the mane: a ridge along its crest and from there a fell of hair over the right of its neck, ragged at its edge; or bristles that stand up
@@ -24540,7 +26632,7 @@ function standAnew() { wood.of = wood.here.of = wood.there.of = null; }
 // lays out all there is to draw this frame, and says how many pieces that is
 function lifeNow() {
   const L = living;
-  L.n = town.pools = town.puffs = L.figures.length = 0;
+  L.n = town.pools = town.puffs = L.figures.length = pelts.here.length = 0;
   if (mode === 'loading') return 0;
   lightsSnow(); layYonder(); laysGlims(); layKeeper(); laysFlames(); machineGlows(); layTown(); layCamps(); layPost();
   layHillFolk(); lightsUp(); yonderAir(); layAlone(); craftGlow();
@@ -24572,6 +26664,7 @@ function lifeNow() {
 }
 // which of the pieces sent is the first to be drawn
 function fromPiece(n) {
+  gl.bindBuffer(gl.ARRAY_BUFFER, lifeShapes.pieces);
   for (let i = 1; i < 7; i++) gl.vertexAttribPointer(i, i < 6 ? 4 : 3, gl.FLOAT, false, PIECE * 4, n * PIECE * 4 + (i - 1) * 16);
 }
 // draws them, over the scene as it was just marched
@@ -24579,8 +26672,8 @@ function airLight() {
   const p = planet, s = sunDir(), d = norm(cam.pos), mu = dot(d, s), tau = p.K.tau, day = smooth(-.25, .25, mu), most = Math.max(...tau, 1e-6),
     tw = sky.tw, hs = p.atmo * .25 || 1;
   // (what the sunlit ground throws up, in its own colour)
-  if (!living.ground || Math.abs(time - living.groundAt) > .5) {
-    living.ground = coatOf(d).slice(0, 3); living.groundAt = time;
+  if (!living.ground || Math.abs(time - living.groundAt) > .5 || len(sub(cam.pos, living.groundBy)) > .2) {
+    living.ground = coatOf(d).slice(0, 3); living.groundAt = time; living.groundBy = cam.pos.slice();
   }
   const sun = p.sunCol.map((c, i) => c * Math.exp((-tau[i] * 1.5) / Math.max(mu + .15, .05)) * smooth(-.1, .06, mu));
   return {
@@ -24668,7 +26761,7 @@ function picksSeen(n, long) {
 }
 function drawLife(all, up, L) {
   const u = life.u, mu = L.mu, n = picksSeen(all, mu > .02 ? 4.2 : 0);
-  figuresUp(up, L); gl.useProgram(life.p);
+  figuresUp(up, L); hidesUp(up, L); gl.useProgram(life.p);
   gl.bindVertexArray(lifeShapes.vao);
   gl.bindBuffer(gl.ARRAY_BUFFER, lifeShapes.pieces);
   gl.bufferData(gl.ARRAY_BUFFER, seenNow.at.subarray(0, n * PIECE), gl.DYNAMIC_DRAW);
@@ -24690,19 +26783,19 @@ function drawLife(all, up, L) {
     gl.disable(gl.DEPTH_TEST); gl.enable(gl.STENCIL_TEST);
     gl.stencilFunc(gl.EQUAL, 0, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR);
     gl.blendFunc(gl.ZERO, gl.SRC_COLOR);
-    pass(0); drawsFigures(0); gl.useProgram(life.p); gl.disable(gl.STENCIL_TEST); gl.enable(gl.DEPTH_TEST);
+    pass(0); drawsFigures(0); drawsHides(0); gl.useProgram(life.p); gl.disable(gl.STENCIL_TEST); gl.enable(gl.DEPTH_TEST);
   }
   // then their colour, the air between thinning it into what is behind them; and then what the cell pass goes by
   gl.depthFunc(gl.LESS);
   // (further off the air is so thick that a little of the far side is in it, too)
   gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
   pass(1, seenNow.close); fromPiece(seenNow.close); pass(1, n - seenNow.close, false); fromPiece(0);
-  drawsFigures(1); drawsFigures(3); gl.useProgram(life.p);
+  drawsHides(1); drawsFigures(1); drawsFigures(3); gl.useProgram(life.p);
   gl.disable(gl.BLEND);
   gl.bindFramebuffer(gl.FRAMEBUFFER, lifeFbo[1]);
   gl.uniform1i(u.uInfo, 4);
   gl.depthFunc(gl.LEQUAL); gl.depthMask(false);
-  pass(2); drawsFigures(2); gl.useProgram(life.p);
+  pass(2); drawsHides(2); drawsFigures(2); gl.useProgram(life.p);
   if (town.puffs) drawAir(u, 4, town.pools, town.puffs);
   gl.depthMask(true); gl.disable(gl.DEPTH_TEST);
   gl.bindVertexArray(lifeShapes.quad);
@@ -26296,7 +28389,7 @@ function waders(D, dt) {
       continue;
     }
     if (b.mode === 'waits') fliesUp(b, norm(add(sea, mul(side, .5 * Math.sign(dot(sub(U.to, D.at), side))))), 3.4, 3.5);
-    const u = clamp((t - U.t + .5) / U.long, 0, 1.1), left = gapTo(b.d, U.to);
+    const u = clamp((t - U.t + .5) / U.long, 0, 1.1);
     if (u < 1 && b.mode === 'up') {
       const q = norm(add(add(mul(U.from, (1 - u) ** 2), mul(U.mid, 2 * u * (1 - u))), mul(U.to, u * u))), [e, g] = levelAt(q), a = t * .5,
         x = b.place[0] * Math.cos(a) - b.place[2] * Math.sin(a), y = b.place[0] * Math.sin(a) + b.place[2] * Math.cos(a);
@@ -26715,7 +28808,7 @@ function layWhale(D) {
 function breathes(D, mark) {
   const B = D.breath, age = B ? time - B.t : -1;
   if (age < 0 || age > 3.4) return;
-  const far = len(sub(mul(B.d, planet.R), cam.pos)), n = 26, wind = windAt(B.d);
+  const n = 26, wind = windAt(B.d);
   for (let i = 0; i < n; i++) {
     const h = q => {
         const x = Math.sin(i * 57.3 + q * 91.1 + D.lot) * 43758.5453;
@@ -27129,7 +29222,7 @@ function wildNow(n) {
   if (out)
     for (const S of W.brooks)
       for (let i = 0; i < 6; i++) {
-        const [p, fast, way] = hovers(S, i, time), v = sub(p, cam.pos), far = len(v);
+        const [p, , way] = hovers(S, i, time), v = sub(p, cam.pos), far = len(v);
         if (far > 13 || dot(v, f) < 0) continue;
         const up = norm(p), r = norm(cross(way, up)), thin = far * .0011, c = i & 1 ? [.78, .08, .03] : [.04, .5, .8],
           P = (a, ra, b, rb, col, flat) => piece(a, Math.max(ra, thin) * out, b, Math.max(rb, thin) * out, col, 0, 1, 0, FUR, up, -1e5, 0, flat),
@@ -27326,7 +29419,7 @@ function mount(b) {
   const own = len(me.go) > .1 ? Math.max(dot(me.go, b.f), 0) : 0;
   if (keepsOwn(b)) say(`${pal.kept.name} comes along`, 4);
   else if (!b.camps) becomesHis(b);
-  me.mount = b; me.seated = false; me.sit = 0; me.rest = null; me.go = [0, 0, 0];
+  me.mount = b; b.shades = null; me.seated = false; me.sit = 0; me.rest = null; me.go = [0, 0, 0];
   me.side = dot(sub(me.dir, b.d), cross(b.f, b.d)) < 0 ? -1 : 1;
   if (!(b.trod > time - .3)) overGround(b, breedOf(b), 0);
   me.from = sub(cam.pos, backOf(b, SITS_UP));
@@ -27569,8 +29662,9 @@ function hoof(b, hard, wait = 0) {
 // bodyAs(): what lay() would have drawn just now: [a, how thick it is there, b, how thick there], from the eye
 function bodyAs(lay) {
   const { n } = living, up = comesUp, L = laid, out = [], from = Math.max(Math.floor(L.length / PIECE) - 160, 0);
-  living.n = from; comesUp = 1;
+  living.n = from; comesUp = 1; pelts.off = true;
   lay();
+  pelts.off = false;
   for (let k = from; k < living.n; k++) {
     const i = k * PIECE;
     out.push([[L[i], L[i + 1], L[i + 2]], L[i + 3], [L[i + 4], L[i + 5], L[i + 6]], L[i + 7]]);
@@ -27723,33 +29817,204 @@ function pets() {
   const how = b.down > .7 ? 'dozes' : all[Math.floor(Math.random() * all.length)], A = ANSWERS[how];
   // (beside one that lies by him he stays where he is)
   if (how !== 'dozes') me.seated = false;
-  b.last = how; b.look = me.dir; b.busy = true;
-  // (beside it: it stands across his way, whichever way round it is nearer to that)
-  const w = toward(me.dir, b.d), side = dot(cross(w, b.d), b.f) < 0 ? -1 : 1, part = A.part === 'side' || (!A.part && !front) ? 'side' : 'face';
+  b.last = how; b.look = null; b.busy = true;
+  // (on whichever side of it he is; and if he stands right before it, on the one he looks past)
+  const side = Math.abs(x) > .1 ? Math.sign(x) : dot(me.fwd, cross(b.f, b.d)) < 0 ? -1 : 1;
   Object.assign(T, {
     b,
     since: time,
     met: 0,
+    stops: false,
     how: A,
     long: A.long * (.92 + .16 * Math.random()),
-    part,
+    part: A.part || (front ? 'face' : 'side'),
     side,
-    face: part === 'side' ? veer(w, me.dir, side * 1.35) : null,
     did: 0,
     went: 0,
-    keeps: [0, 0, 0],
-    on: null
+    free: false,
+    turned: b.turn || 0,
+    neck: b.neck,
+    stands: null,
+    faces: null,
+    palm: null,
+    on: null,
+    keeps: [0, 0, 0]
   });
-  acts('pet', 1.2 + T.long, palmFor(b, B)); PET.asked = -1; learns(16384);
+  T.line = hideOf(B).H.lines[T.part + side];
+  if (!A.stays) standsForIt(b, B, T);
+  acts('pet', 4.6 + T.long, add(onCoat(bonesNow(b, B), T.line, .1).at, cam.pos)); PET.asked = -1; learns(16384);
 }
-// Where his hand is held out to: before him, toward it, as high as its head comes down to him or as he reaches up its side
-function palmFor(b, B) {
-  const d = me.dir, w = toward(d, b.d), side = petting.part === 'side',
-    high = side
-      ? clamp((B.leg + .55 * B.girth + (B.set > 0 ? .5 * B.girth : 0)) * b.size, .8, 1.72)
-      : clamp((B.leg + .6 * B.girth + .25 * B.neck) * b.size, .72, 1.3);
-  const m = planet.R + me.h + high, out = side ? .62 : .74;
-  return [0, 1, 2].map(i => d[i] * m + w[i] * out);
+// ---- how the two of them stand for it
+//
+// It stands still, and he comes to it: his feet go where his hand will reach it with ease, neither stretched nor folded up before his face, and from
+// then on nothing moves but its head, as it will, and his hand. Where that goes is a line on its coat (growsHide(): lines): over its cheek and back
+// under its ear, along its neck, or over its shoulder. Such a line is told on the animal as it stands at rest, and goes where its coat goes
+// (onCoat()): a hand that lies on it stays on it, however it holds itself.
+//
+// PAT: how far off its coat he stands, how high his hand goes easily, and how far his shoulder is to the right of his feet, m; and how long he takes
+// over a stroke, s
+const PAT = { off: .52, high: 1.4, shoulder: .176, stroke: 2.1 };
+// where its bones are as it holds itself just now, from the eye, whether it is being drawn or not
+function bonesNow(b, B) {
+  const H = { skin: hideOf(B), now: new Float32Array(OF_BEAST.bones * 12), size: b.size }, { n } = living;
+  pelts.asked = H; layBeast(b, B, 230, 1); pelts.asked = null; living.n = n;
+  return H;
+}
+// a place on its coat, and which way that faces, carried along by its bones
+function carriedAlong({ now }, { p, n, holds }) {
+  const at = [0, 0, 0], faces = [0, 0, 0];
+  for (const [b, w] of holds)
+    for (let a = 0; a < 3; a++) {
+      const i = b * 12 + a * 4;
+      at[a] += w * (now[i] * p[0] + now[i + 1] * p[1] + now[i + 2] * p[2] + now[i + 3]);
+      faces[a] += w * (now[i] * n[0] + now[i + 1] * n[1] + now[i + 2] * n[2]);
+    }
+  return [at, faces];
+}
+// so far along a line, 0 to 1: where that is, which way the coat faces there (n), and which way the line goes on
+function onCoat(H, line, u) {
+  const f = clamp(u, 0, 1) * (line.length - 1), i = Math.min(Math.floor(f), line.length - 2), [a, c] = [line[i], line[i + 1]].map(q => carriedAlong(H, q));
+  return { at: mix3(a[0], c[0], f - i), n: norm(mix3(a[1], c[1], f - i)), on: norm(sub(c[0], a[0])) };
+}
+// How it will hold its neck, so that the line comes down to where his hand goes easily (T.neck), how far it will turn to him (T.turn), and from that where he
+// has to stand (T.stands) and which way he faces there (T.faces)
+function standsForIt(b, B, T) {
+  const was = {},
+    still = { reached: 0, reach: null, eyed: 0, nods: 0, cocks: 0, shake: 0, lean: 0, bend: 0, bows: 0, roll: 0, down: T.how.lies ? 1 : 0 };
+  for (const k of ['neck', 'turn', ...Object.keys(still)]) was[k] = b[k];
+  T.turn = T.side * (T.part === 'side' ? .5 : .16); Object.assign(b, still, { turn: T.turn });
+  const as = v => {
+      b.neck = v;
+      return onCoat(bonesNow(b, B), T.line, .45);
+    },
+    high = q => {
+      const p = add(q.at, cam.pos);
+      return len(p) - planet.R - heightAt(norm(p));
+    };
+  let lo = .05, hi = T.part === 'side' ? .72 : .9, q = as(hi);
+  if (T.part !== 'side' && high(q) > PAT.high)
+    for (let i = 0; i < 7; i++) {
+      const v = (lo + hi) / 2;
+      q = as(v);
+      if (high(q) > PAT.high) hi = v;
+      else lo = v;
+    }
+  T.neck = b.neck; Object.assign(b, was);
+  const n = square(q.n, b.d), w = mul(n, -1), right = cross(w, b.d);
+  T.stands = norm(off3(add(q.at, cam.pos), n, PAT.off, right, -PAT.shoulder, EVEN, 0)); T.faces = w;
+}
+// (walk()) which way he goes for that, and how fast: out from it first, where he has to go round it; or null. (He is on his way by himself then)
+function stepsUp() {
+  const T = petting, { b } = T;
+  if (!b || !T.stands || T.met) return null;
+  const s = b.size, r = cross(b.f, b.d), [x, z] = besideIt(b), [x1, z1] = besideIt(b, T.stands), wide = Math.abs(x1),
+    out = smooth(.5, .95, (T.side * x) / wide), way = [x1 - x, (z1 - z) * (z < z1 && z < breedOf(b).long * s ? out : lerp(.35, 1, out))],
+    far = Math.hypot(...way);
+  return far < .03 || T.stops ? [0, 0, 0] : mul(off3(EVEN, r, way[0], b.f, way[1], EVEN, 0), Math.min(far * 3.4, 1.5) / far);
+}
+// how far along the line his hand is, u seconds after it was laid there, and how far off the coat: it goes over it slowly, comes off at the end of
+// that, and back
+function strokesIt(u) {
+  if (u < 0) return [.1, .05];
+  const p = (u / PAT.stroke) % 1, back = smooth(.7, 1, p);
+  return [.1 + .8 * (smooth(0, .7, p) - back), p > .7 ? .045 * Math.sin((Math.PI * (p - .7)) / .3) : 0];
+}
+// Every frame of it: it stands, and does what it does. pose: how it is to hold itself, in the words of layBeast()
+function beingPetted(b, B, dt) {
+  const T = petting, t = time, answer = T.how, you = me.dir, u = T.met ? t - T.met : -1,
+    pose = poseWith({ neck: .62, ears: .7, reached: 1, down: answer.stays || answer.lies ? 1 : 0 });
+  walksOff(T, dt);
+  // (whoever leaps, sits down or walks off lets go of it)
+  if (
+    mode !== 'walk' ||
+    me.mount ||
+    me.hang ||
+    me.vr ||
+    held(' ') ||
+    (me.seated && !answer.stays) ||
+    T.went > .22 ||
+    (!T.met && t - T.since > 5.2) ||
+    u > T.long ||
+    t < b.flee
+  )
+    return endsPet(b);
+  pose.press = 0;
+  if (u >= 0) answer.does(pose, u, T.long, b, T);
+  const lets = 1 - clamp(pose.reached, 0, 1), press = pose.press, back = Math.exp(-dt * 9);
+  b.v = Math.abs(b.v) < .05 ? 0 : b.v * back; b.veers = 0; b.eyed = (b.eyed || 0) * back; pose.reached = 0;
+  b.look = null;
+  if (answer.stays) {
+    // (it lies by him: its head comes into his lap, and on him, not into him)
+    const into = clearOfHim(
+        bodyAs(() => layBeast(b, B, 230, 1)),
+        hisBody()
+      ),
+      far = len(into);
+    T.keeps = mul(T.keeps, Math.exp(-dt * .4));
+    if (far > .004) T.keeps = add(T.keeps, mul(into, Math.min(1, ((2.4 + 45 * far) * dt) / far)));
+    pose.reached = 1;
+    reachesFor(
+      b,
+      [0, 1, 2].map(i => you[i] * (planet.R + me.h + .42) + toward(you, b.d)[i] * .3 + me.fwd[i] * .22 + T.keeps[i]),
+      9,
+      dt
+    );
+  } else {
+    if (!T.met) standsForIt(b, B, T);
+    // (what it was to do with its neck it does about where that is now, and higher where it takes its head away)
+    pose.neck = clamp(T.neck + .6 * (pose.neck - .62) + .05 * lets, .03, 1);
+  }
+  shone(b, dt); holdsSo(b, dt, pose); poise(b, dt); setsItself(b, B, dt);
+  T.turned = lerp(T.turned, answer.stays ? 0 : (T.turn + T.side * .9 * press) * (1 - .5 * lets), 1 - Math.exp(-dt * 4.5));
+  b.turn = T.turned;
+  while (T.met && T.did < answer.when.length && u >= answer.when[T.did][0]) answer.when[T.did++][1](b, B);
+  // he comes up to it, and holds out his hand when he is near
+  const far = answer.stays ? 0 : gapTo(you, T.stands);
+  if (!T.met && t - T.since > 3.6 && far > .4) return endsPet(b); // (there was no getting to it)
+  if (!T.met) {
+    if (far > .4) runner.since = t;
+    // (and it is laid on when he faces it)
+    const faces = answer.stays || !isSeen() || !him.f || dot(him.f, T.faces) > .997;
+    // (he is there; or as near as something lets him come, a fir, and then he stops trying)
+    const near = t - runner.since, ready = faces && Math.abs(b.neck - T.neck) < .09 && (!answer.lies || b.down > .93);
+    T.stops = far < .36 && near > .9;
+    if ((((far < .05 && near > .32) || T.stops) && ready) || t - T.since > (answer.lies ? 4.6 : 4.2) || (answer.stays && t - T.since > .6)) {
+      T.met = t; laysHand(b, .5); buzz(.04, .12, 140);
+    }
+  }
+  // (what he has only from the side he turns to, so that he has its head in sight)
+  if (T.faces && t - T.since < 1.6 && !STILL.matches) {
+    // (at its head he looks a little back along it, or its rump would be between the eye behind him and the two of them)
+    const o = offBy(me.fwd, you, veer(T.faces, you, (offBy(T.faces, you, b.f) > 0 ? 1 : -1) * (T.part === 'side' ? .45 : -.6)));
+    if (Math.abs(o) > .2) me.fwd = veer(me.fwd, you, clamp((o - .2 * Math.sign(o)) * 4, -2, 2) * dt);
+  }
+  // His palm lies on its coat, its fingers up along it and a little toward its head, and his wrist behind that. (While it shakes itself he holds his
+  // hand over where it was; and of one that has its head in his lap he strokes what is nearest)
+  const { shake } = b;
+  b.shake = 0;
+  const H = bonesNow(b, B), [stroke, off] = strokesIt(u), J = him.J,
+    from = sub(isSeen() && J && J.S[1] ? J.S[1] : mul(you, planet.R + me.h + .9), cam.pos),
+    along = answer.stays
+      ? clamp(
+          [0, .2, .4, .6, .8, 1].reduce((a, v) => (len(sub(onCoat(H, T.line, v).at, from)) < len(sub(onCoat(H, T.line, a).at, from)) ? v : a), 0) +
+            .22 * (stroke - .5),
+          0,
+          1
+        )
+      : stroke,
+    q = onCoat(H, T.line, along),
+    up = norm(add(q.at, cam.pos)),
+    to = square(off3(EVEN, up, .8, q.on, -.6, EVEN, 0), q.n),
+    place = off3(q.at, q.n, .04 + off + .13 * Math.max(lets, Math.min(3 * pose.shake, 1)), to, -.085, EVEN, 0),
+    v = sub(place, from),
+    reach = Math.min(len(v), .575),
+    lies = add(add(from, mul(norm(v), reach)), cam.pos);
+  // (no quicker than a hand goes that means well)
+  const goes = T.on ? sub(lies, T.on) : EVEN;
+  T.on = !T.on || !T.met ? lies : lets > .6 ? T.on : add(T.on, mul(goes, Math.min(1 - Math.exp(-dt * 15), (1.1 * dt) / Math.max(len(goes), 1e-6))));
+  T.palm = { n: q.n, to }; b.shake = shake; T.eyes = add(carriedAlong(H, hideOf(B).H.brow)[0], cam.pos);
+  runner.at = T.on;
+  if (u > 1.1) knowsHim(b);
 }
 // Every frame of it: it puts itself where his hand is, a step at a time, and does what it does. pose: how it is to hold itself, in the words of layBeast()
 const EASES = { neck: 4, reached: 4.5, nods: 5, lids: 9, ears: 8, lean: 3.5, down: 1.5, cocks: 6, paw: 9, shake: 9, bows: 3.2, tails: 9 };
@@ -27773,82 +30038,6 @@ function relaxes(b, dt) {
   if (!b.reached) b.reach = null;
   if (!left) b.posed = 0;
 }
-function beingPetted(b, B, dt) {
-  const T = petting, t = time, answer = T.how, s = b.size, you = me.dir, R = planet.R, palm = palmFor(b, B), to = toward(b.d, you),
-    away = toward(you, b.d), pose = poses, u = T.met ? t - T.met : -1;
-  for (const k in pose) pose[k] = 0;
-  walksOff(T, dt);
-  if (mode !== 'walk' || me.mount || me.hang || T.went > .22 || (!T.met && t - T.since > 2.2) || u > T.long || t < b.flee) return endsPet(b);
-  // where it stands for that: its head before his hand, or its shoulder beside it
-  const head = T.part !== 'side', tall = palm => len(palm) - R - b.high, y0 = (B.leg + (.5 + B.set) * B.girth) * s, base = (.78 * B.long + .34 * B.girth) * s,
-    drop = clamp((tall(palm) - y0) / (B.neck * s), -.95, .95);
-  pose.hug = 0; pose.press = 0; pose.neck = .62; pose.ears = .7; pose.reached = 1; pose.nods = 0; pose.down = answer.stays ? 1 : 0;
-  if (u >= 0) answer.does(pose, u, T.long, b, T);
-  const stand = head ? .74 + base + lerp(Math.sqrt(1 - drop * drop) * .93 * B.neck * s + .2 * s, .02, pose.hug) - pose.hug * .3 : 0,
-    face = head ? to : toward(b.d, add(b.d, T.face));
-  const spot = head
-    ? outFrom(you, away, Math.max(stand - pose.press, .5))
-    : outFrom(outFrom(norm(palm), veer(face, b.d, (-T.side * Math.PI) / 2), (.62 * B.girth - pose.press) * s), face, -.86 * B.long * s);
-  const off = squarePart(T.keeps, b.d), stands = len(off) > .001 ? outFrom(spot, off, 1) : spot;
-  const gap = answer.stays ? 0 : gapTo(b.d, stands), step = Math.min(gap, dt * 1.25 * smooth(0, .22, gap)),
-    a = answer.stays ? 0 : offBy(b.f, b.d, face);
-  // (what he has only from the side he turns to)
-  if (t - T.since < 1.1 && !answer.stays && !STILL.matches) {
-    const o = offBy(me.fwd, you, toward(you, nearSide(b)));
-    if (Math.abs(o) > .45) me.fwd = veer(me.fwd, you, clamp((o - .45 * Math.sign(o)) * 5, -1.7, 1.7) * dt);
-  }
-  b.v *= Math.exp(-dt * 7);
-  if (gap > .01) {
-    const d = outFrom(b.d, toward(b.d, stands), step);
-    if (walkable(d) || !walkable(b.d)) b.d = d;
-  }
-  b.veers = (b.veers || 0) + (clamp(a * 4, -1.7, 1.7) - (b.veers || 0)) * (1 - Math.exp(-dt * 9));
-  b.f = toward(b.d, add(b.d, veer(b.f, b.d, b.veers * dt)));
-  if (!T.met && ((gap < .16 && Math.abs(a) < .3 && (b.reached || 0) > .75) || t - T.since > 1.25)) {
-    T.met = t; laysHand(b, .5); buzz(.04, .12, 140);
-  }
-  // its head: its nose to his hand, then its brow into it; or over his shoulder; or, with his hand on its side, round to him
-  const smells = smooth(.45, .05, u), at = (x, y, z) => [0, 1, 2].map(i => palm[i] + away[i] * z + you[i] * y + T.across[i] * x);
-  T.across = cross(away, you);
-  let goal = at(0, .1 - .1 * smells, (.2 + .36 * smells - pose.press) * s);
-  if (pose.hug)
-    goal = mix3(
-      goal,
-      [0, 1, 2].map(i => you[i] * (R + me.h + 1.6) + T.across[i] * -.33 + away[i] * .16),
-      pose.hug
-    );
-  if (answer.stays) goal = [0, 1, 2].map(i => you[i] * (R + me.h + .42) + away[i] * .3 + me.fwd[i] * .22);
-  else if (!head) {
-    goal = [0, 1, 2].map(i => you[i] * (R + me.h + clamp(1.45, .7, y0 + .3 * B.neck * s)) + away[i] * .5 + b.f[i] * .55); pose.reached *= .8;
-    pose.neck = .7;
-  }
-  goal = add(goal, T.keeps); b.reach = b.reached > .03 && b.reach ? mix3(b.reach, goal, 1 - Math.exp(-dt * 9)) : goal; b.look = me.dir; shone(b, dt);
-  const nose = offBy(b.f, b.d, toward(b.d, you));
-  b.turn = lerp(b.turn || 0, pose.hug > .3 ? 0 : clamp(nose * (head ? 1 : 1.5), -2.5, 2.5), 1 - Math.exp(-dt * 5));
-  while (T.met && T.did < answer.when.length && u >= answer.when[T.did][0]) answer.when[T.did++][1](b, B);
-  holdsSo(b, dt, pose); poise(b, dt); setsItself(b, B, dt);
-  // It goes no further than to him: what of it would be in him it keeps off by, as long as it lasts, and the quicker the more that is
-  let its = bodyAs(() => layBeast(b, B, 230, 1));
-  const out = clearOfHim(its, hisBody()), far = len(out);
-  T.keeps = mul(T.keeps, Math.exp(-dt * .4));
-  if (far > .004) {
-    const by = mul(out, Math.min(1, ((2.4 + 45 * far) * dt) / far)), flat = squarePart(by, b.d), d = outFrom(b.d, flat, 1);
-    T.keeps = add(T.keeps, by); b.reach = add(b.reach, by);
-    if (len(flat) > 1e-5 && walkable(d)) b.d = d;
-    its = its.map(([a, ra, c, rc]) => [add(a, by), ra, add(c, by), rc]);
-  }
-  // (his hand is on its coat, wherever that goes)
-  const J = isSeen() && him.J && him.J.S[1], arm = sub(J || add(mul(you, R + me.h + 1.42), mul(cross(away, you), .18)), cam.pos),
-    lies = add(reachesIt(its, arm, sub(head && !pose.hug ? palm : answer.stays ? goal : handOn(b, B, T, head), cam.pos)), cam.pos);
-  T.on = T.on ? mix3(T.on, lies, 1 - Math.exp(-dt * 16)) : lies; runner.at = T.on;
-  if (u > 1.1) knowsHim(b);
-}
-// a place on its neck, on the side he stands on, for his hand
-function handOn(b, B, T, head) {
-  const s = b.size, h = planet.R + b.high + clamp((B.leg + .6 * B.girth) * s, .8, 1.7), z = (head ? .9 * B.long + .3 * B.neck : .86 * B.long) * s,
-    x = (head ? -.3 * B.girth - .05 : T.side * .6 * B.girth) * s, r = cross(b.f, b.d), slides = .1 * Math.sin((time - T.met) * 2.6);
-  return [0, 1, 2].map(i => b.d[i] * h + b.f[i] * (z + slides) + r[i] * x);
-}
 // The sun on it, looked for now and then and eased to; with atOnce, one never lit yet has it straight away
 const shone = (b, dt, atOnce = false) => {
   if (time > b.see || b.see > time + 2) {
@@ -27862,8 +30051,11 @@ const handDown = () => {
   if (acting() === 'pet') acts('');
 };
 // (for how long he has been walking: a little of that ends it)
+// (whoever still walks as he begins it has that long to stop)
 const walksOff = (T, dt) => {
-  T.went = len(me.go) > 1.4 ? T.went + dt : 0;
+  const goes = Math.hypot(held('w') - held('s') - stick.y, held('d') - held('a') + stick.x) > .3;
+  if (!goes) T.free = true;
+  T.went = goes ? T.went + dt * (T.free ? 1 : .22) : 0;
 };
 function endsPet(b) {
   // (from the second time on it stays with him; if he has one already, from the fourth)
@@ -27893,7 +30085,7 @@ const ANSWERS = {
       P.lids = k; P.press = .1 * k; P.nods = -.35 * k; P.ears = .7 - 1.1 * k; P.bows = .22 * k;
     }
   },
-  // its head comes over his shoulder, and stays there
+  // it turns its head to him, and rests its cheek against his chest
   rests: {
     of: ['horse', 'goat', 'camel'],
     part: 'face',
@@ -27904,7 +30096,7 @@ const ANSWERS = {
     ],
     does(P, u, T) {
       const k = inAndOut(u, .35, 1.1, T - .8, T - .1);
-      P.hug = k; P.lids = inAndOut(u, 1.2, 1.5, T - .9, T - .5); P.nods = .7 * k; P.ears = .4 - .6 * k; P.neck = .75;
+      P.press = .24 * k; P.lids = inAndOut(u, 1.2, 1.5, T - .9, T - .5); P.nods = -.2 * k; P.ears = .4 - .6 * k;
     }
   },
   // it nods, twice, his hand going up and down with it, and stamps
@@ -28000,7 +30192,7 @@ const ANSWERS = {
   },
   // it leans its side against him, till he has to stand firm, and looks round at him
   leansOn: {
-    of: ['horse', 'goat', 'deer', 'ox', 'camel'],
+    of: ['horse', 'goat', 'deer', 'ox'],
     part: 'side',
     long: 3,
     when: [
@@ -28015,7 +30207,7 @@ const ANSWERS = {
   // (lying by him) it lays its head in his lap, and sleeps
   dozes: {
     of: [],
-    part: 'side',
+    part: 'face',
     long: 4.6,
     stays: true,
     when: [[1.2, b => blowsOut(b, .9)]],
@@ -28026,7 +30218,8 @@ const ANSWERS = {
   // it goes down before him, as they do in the desert, so that he can reach it
   liesDown: {
     of: ['camel'],
-    part: 'side',
+    part: 'neck',
+    lies: true,
     long: 4.2,
     when: [
       [
@@ -28037,8 +30230,7 @@ const ANSWERS = {
       ]
     ],
     does(P, u, T) {
-      const k = inAndOut(u, .3, .4, T - .8, T - .6);
-      P.down = k; P.lids = inAndOut(u, 1.8, 2.3, T - 1, T - .7); P.ears = -.2;
+      P.down = smooth(T - .6, T - .8, u); P.reached = smooth(T - .55, T - .9, u); P.lids = inAndOut(u, .8, 1.3, T - 1, T - .7); P.ears = -.2;
     }
   },
   // his hand goes into its coat up to the wrist; it shivers, and the snow flies off it
@@ -30445,7 +32637,6 @@ function* founded(evening) {
   const tread = new Map();
   for (const way of ways) for (const k of way) tread.set(k, (tread.get(k) || 0) + 1);
   if (n) {
-    const paint = new Map();
     for (const way of ways)
       for (let i = 0; i < way.length; i++) {
         const at = way.slice(Math.max(i - 3, 0), i + 4), h = at.reduce((s, k) => s + high[k], 0) / at.length, [x, y] = cellPlace(way[i]);
@@ -30817,7 +33008,7 @@ function goFor(p, place, m, a, pose, secs, more = {}) {
 const whichPlace = what => town.places.findIndex(q => q.what === what);
 function jobFor(p, E) {
   if (town.camp && campJob(p, E)) return;
-  const T = town, t = time, i = p.i, rain = T.wet > .12, camp = !T.huts.length, n = T.folk.length,
+  const T = town, i = p.i, rain = T.wet > .12, camp = !T.huts.length, n = T.folk.length,
     seat = (p.bold < .5 ? 2 : 2.35) + .1 * (i % 3) - (rain ? .3 : 0), round = (i * 2 * Math.PI) / n + .4 * p.bold + 1.1 * (p.missed || 0);
   p.holds = null;
   const what =
@@ -31407,7 +33598,7 @@ function layPerson(p, far) {
       P(at(-.27 + x, y, .27), .045, at(.27 + x, y, .27), .045, HOUSE_INK[T.kind][2], EVEN, 0, SHIP);
   if (lamp) {
     // a lantern on a stick, that swings as they go
-    const [x, y, z] = hands[1], sway = (.05 * Math.sin(p.ph * .5) * go + .015 * Math.sin(t * 1.3 + p.i)) * still, tipAt = at(x + .03, 1.12, z + .16),
+    const [x, , z] = hands[1], sway = (.05 * Math.sin(p.ph * .5) * go + .015 * Math.sin(t * 1.3 + p.i)) * still, tipAt = at(x + .03, 1.12, z + .16),
       hang = [0, 1, 2].map(i => tipAt[i] - up[i] * .17 * s + (r[i] * sway + f[i] * sway) * s);
     if (near) {
       P(at(x, .12, z - .02), .012, tipAt, .01, HOUSE_INK[T.kind][2], EVEN, 0, SHIP);
@@ -31466,7 +33657,6 @@ function layHut(h, far, glow) {
       return [o[0] + r[0] * a + up[0] * y + f[0] * b, o[1] + r[1] * a + up[1] * y + f[1] * b, o[2] + r[2] * a + up[2] * y + f[2] * b];
     },
     U = k => mul(up, k),
-    F = k => mul(f, k),
     X = k => mul(r, k);
   const P = (a, ra, b, rb, col, mat, flat, glow = 0, own = 0) =>
     piece(a, Math.max(ra, thin), b, Math.max(rb, thin), col, part + own, h.lit, glow, mat, up, gw, 0, flat);
@@ -31912,7 +34102,7 @@ function smokes(p, up, strong, seed, near, lit, ember) {
 // a light in the dark has a glow round it, and from far off that is most of what there is to see of it: [where, how wide, how strong] in halos
 function glows(E) { const T = town; for (const [p, m, k] of T.halos) if (airOf(p, m, p, m, [1.4, 1, .6], .85 * k * E.dark, 0, 1, T.at, 0)) T.puffs++; }
 function drawAir(u, pass, from, n) {
-  gl.bufferData(gl.ARRAY_BUFFER, town.air.subarray(from * PIECE, (from + n) * PIECE), gl.DYNAMIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, lifeShapes.pieces); gl.bufferData(gl.ARRAY_BUFFER, town.air.subarray(from * PIECE, (from + n) * PIECE), gl.DYNAMIC_DRAW);
   gl.uniform1i(u.uPass, pass); gl.uniform1i(u.uInfo, 10);
   gl.bindFramebuffer(gl.FRAMEBUFFER, lifeFbo[0]);
   gl.enable(gl.BLEND);
@@ -36833,7 +39023,7 @@ function benchEye() {
   let side = 0;
   return {
     goes() {
-      const F = yardOf(), t = time - t0, Y = PLOTS, bench = inYard(F, Y.wall + .5, Y.up + .95, 1), S = sleeper;
+      const F = yardOf(), t = time - t0, Y = PLOTS, bench = inYard(F, Y.wall + .5, Y.up + .95, 1);
       if (house.how === 'turns') return [inYard(F, 13.4, Y.up + 1.65, -2.7), inYard(F, Y.wall + .5, Y.up + 1.05, 1.5), F[2]];
       if (t < 8.5) return [inYard(F, 15.9 - .07 * t, Y.up + 1.75, .1 + .05 * t), bench, F[2]];
       side = side || (dot(sunDir(), F[3]) > 0 ? -1 : 1);
@@ -37273,7 +39463,7 @@ function laysWashing(at, P, F, far) {
   }
   for (let k = 1; k < p.length; k++) if (near || k % 2) P(p[k - 1], .02, near ? p[k] : p[Math.min(k + 1, p.length - 1)], .02, C.rope);
   // what hangs on it: across the line, and blown about a little
-  const ways = S.pose.f, up = S.pose.d;
+  const ways = S.pose.f;
   for (const [m, what, col] of LINE.wears) {
     const c = sub(upLineAt(m), cam.pos), below = sub(upLineAt(m - 1), upLineAt(m)), down = norm(below),
       flaps = house.flaps && house.flaps.at === m ? time - house.flaps.t : 9,
@@ -46042,7 +48232,7 @@ WONDERS.airless = span => {
     // the way the lights go: up the whole side of it, over the top and out where the piece is missing
     run(Q) {
       const out = [], G = planet.K.g * SLIDE.pull, h = .1;
-      let a = .1, v = 26, t = 0, p = null;
+      let a = .1, v = 26, t = 0;
       for (; t < 40 && !(a < -Math.PI && broken(a)); t += h) {
         out.push([a, t]);
         v = Math.sqrt(Math.max(v * v + 2 * G * r * (Math.cos(a) - Math.cos(a - (v * h) / r)) + 2 * WHEEL.push[0] * .4 * v * h, 150));
@@ -49716,7 +51906,7 @@ function poseOf(S, t) {
 // trunk, sh along the shoulders, which turn against the hips, and from(o, a, b, c) goes a up it, b to its front and c to its right.
 function upright(c, { lean, spine, dips, sways, rolls = .05, tips = 0 }) {
   dips *= c.mild; sways *= c.mild; rolls *= c.mild;
-  const { G, S, t, d, f, r, at, u, on, lead, wring } = c, swing = Math.cos(Math.PI * u) * lead * on, dip = Math.cos(2 * Math.PI * u) * on,
+  const { G, t, d, f, r, at, u, on, lead, wring } = c, swing = Math.cos(Math.PI * u) * lead * on, dip = Math.cos(2 * Math.PI * u) * on,
     bed = c.under([0, 1]), shakes = wring * Math.sin(time * 9), H = G.hips;
   const leans = keyed(t, [0, 1.1], [1.5, 1.1], [4.2, 1.24], [5.4, 1.2], [8.8, .95], [13, lean]) + .035 * dip,
     sway = sways * Math.sin(Math.PI * u) * lead * on + c.tremble[0] + 1.1 * shakes;
@@ -49826,7 +52016,7 @@ function bears(c) {
 }
 
 function wades(c) {
-  const { d, f, r, up1, feet, S } = c, late = Math.sin(2 * Math.PI * (c.T - .16)) * c.on,
+  const { d, f, r, up1, feet } = c, late = Math.sin(2 * Math.PI * (c.T - .16)) * c.on,
     B = upright(c, { lean: 1.12, spine: 7, dips: 1.5, sways: 1.5, rolls: .03 }), { pelvis } = B;
   const g = (z, y, x = 0) => add(add(add(pelvis, mul(f, z)), mul(d, y)), mul(r, x)), hill = c.hill(g(-4, 8.6), .05, .5 * B.roll),
     out = lerp(.25, 1, up1);
@@ -49888,7 +52078,7 @@ function wades(c) {
 // lean over to the feet that stand, and the shoulders go down as a fore foot comes to bear. It gets up on its fore feet first.
 function onFours(c, back, front, { sways, dips }) {
   dips *= c.mild; sways *= c.mild;
-  const { G, S, t, at, wave, feet } = c, hind = feet.filter(o => o.L.z < 0), fore = feet.filter(o => o.L.z > 0),
+  const { G, t, at, wave, feet } = c, hind = feet.filter(o => o.L.z < 0), fore = feet.filter(o => o.L.z > 0),
     wrings = c.wring * Math.sin(time * 9), sag = 1.4 * c.wring;
   const x = sways * wave(0, .08) + c.tremble[0] + 1.3 * wrings, x2 = sways * wave(0, .14) + c.tremble[0] - .9 * wrings;
   const place = (some, z, h, x, dip) => {
@@ -50068,7 +52258,7 @@ function stokes(c) {
 }
 
 function knuckles(c) {
-  const { S, d, f, r, wave, t } = c, B = onFours(c, -15.5, 11, { sways: 1.9, dips: 1.1 }), { a, b, mix } = B,
+  const { S, d, f, r, wave } = c, B = onFours(c, -15.5, 11, { sways: 1.9, dips: 1.1 }), { a, b, mix } = B,
     hill = c.hill(add(mix(.6), add(mul(d, 9), mul(f, -1))), .36, .05 * wave(0, .1)), { on, W } = hill;
   const hd = add(add(add(b, mul(f, 13)), mul(d, -2.6 + .8 * Math.sin(4 * Math.PI * (c.T / 4 + .02)) * c.on)), mul(r, wave(0, .25)));
   // One hand comes over its back to a place there and sweeps across it (S.sweep: when it began and where): it is the hand j,
@@ -54072,7 +56262,7 @@ function raisesHouse(B, S, n, any) {
 function hangsOut(B, x, y, z, n, ink) {
   B.fine = 1; B.bar([x, y + .35, z], [x, y + .35, z + 1.1], .025, .025, [1, 0, 0], paint('iron'), 0, 12);
   B.bar([x, y - .05, z], [x, y + .33, z + .6], .018, .018, [1, 0, 0], paint('iron'), 0, 12);
-  const at = (u, v) => [u, y + v - .15, z + .62], c = paint('ochre'),
+  const c = paint('ochre'),
     sign = pts => {
       for (const j of [-1, 1])
         for (let i = 1; i < pts.length - 1; i++) {
@@ -54151,7 +56341,7 @@ const alongTown = (Q, x, y) => {
 const levelOf = (Q, x, y) => townHigh(Q, alongTown(Q, x, y));
 
 function* settlesTown() {
-  const p = planet, R = p.R, Q = p.town || findTown(), r = mulberry(hashStr(p.seed + ' houses')), any = (a, b) => a + (b - a) * r();
+  const p = planet, R = p.R, Q = p.town || findTown(), r = mulberry(hashStr(p.seed + ' houses'));
   p.town = null;
   Object.assign(Q, { what: 'town', T: TOWN, by: 0, r: TOWN.r, been: true, base: 0, lid: null, mesh: null, cos: Math.cos((TOWN.r + 14) / R) });
   // the ways of it as lines on the plan
@@ -55764,12 +57954,6 @@ function townChart(cols, bar) {
 // ---- what stands there in pieces
 //
 // What moves or is lit is laid each frame in squared pieces (slab()): the lamps, the telephones in their boxes, the benches, the seats of the swings.
-// what stood where its hill lies now is under it
-function buried(d) {
-  const O = planet.old;
-  O.lamps = O.lamps.filter(q => gapTo(q.up, d) > 28); O.things = O.things.filter(q => gapTo(q.up, d) > 28);
-  O.walls = O.walls.filter(q => gapTo(q.d, d) > 28);
-}
 // What of the posts, the fences and the rails you cannot walk through, for walk(): those near by whose top is higher than a step over your feet
 // what of them you cannot walk through, for walk()
 function oldSolid(here) {
@@ -69384,14 +71568,16 @@ function drawScene() {
   drawWood(wood.here, cam.pos, cam.fwd, cam.u, cam.v); drawWonder(cam.pos, cam.fwd, cam.u, cam.v);
   gl.useProgram(scene.p); woodRead(scene.u); inTwoGoes(night.dusk); seeThrough(up);
   // (the animals in sight, if there are any, and the streams go over the scene, by how deep that lies)
-  if (alive || runs || craft.all.length || living.figures.length) {
+  const underfoot = sodStep();
+  if (alive || runs || craft.all.length || living.figures.length || underfoot) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, lifeFbo[0]); gl.clear(gl.STENCIL_BUFFER_BIT); gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.ALWAYS); gl.colorMask(false, false, false, false); pass(deepen, { uDeep: 26 }); shutOut();
     gl.colorMask(true, true, true, true);
     const L = murkLight(airLight());
     if (runs) drawStreams(up, L);
+    if (underfoot) drawSod(up, L);
     if (craft.all.length) drawCrafts(up, L);
-    if (alive || living.figures.length) drawLife(alive, up, L);
+    if (alive || living.figures.length || pelts.here.length) drawLife(alive, up, L);
     town.lamps.fill(0);
   }
   gl.disable(gl.DEPTH_TEST);
@@ -69955,7 +72141,7 @@ function doing() {
 }
 // What goes over the picture besides: the chart, the journal, the buttons of a phone, a message, a prompt
 function drawOver(cols, bar) {
-  const p = planet, playing = mode === 'fly' || mode === 'walk', does = fDoes(), low0 = opts.line ? bar - 2 : bar - 1;
+  const playing = mode === 'fly' || mode === 'walk', does = fDoes(), low0 = opts.line ? bar - 2 : bar - 1;
   if (mode === 'loading' && planet.name) {
     put((cols - planet.name.length) / 2, Math.floor((yard.name * gl.drawingBufferHeight) / tgrid.ch), planet.name, 10);
     const now = doing();
@@ -70536,7 +72722,7 @@ function drawChart(cols, bar) {
 }
 
 function saveText() {
-  const { cols, rows, across, down, cw, ch, ox, oy } = view, px = new Uint8Array(cols * rows * 4), info = new Uint8Array(4), lines = [];
+  const { cols, rows, down, cw, ch, ox, oy } = view, px = new Uint8Array(cols * rows * 4), info = new Uint8Array(4), lines = [];
   gl.bindFramebuffer(gl.READ_FRAMEBUFFER, cellFbo); gl.readBuffer(gl.COLOR_ATTACHMENT0);
   gl.readPixels(0, down - rows, cols, rows, gl.RGBA, gl.UNSIGNED_BYTE, px);
   // (what stands in no cell goes into the one it is over, where nothing is in front of it)
@@ -71772,6 +73958,7 @@ async function newPlanet(seed, at, wake) {
     await eased(setsBox(seed));
     await eased(highGround());
     settle(); palWaits();
+    await eased(skinsHere());
     // (again, if the graphics were lost and made anew meanwhile)
     for (let of = -1; of !== madeAt; ) {
       while (!booted || lost) await nextFrame();
