@@ -24187,11 +24187,12 @@ function* netOver(S, lo, hi, h, keeps, at, tri) {
     }
 }
 // What a skin is woven with, of the large animals (growsHide()) and of the small ones (growsSmall()). S: the flesh under it; bones: as it stands;
-// slack(bone): how softly what is near two bones holds to both, m; dyeOf(place, which way that faces, its bone): its colours there. Its knots and
-// triangles are gathered in `knots` and `tri`, and the rest is what puts them there
-function weaves(S, bones, slack, dyeOf, knots = [], tri = []) {
+// slack(bone): how softly what is near two bones holds to both, m; dyeOf(place, which way that faces, its bone): its colours there; firm(place): a
+// bone, and how far a place holds to that one alone; blaze: that of all that is one plain colour. Its knots and triangles are gathered in `knots` and
+// `tri`, and the rest is what puts them there
+function weaves(S, bones, slack, dyeOf, { firm = null, blaze = 0, knots = [], tri = [] } = {}) {
   const knot = (p, n, holds, dye, hair = null, kind = 2, sway = 0) => knots.push({ p, n, holds, dye, hair, kind, sway }) - 1,
-    plain = (hue, shade = 1) => ({ hue: mul(hue, shade), own: 0, sock: 0, blaze: 0, shade: 1 });
+    plain = (hue, shade = 1) => ({ hue: mul(hue, shade), own: 0, sock: 0, blaze, shade: 1 });
   // the bones a place holds to, the nearest three, and how much to each: by how much nearer they are than the next, so that where one takes over from
   // another there is no step
   const holdsTo = p => {
@@ -24202,7 +24203,16 @@ function weaves(S, bones, slack, dyeOf, knots = [], tri = []) {
     }
     const all = [...w].sort((a, b) => b[1] - a[1]), least = Math.max(.05 * all[0][1], all[3] ? all[3][1] : 0),
       its = all.slice(0, 3).filter(q => q[1] > least), sum = its.reduce((s, q) => s + q[1] - least, 0);
-    return its.length ? its.map(([b, v]) => [b, (v - least) / sum]) : [[all[0][0], 1]];
+    const held = its.length ? its.map(([b, v]) => [b, (v - least) / sum]) : [[all[0][0], 1]], [one, k] = firm ? firm(p) : [0, 0];
+    return k
+      ? [
+          [one, k + (1 - k) * (held.find(q => q[0] === one) || [0, 0])[1]],
+          ...held
+            .filter(q => q[0] !== one && k < 1)
+            .slice(0, 2)
+            .map(([b, v]) => [b, v * (1 - k)])
+        ]
+      : held;
   };
   const facing = p => norm(slopeOfFlesh(S, ...p)),
     ontoIt = (p, off = 0) => {
@@ -24322,8 +24332,8 @@ function weaves(S, bones, slack, dyeOf, knots = [], tri = []) {
     });
     sheet(rows);
   };
-  // one that lies on it: from a place on it so far along `way`, bending down
-  const lies = (from, way, long, w, hue, { lift = .012, falls = .25, sway = .5, rows = 5, grown = 0, root = .004 } = {}) => {
+  // the way of one that lies on it: from a place on it so far along `way`, bending down
+  const trail = (from, way, long, { lift = .012, falls = .25, rows = 5, root = .004 } = {}) => {
     const path = [], out = [], holds = [holdsTo(ontoIt(from))];
     let p = ontoIt(from, root), v = norm(way);
     for (let i = 0; i < rows; i++) {
@@ -24332,9 +24342,53 @@ function weaves(S, bones, slack, dyeOf, knots = [], tri = []) {
       const next = add(p, mul(v, long / (rows - 1))), d = fleshFar(S, ...next), g = facing(next);
       p = d < lift * (i + 1) ? add(next, mul(g, lift * (i + 1) - d)) : next;
     }
-    lock(path, w, out, holds, hue, sway, grown);
+    return { path, out, holds };
   };
-  return { knots, tri, knot, plain, holdsTo, facing, ontoIt, skinned, sheet, tube, ball, patch, ear, lock, lies };
+  const lies = (from, way, long, w, hue, how = {}) => {
+    const { path, out, holds } = trail(from, way, long, how);
+    lock(path, w, out, holds, hue, how.sway ?? .5, how.grown);
+  };
+  // a tube of rings that need not be round: [middle, its right, its up, half how wide, half how high, the bones it holds to, its colour]
+  const loft = (rings, sides, kind = 2) =>
+    sheet(
+      rings.map(([c, X, Y, w, h, holds, hue]) =>
+        Array.from({ length: sides }, (_, i) => {
+          const a = (-i / sides) * 2 * Math.PI, x = Math.cos(a), y = Math.sin(a);
+          return knot(off3(c, X, x * w, Y, y * h, EVEN, 0), norm(off3(EVEN, X, x * h, Y, y * w, EVEN, 0)), holds, plain(hue), null, kind);
+        })
+      ),
+      true
+    );
+  // a feather: along `path` ([where, which way it faces, its side] of it), w wide, round at the end for `tip` of it, with a ridge down the middle;
+  // hue: its colour by how far along it and at which edge (-1, 0, 1). under: the same of what is seen of it from below, if that is, where the light
+  // that falls on it from above comes through (through: it is itself one that is seen from below). soft: how little of a ridge it has
+  const quill = (path, w, holds, hue, { tip = .3, under = null, narrows = 0, through = false, soft = 1 } = {}) => {
+    const rows = path.map(([p, n, side], i) => {
+        const t = path.steps ? path.steps[i] : i / (path.length - 1),
+          wide =
+            .5 *
+            w *
+            (t < .12 ? lerp(.5, 1, t / .12) : t > 1 - tip ? Math.sqrt(Math.max(1 - ((t - 1 + tip) / tip) ** 2, .0004)) : 1) *
+            (1 - narrows * smooth(.42, .6, t));
+        return [-1, 0, 1].map(c => [
+          off3(p, side, c * wide, n, c ? 0 : .16 * soft * wide, EVEN, 0),
+          norm(off3(EVEN, n, 1, side, c * .4 * soft, EVEN, 0)),
+          t,
+          c
+        ]);
+      }),
+      turned = from => {
+        for (let i = from; i < knots.length; i++) knots[i].n = mul(knots[i].n, -1);
+      };
+    let from = knots.length;
+    sheet(rows.map(row => row.map(([p, n, t, c]) => knot(p, n, holds, plain(hue(t, c))))));
+    if (through) turned(from);
+    if (!under) return;
+    from = knots.length;
+    sheet(rows.map(row => row.map(([p, n, t, c]) => knot(add(p, mul(n, -.0016)), mul(n, -1), holds, plain(under(t, c))))));
+    turned(from);
+  };
+  return { knots, tri, knot, plain, holdsTo, facing, ontoIt, skinned, sheet, tube, ball, patch, ear, lock, trail, lies, loft, quill };
 }
 // What is painted where: the colour of a place on it, and how much of the animal's own coat shows there instead (own), how much of what it has below
 // its knees (sock) and of the blaze down its face (blaze), which not all of them have. p: the place, n: which way it faces; at: the same in the axes
@@ -24784,12 +24838,13 @@ function* growsHide(B) {
 // ---- and how that is drawn
 //
 // layBeast() lays an animal: further off than HIDE_FAR it lays rounded pieces, nearer it only says where its bones are (limbNow(), frameNow()) and has
-// it put down among those `here`; drawLife() draws them with the rest. skins: what has been grown, by breed; off: whether pieces are wanted however
+// it put down among those `here`; drawLife() draws them with the rest. skins: what has been grown, by breed or plumage; off: whether pieces are wanted however
 // near it is, by whoever asks what of it could be touched (bodyAs()); asked: what is to be told where its bones are, though nothing is to be drawn
 // (bonesNow())
-const pelts = { p: null, skins: {}, here: [], off: false, asked: null }, HIDE_FAR = 42;
+// owed, work: those that are to be grown while the game goes on, and the one that is (growsOn())
+const pelts = { p: null, skins: {}, here: [], off: false, asked: null, owed: [], work: null }, HIDE_FAR = 42;
 function* skins(B) {
-  if (!pelts.skins[B.label]) { const H = yield* (B.K ? growsSmall(B) : growsHide(B)); pelts.skins[B.label] = { H: yield* packs(H), vao: null }; }
+  if (!pelts.skins[B.label]) { const H = yield* (B.grows || growsHide)(B); pelts.skins[B.label] = { H: yield* packs(H), vao: null }; }
   return pelts.skins[B.label];
 }
 // (newPlanet()) those that there are on this world, grown before one meets them
@@ -24898,7 +24953,7 @@ function drawsHides(pass) {
     gl.uniform2fv(u.uWears, H.marked); gl.uniform3fv(u.uSocks, H.socks.flat());
     const lay = ([from, n]) => n && gl.drawElements(gl.TRIANGLES, n, gl.UNSIGNED_SHORT, from * 2);
     if (H.far > 3 * H.size) gl.enable(gl.CULL_FACE);
-    lay(lots.skin);
+    lay(lots[H.only] || lots.skin);
     if (H.extra) lay(lots.extra);
     gl.disable(gl.CULL_FACE); lay(lots.hair);
   }
@@ -27419,7 +27474,7 @@ function* growsSmall({ label, K, C }) {
   {
     const at = [], net = [];
     yield* netOver(feet, ...room(feet), m1, () => true, at, net);
-    yield* weaves(feet, bones, slack, dye, knots, tri).skinned(at, net, .34);
+    yield* weaves(feet, bones, slack, dye, { knots, tri }).skinned(at, net, .34);
   }
   // ---- its eyes and their lids, its ears, and its mouth
   [-1, 1].forEach((j, i) => {
@@ -27632,7 +27687,7 @@ function* growsSmall({ label, K, C }) {
   return { B: { label }, bones, knots, tri, lots, thick, pupil: F.eye.pupil, mid: [0, .2, .02], wide: K.tail ? .85 : .55 };
 }
 // what one is, as the skins are kept by it: its measures and its colours
-const furred = (K, C) => C.breed || (C.breed = { label: `${K.name} ${C.of}`, K, C });
+const furred = (K, C) => C.breed || (C.breed = { label: `${K.name} ${C.of}`, K, C, grows: growsSmall });
 // (skinsHere()) those there are on this kind of world
 function* smallHere() {
   const L = planet.K.label, W = WILDS[L] || {}, fox = L === 'frozen' ? 'white' : W.fox && 'red';
@@ -27877,99 +27932,773 @@ const PLUMES = {
 };
 const plumed = (kind, own = PLUMES[kind]) =>
   Object.fromEntries(['coat', 'pale', 'wing', 'tip', 'beak', 'leg', 'hood', 'tail', 'bar'].map((k, i) => [k, own[i] && linear(hex(own[i]))]));
+for (const kind in BIRDS) BIRDS[kind].name = kind;
 // how a bird's foot goes, by the length of its leg: [when, how far ahead, how high]
 const STRIDE = [[0, .55, 0], [.3, -.1, 0], [.58, -.6, 0], [.72, -.35, .3], [.9, .45, .22]];
 // (wings, ears and fins are pressed flat along the way they face: piece())
 const FLAT = .84;
-// One bird, in the air or on its legs. p: where the middle of it is; f, u: which way it goes and its own up; fold: whether its wings are spread, 0, or
-// shut, 1; beat, flap: how far through a beat they are and how hard it beats; ph: how far it has walked, in paces; dip: how far its head is down
-function layBird(b, far) {
-  const K = b.K, C = b.c, s = b.size, fold = b.fold || 0, tip = K.stands * fold,
-    f = tip ? norm(add(mul(b.f, Math.cos(tip)), mul(b.u, Math.sin(tip)))) : b.f, r = cross(b.f, b.u), u = tip ? cross(r, f) : b.u;
-  const o = sub(b.p, cam.pos), g = b.g || norm(b.p), gw = dot(g, sub(mul(g, planet.R + b.h), cam.pos)), thin = (far * .0011) / s;
-  const at = (x, y, z) => [
-      o[0] + (r[0] * x + u[0] * y + f[0] * z) * s,
-      o[1] + (r[1] * x + u[1] * y + f[1] * z) * s,
-      o[2] + (r[2] * x + u[2] * y + f[2] * z) * s
-    ],
-    out = (p, way, k) => [p[0] + way[0] * k * s, p[1] + way[1] * k * s, p[2] + way[2] * k * s];
-  const P = (a, ra, c, rc, col, under = 0, face) =>
-    piece(a, Math.max(ra, thin) * s, c, Math.max(rc, thin) * s, col, b.part, b.lit, 0, FUR, g, gw, under, face ? mul(face, FLAT) : EVEN);
-  const l = K.long, chest = at(0, 0, .5 * l), rump = at(0, -.004, -.5 * l), dip = b.dip || 0, small = (far * wildlife.crowd) / (l * s),
-    plain = small > 50 || b.tucked, bare = small > 115, speck = small > 230 && fold < .5,
-    shin = Math.min(.0075, K.legs * .09); // (of what looks small no more is laid than can be seen)
-  // its breast, its belly and its back (and all in one far off)
-  if (plain) P(chest, K.r[0], bare ? at(0, -.012, -.5 * l - K.tail[0]) : rump, K.r[2] * 1.2, fold > .5 ? C.coat : C.pale, 1);
-  else {
-    P(chest, K.r[0], at(0, 0, 0), K.r[1] * .97, C.hood || C.pale);
-    P(at(0, -.17 * K.r[1], .05 * l), K.r[1] * .93, rump, K.r[2], C.pale);
-    P(at(0, .17 * K.r[1], .22 * l), K.r[0], at(0, .01, -.48 * l), K.r[2] * 1.1, C.coat);
-  }
-  // the head, held out before it or up over its breast, or down to the ground
-  const look = b.turn || 0, ahead = b.f,
+// ---- the birds' bodies
+//
+// Near by a bird has a skin over its bones, as the other animals have (growsHide(), growsSmall()): a body that does not bend, a neck of two parts and
+// a head; of each wing the arm, the hand, and five places along the two that its feathers hang on, so that they open and close as a fan does; and
+// when the wing is shut, instead of all that, one shell that lies along its side. poised() has where all of it is.
+//
+// eye: the colour of its iris; hook: how far the end of its bill comes down; deep: how much higher than broad that is; fan: how far its tail opens;
+// fringe: how much the edges of its feathers show; fingers: how far the ends of its wings are round, and the feathers there apart; bars: how plainly
+// it is barred; slim: how much less there is of it than its measures say; ring: the colour round its eye; brow: whether a brow comes down over that;
+// comb: the red one above it; web: what is between its toes; crest: long feathers behind its head
+const OF_BIRD = { body: 0, neck: 1, wings: 3, thighs: 17, feet: 19, skull: 22, shells: 23, lids: 26, shins: 28, tail: 30 }, PLUMED = 90,
+  HAND_LONG = .34,
+  BIRD_LOOKS = {
+    gull: { eye: [.09, .055, .03], hook: .3, deep: 1.25, fan: .36, fringe: .22, fingers: 0, bars: 0, web: true },
+    grouse: { eye: [.05, .03, .02], slim: .88, hook: .55, deep: 1.2, fan: .42, fringe: .5, fingers: .5, bars: .55, comb: true },
+    wader: { eye: [.3, .05, .03], ring: [.8, .25, .05], hook: 0, deep: 1.35, fan: .3, fringe: .1, fingers: 0, bars: 0 },
+    hawk: { eye: [.3, .15, .035], hook: 1, deep: 1.5, fan: .6, fringe: .3, fingers: 1, bars: .6, brow: true },
+    finch: { eye: [.03, .02, .015], slim: .86, hook: .12, deep: 1.15, fan: .34, fringe: .32, fingers: .3, bars: 0 },
+    crow: { eye: [.045, .032, .028], hook: .35, deep: 1.35, fan: .5, fringe: .55, fingers: .8, bars: 0 },
+    heron: { eye: [.42, .3, .05], hook: .04, deep: 1.1, fan: .34, fringe: .18, fingers: .7, bars: 0, crest: true }
+  };
+// how far its body is tipped up from level: as it stands, and forward when it has its head down; and how far below its breast its head is then
+const leanDown = K => (K.bow ? .3 : .75), birdTip = (K, dip, fold) => (K.stands - leanDown(K) * clamp(dip, 0, 1)) * fold,
+  downTo = K => .5 * K.long * Math.sin(leanDown(K)) - K.legs * .8;
+// Where all of it is. q: as layBird() has it (fold, beat, flap, dip, turn, ph; goes: whether it walks); at(x, y, z): a place so far to its right, up
+// and ahead of the middle of it; r, u, f: those three, and ahead, above: the same of the ground it stands on
+function poised(K, q, at, s, [r, u, f], ahead, above) {
+  const l = K.long, [, r1, r2] = K.r, { fold = 0, beat = 0, dip = 0, turn = 0, ph = 0 } = q, flap = (q.flap || 0) * (1 - fold),
+    out = (p, way, k) => off3(p, way, k * s, EVEN, 0, EVEN, 0), chest = at(0, 0, .5 * l), right = cross(ahead, above),
     base = out(
       out(chest, ahead, lerp(K.neck[0], K.neck[2] + Math.min(.1, K.legs * .7) * dip, fold)),
-      b.u,
-      lerp(K.neck[1], lerp(K.neck[3], -K.legs * .8, dip), fold)
+      above,
+      lerp(K.neck[1], lerp(K.neck[3], downTo(K), dip), fold)
     ),
-    face = norm(add(add(mul(ahead, Math.cos(look)), mul(r, Math.sin(look))), mul(b.u, -.9 * dip * fold)));
-  if (K.bow) {
-    const bow = out(out(chest, ahead, lerp(.05, .13 - .1 * dip, fold)), b.u, lerp(-.05, lerp(.13, -.02, dip), fold));
-    P(chest, K.r[0] * .7, bow, .03, C.pale); P(bow, .03, base, .026, C.pale);
-  } else if (!speck) P(chest, K.r[0] * .75, base, K.head * .92, C.hood || C.pale);
-  if (!plain || K.bow || b.tucked) P(base, K.head, out(base, face, K.head * .72), K.head * .72, C.hood || C.pale);
-  if (!bare) P(out(base, face, K.head * .84), K.bill[1] * 1.25, out(base, face, K.head * .84 + K.bill[0]), K.bill[1] * .6, C.beak);
-  if (far < 14 && !plain)
-    for (const j of [-1, 1]) {
-      const e = out(out(out(base, face, K.head * .52), r, j * K.head * .82), b.u, K.head * .2);
-      P(e, K.head * .17, e, K.head * .17, [.01, .01, .01]);
+    face = norm(off3(EVEN, ahead, Math.cos(turn), right, Math.sin(turn), above, -.9 * dip * fold)),
+    side = norm(cross(face, above)),
+    brow = cross(side, face),
+    bow = K.bow ? out(out(chest, ahead, lerp(.035, .1 - .07 * dip, fold)), above, lerp(-.022, lerp(.16, -.02, dip), fold)) : mix3(chest, base, .5),
+    rises = Math.max(Math.cos(beat), 0) * flap,
+    falls = Math.max(-Math.cos(beat), 0) * flap,
+    left = 1 - smooth(.7, .95, fold),
+    shut = smooth(.45, .8, fold),
+    J = { chest, rump: at(0, -.004, -.5 * l), bow, base, face, side, brow, shut, left, legs: [], wings: [] };
+  // its wings: down all of a piece, and up again with the ends drawn in and trailing; shut, their ends go back and the arms go in
+  J.wings = [-1, 1].map(j => {
+    const a = K.rest[0] + .8 * Math.sin(beat) * flap, h = K.rest[1] + K.rest[0] + .95 * Math.sin(beat - .9) * flap,
+      sw = K.sweep + .8 * rises + 2 * fold, way = mul(r, j), arm = norm(off3(EVEN, way, Math.cos(a), u, Math.sin(a), f, .22 - .1 * rises - fold)),
+      hand = norm(off3(EVEN, way, Math.cos(h) * Math.cos(sw), u, Math.sin(h) * Math.cos(sw), f, -Math.sin(sw))),
+      long = (1 - .12 * rises) * (1 - fold) * left, root = at(.3 * r1 * j, .42 * r1, .2 * l), wrist = out(root, arm, K.arm * long),
+      tip = out(wrist, hand, K.hand * HAND_LONG * left), over = off3(EVEN, norm(cross(arm, f)), j, f, .3 * Math.cos(beat) * flap, EVEN, 0),
+      back = (v, n) => norm(mul(cross(v, n), j)), Na = square(over, arm), Nh = square(over, hand), Ba = back(arm, Na), Bh = back(hand, Nh),
+      // (how far each of the five is turned from straight back towards the end of the wing, and how far the air bends it up as the wing comes down)
+      hangs = (o, turns, B, n, bends) => {
+        const Y = norm(off3(EVEN, B, Math.cos(turns), hand, Math.sin(turns), n, bends * falls)), Z = square(n, Y);
+        return [o, cross(Z, Y), Y, Z];
+      };
+    return {
+      root,
+      wrist,
+      arm,
+      hand,
+      Na,
+      Nh,
+      long,
+      fan: [
+        hangs(tip, 1.44, Bh, Nh, .4),
+        hangs(mix3(wrist, tip, .5), .84, Bh, Nh, .2),
+        hangs(wrist, .26, norm(add(Ba, Bh)), norm(add(Na, Nh)), 0),
+        hangs(mix3(root, wrist, .5), .02, Ba, Na, 0),
+        hangs(root, -.12, Ba, Na, 0)
+      ]
+    };
+  });
+  // its legs, that bend back at the heel; in the air the long ones trail behind it, and short ones are drawn up
+  const down = q.tucked ? 0 : smooth(.35, .65, fold), L = K.legs, trails = L > .12, apart = Math.min(.035, .55 * r1);
+  J.stands = trails && !q.tucked ? 1 : down;
+  J.legs = [-1, 1].map(j => {
+    const step = round(STRIDE, ph + (j < 0 ? .5 : 0)), k = q.goes ? 1 : 0, hip = at(.4 * r1 * j, -.55 * r1, -.02);
+    let foot = out(out(out(at(0, 0, 0), r, apart * j), ahead, step[0] * k * L + .01), above, step[1] * k * L - L - r1 * .6),
+      knee = joint(hip, foot, L * .5 * s, L * .56 * s, mul(ahead, -1)), from = hip;
+    if (down < 1) {
+      const h0 = at(.3 * r1 * j, -.5 * r2, -.3 * l), h1 = trails ? at(.015 * j, -.03, -.5 * l - .8 * L) : h0;
+      from = mix3(h0, hip, down); foot = mix3(h1, foot, down); knee = mix3(mix3(h0, h1, .45), knee, down);
     }
-  const tail = at(0, -.012, -.5 * l - K.tail[0]);
-  if (!bare) P(rump, K.tail[1] * .6, tail, K.tail[1] * (fold > .5 ? .6 : 1), C.tail || C.pale, 0, u);
-  const beat = b.beat || 0, flap = (b.flap || 0) * (1 - fold), up = Math.sin(beat) * flap, rises = Math.max(Math.cos(beat), 0) * flap;
+    // (its toes, that point back in the air, swing down and ahead as it comes to stand)
+    const a = Math.PI * (1 - down), way = off3(EVEN, ahead, Math.cos(a), above, -Math.sin(a), EVEN, 0);
+    return { hip: from, knee, foot, way, top: off3(EVEN, above, Math.cos(a), ahead, Math.sin(a), EVEN, 0) };
+  });
+  return J;
+}
+// and its bones by that: limb(bone, from, to, its right), frame(bone, where, its right, up and ahead); shut: how far its lids are down
+function eachBirdBone(K, look, q, J, at, [r, u, f], above, s, limb, frame, shut = 0) {
+  const T = OF_BIRD, [, r1] = K.r, open = look.fan * (1 - .8 * (q.fold || 0)), E = birdsEye(K, look);
+  frame(T.body, at(0, 0, 0), r, u, f); limb(T.neck, J.chest, J.bow, r); limb(T.neck + 1, J.bow, J.base, J.side);
+  frame(T.skull, J.base, J.side, J.brow, J.face);
+  [-1, 1].forEach((j, i) => {
+    const { root, wrist, arm, hand, Na, Nh, long, fan } = J.wings[i], b = T.wings + 7 * i, w = J.left, { hip, knee, foot, way, top } = J.legs[i];
+    frame(b, root, mul(cross(Na, arm), w), mul(arm, long), mul(Na, w));
+    frame(b + 1, wrist, mul(cross(Nh, hand), w), mul(hand, w), mul(Nh, w));
+    fan.forEach(([o, X, Y, Z], k) => frame(b + 2 + k, o, mul(X, w), mul(Y, w), mul(Z, w)));
+    frame(T.shells + i, at(.4 * r1 * j, .2 * r1, .3 * K.long), mul(r, J.shut), mul(u, J.shut), mul(f, J.shut));
+    const Y = norm(off3(EVEN, f, -Math.cos(open), r, j * Math.sin(open), u, .06)), Z = square(u, Y);
+    frame(T.tail + i, at(0, .1 * r1, -.44 * K.long), cross(Z, Y), Y, Z); limb(T.thighs + i, hip, knee, r);
+    limb(T.shins + i, knee, foot, r);
+    frame(T.feet + i, foot, mul(cross(way, top), J.stands), mul(way, J.stands), mul(top, J.stands));
+    const [X, U, W] = looksAlong([E.looks[0] * j, E.looks[1], E.looks[2]], 0).map(v => off3(EVEN, J.side, v[0], J.brow, v[1], J.face, v[2])),
+      a = 1.5 * shut;
+    frame(
+      T.lids + i,
+      off3(J.base, J.side, E.at[0] * j * s, J.brow, E.at[1] * s, J.face, E.at[2] * s),
+      X,
+      off3(EVEN, U, Math.cos(a), W, Math.sin(a), EVEN, 0),
+      off3(EVEN, U, -Math.sin(a), W, Math.cos(a), EVEN, 0)
+    );
+  });
+}
+// where its eye is in its head, by its side, its brow and its face; how large; and which way it looks
+const birdsEye = (K, look) => ({
+  at: (look.brow ? [.72, .16, .5] : [.74, .24, .4]).map(v => v * K.head),
+  r: K.head * (look.brow ? .24 : .22),
+  looks: look.brow ? [.8, 0, .6] : [.92, .05, .38]
+});
+// Grows the skin of one kind in one plumage, as growsHide() does that of a large one
+function* growsBird({ label, K, C, look }) {
+  const T = OF_BIRD, l = K.long, H = K.head, [r0, r1, r2] = K.r,
+    axes = [
+      [-1, 0, 0], [0, 1, 0], [0, 0, 1]
+    ],
+    [right, up, ahead] = axes,
+    at = (x, y, z) => [-x, y, z],
+    bones = Array(OF_BEAST.bones),
+    limb = (b, a, c, r) => {
+      const v = sub(c, a), long = Math.max(len(v), 1e-4), Y = mul(v, 1 / long), X = square(r, Y);
+      bones[b] = { o: a, X, Y, Z: cross(Y, X), long };
+    },
+    frame = (b, o, X, Y, Z) => {
+      bones[b] = { o, X, Y, Z, long: 1 };
+    };
+  // (it is made with its wings open, its neck half up, or up if that is long, and standing: each part as it is easiest to make)
+  const pose = fold => poised(K, { fold }, at, 1, axes, ahead, up),
+    J = { ...pose(K.bow ? 1 : .5), shut: 1, left: 1, stands: 1, wings: pose(0).wings, legs: pose(1).legs };
+  eachBirdBone(K, look, { fold: 0 }, J, at, axes, up, 1, limb, frame);
+  // ---- its flesh
+  const all = [], cuts = [], put = (bone, a, ra, c, rc, soft = .3 * r1, wide = 1) => all.push([bone, a, ra, c, rc, soft, wide]),
+    h = (x, y, z) => off3(J.base, J.side, x * H, J.brow, y * H, J.face, z * H), E = birdsEye(K, look), R = K.bill[1];
+  const slim = look.slim || 1, breast = at(0, -.03 * r0, .5 * l - .55 * r0);
+  put(0, breast, r0 * slim, at(0, 0, 0), r1 * .97 * slim);
+  put(0, at(0, -.17 * r1, .02 * l), r1 * .93 * slim, J.rump, r2);
+  put(0, at(0, .17 * r1, .16 * l), r0 * slim, at(0, .01, -.48 * l), r2 * 1.1);
+  put(0, J.rump, r2 * .95, at(0, .002, -.5 * l - .25 * K.tail[0]), r2 * .42);
+  for (const j of [-1, 1]) put(0, at(.42 * r1 * j, -.48 * r1, -.01), .42 * r1, at(.4 * r1 * j, -.82 * r1, -.03), .2 * r1);
+  put(T.neck, mix3(breast, J.chest, .6), K.bow ? .036 : r0 * .72, J.bow, K.bow ? .025 : lerp(r0 * .72, H * .86, .6));
+  put(T.neck + 1, J.bow, K.bow ? .024 : lerp(r0 * .72, H * .86, .6), h(0, -.05, -.1), H * (K.bow ? .62 : .86));
+  put(T.skull, h(0, .04, -.02), H * .97, h(0, -.02, .5), H * .68, .3 * H, look.brow ? 1.08 : 1);
+  put(T.skull, h(0, -.12, .3), H * .6, h(0, -.12, .74), Math.max(R * 1.05, H * .26), .3 * H);
+  if (look.brow) for (const j of [-1, 1]) put(T.skull, h(.5 * j, .5, .1), H * .2, h(.42 * j, .4, .72), H * .12, .16 * H);
   for (const j of [-1, 1]) {
-    if (fold > .5) {
-      if (far > 190 * l * s || b.tucked) continue;
-      const w0 = at(K.r[0] * .74 * j, .3 * K.r[1], .36 * l), w1 = at(K.r[1] * .74 * j, .28 * K.r[1], -.22 * l),
-        w2 = at(K.tail[1] * .24 * j, .01, -.5 * l - K.tail[0] * .9), n = norm(add(mul(r, j), mul(u, .62)));
-      if (!plain) {
-        P(w0, K.r[1] * .66, w1, K.r[1] * .78, C.wing, 0, n); P(w1, K.r[1] * .66, w2, .012, C.tip, 0, n);
+    const [x, y, z] = E.at, w = looksAlong([E.looks[0] * j, E.looks[1], E.looks[2]], 0)[2];
+    cuts.push([
+      off3(off3(J.base, J.side, x * j, J.brow, y, J.face, z), J.side, w[0] * E.r * .35, J.brow, w[1] * E.r * .35, J.face, w[2] * E.r * .35),
+      E.r * 1.08,
+      .1 * H
+    ]);
+  }
+  // ---- and its colours: its back, its belly, its head; and what each kind has of its own
+  const hood = C.hood || C.pale, tail = C.tail || C.pale, bar = C.bar || C.wing, r = mulberry(hashStr(label + ' bird')),
+    any = (a, b) => a + (b - a) * r(), kind = K.name, dark = [.03, .022, .018], neckWay = norm(sub(J.base, J.chest)),
+    past = p => dot(sub(p, J.base), neckWay);
+  const dye = (p, n, b) => {
+    const c = { hue: [0, 0, 0], own: 0, sock: 0, blaze: 1 },
+      dab = (col, k) => {
+        c.hue = mix3(c.hue, col, clamp(k, 0, 1));
+      },
+      z = p[2] / l,
+      head = b === T.skull || b === T.neck + 1 ? 1 : K.bow ? 0 : b === T.neck ? .7 : smooth(.42, .56, z);
+    dab(C.pale, 1); dab(C.coat, smooth(-.05, .4, n[1]) * smooth(-.62, -.5, z)); dab(tail, smooth(-.5, -.62, z));
+    dab(hood, head);
+    if (kind === 'wader') {
+      dab(hood, smooth(.12, .3, z + .25 * n[1])); dab(C.pale, smooth(-.2, -.4, z) * smooth(.75, .4, n[1]));
+    }
+    if (kind === 'gull') dab(C.pale, smooth(.36, .46, z));
+    if (kind === 'crow') dab([.045, .05, .072], .85 * smooth(-.1, .9, n[1]));
+    if (kind === 'heron' && b !== 0) dab(C.tip, .7 * smooth(.6, .85, n[2]) * (Math.sin(p[1] * 190) > .1 ? 1 : 0)); // (streaks down the front of its neck)
+    if (b === T.skull) {
+      const v = sub(p, J.base), x = Math.abs(dot(v, J.side)) / H, y = dot(v, J.brow) / H, d = dot(v, J.face) / H,
+        e = Math.hypot(x - E.at[0] / H, y - E.at[1] / H, d - E.at[2] / H) / (E.r / H);
+      if (kind === 'hawk') {
+        dab(mul(C.coat, .85), .9 * smooth(.0, .3, y + .25 * Math.max(-d, 0)));
+        dab(mul(C.tip, 1.4), .8 * smooth(.2, .08, Math.abs(d - .42 + .3 * (y + .3))) * smooth(0, -.15, y) * smooth(.3, .5, x));
       }
-      // (its legs bend back at the heel)
-      if (bare && !K.bow && K.legs < .13) continue;
-      const step = round(STRIDE, (b.ph || 0) + (j < 0 ? .5 : 0)), k = b.v > .05 ? 1 : 0, L = K.legs,
-        foot = out(out(out(o, r, .035 * j), b.f, step[0] * k * L + .01), b.u, step[1] * k * L - L - K.r[1] * .6),
-        hip = at(.03 * j, -K.r[1] * .6, -.02), knee = plain ? null : joint(hip, foot, L * .5 * s, L * .56 * s, mul(b.f, -1));
-      if (plain) {
-        P(hip, shin * 1.4, foot, shin, C.leg);
-        continue;
+      if (kind === 'heron') dab(C.tip, smooth(.16, .06, Math.abs(y - .34 - .16 * -d)) * smooth(.75, .3, d) * smooth(.2, .5, x));
+      if (kind === 'finch') dab(C.pale, .6 * smooth(.14, .05, Math.abs(y - .55 + .1 * d)) * smooth(.3, .6, x));
+      if (kind === 'finch') dab(mul(C.tip, 1.1), .7 * smooth(.75, .95, y));
+      if (look.comb) dab([.62, .05, .03], .95 * smooth(.2, .1, Math.abs(y - .62)) * smooth(.42, .3, Math.abs(d - .34)) * smooth(.35, .55, x));
+      if (look.ring) dab(look.ring, smooth(1.5, 1.25, e));
+      if (look.brow) dab(dark, .6 * smooth(1.5, 1.15, e));
+      dab(mix3(dark, hood, .3), .7 * smooth(1.22, 1.08, e));
+    }
+    if (look.bars && b === 0)
+      dab(
+        mul(C.tip, 1.1),
+        look.bars * .55 * smooth(.3, .7, Math.sin((p[2] * 9) / r1 + 3 * Math.sin(p[0] * 50)) * .5 + .5) * smooth(.95, .2, n[1])
+      );
+    return c;
+  };
+  // (its head does not give, however it turns its neck)
+  const firm = p => [T.skull, smooth(-1, -.15, past(p) / H)];
+  const S = fleshed(all, cuts),
+    { knots, tri, plain, skinned, sheet, knot, patch, trail, loft, quill } = weaves(
+      S,
+      bones,
+      b => (b === 0 ? .5 * r1 : b < 3 ? .32 * r1 : .3 * H),
+      dye,
+      { firm, blaze: 1 }
+    ),
+    lots = {},
+    m0 = clamp(r1 * .19, .0055, .016),
+    m1 = clamp(H * .19, .0042, .011);
+  {
+    const at_ = [], net = [], lo = [-1.5 * r1, -1.7 * r1, -.62 * l - .4 * K.tail[0]],
+      hi = [1.5 * r1, Math.max(1.5 * r1, J.base[1] + 1.5 * H), Math.max(.5 * l + 1.4 * r0, J.base[2] + 1.6 * H)];
+    yield* netOver(S, lo, hi, m0, q => past(q) < .1 * H, at_, net);
+    yield* netOver(S, sub(J.base, Array(3).fill(1.5 * H)), add(J.base, Array(3).fill(1.6 * H)), m1, q => past(q) > .1 * H - 1.6 * m0, at_, net);
+    yield* skinned(at_, net, 2.4 * r1);
+  }
+  // ---- its eyes, and its bill in two halves
+  const skull = [[T.skull, 1]], beak = C.beak, L = K.bill[0], shape = t => (1 - t) ** (look.hook > .5 ? .55 : .8);
+  [0, 1].forEach(i => {
+    const A = bones[T.lids + i];
+    patch(
+      A,
+      E.r,
+      1.5,
+      -1.5,
+      8,
+      () => 1,
+      T.skull,
+      () => ({ ...plain(look.eye), blaze: 0 }),
+      1
+    );
+    const lid = k => {
+      const edge = smooth(.5, .2, k);
+      return { hue: mix3(mix3(hood, dark, .25), dark, edge), own: 0, sock: 0, blaze: 1, shade: .95 };
+    };
+    patch(
+      A,
+      E.r,
+      3,
+      a => .82 - .1 * a * a,
+      7,
+      k => 1.12 - .04 * k,
+      T.lids + i,
+      k => lid(1.6 * (1 - k)),
+      0
+    );
+    patch(
+      A,
+      E.r,
+      -1.8,
+      a => -.8 + .1 * a * a,
+      2,
+      k => 1.09 - .02 * k,
+      T.skull,
+      k => lid(1 - k),
+      0
+    );
+  });
+  for (const lower of [0, 1])
+    loft(
+      Array.from({ length: 9 }, (_, i) => {
+        const t = i / 8, k = Math.max(shape(t), .05), drop = look.hook * R * (lower ? .5 : 2.1) * smooth(.45, 1, t) ** 1.6,
+          long = lower ? .92 - .16 * look.hook : 1, y = lower ? -.5 * R * look.deep * k : .22 * R * look.deep * k - drop,
+          high = R * look.deep * k * (lower ? .36 : .8);
+        let hue = mix3(beak, mul(beak, .55), smooth(.75, 1, t));
+        if (kind === 'gull' && lower) hue = mix3(hue, [.6, .04, .02], smooth(.16, .06, Math.abs(t - .66)));
+        if (kind === 'hawk') hue = mix3(C.leg, beak, smooth(.4, .52, t));
+        if (kind === 'heron' || kind === 'wader') hue = mix3(beak, mul(beak, .8), t);
+        return [
+          off3(h(0, -.1, .62), J.face, t * (L + .26 * H) * long, J.brow, y, EVEN, 0),
+          J.side,
+          J.brow,
+          R * (lower ? 1.06 : 1.18) * k,
+          high,
+          skull,
+          hue
+        ];
+      }),
+      8
+    );
+  yield;
+  // (what is in its mesh, in this order: its wings when they are open, itself, and its wings when they are shut)
+  const parts = [], part = () => parts.push(tri.length);
+  part();
+  const barred = k => look.bars * (.5 + .5 * Math.cos(26.18 * (k - .24))) * smooth(.1, .2, k), edge = kind === 'crow' ? [.07, .078, .105] : C.pale,
+    flash = { wader: 1, finch: .8, hawk: .55 }[kind] || 0;
+  // ---- its wings, open: feathers in their rows, each hung between two of the five places
+  const outer = C.tip,
+    places = [
+      [0, 4], [.28, 3], [.55, 2], [.78, 1], [1, 0]
+    ],
+    line = [0, .12, .38, .62, .8, .92, 1],
+    fine = [0, .1, .24, .36, .48, .6, .72, .84, .93, 1];
+  for (const i of [0, 1]) {
+    const W = T.wings + 7 * i, chord = t => (t < .55 ? lerp(K.chord[0], K.chord[1], t / .55) : lerp(K.chord[1], K.chord[1] * .7, (t - .55) / .45));
+    const hung = t => {
+      let k = 0;
+      while (k < 3 && t > places[k + 1][0]) k++;
+      const [t0, a] = places[k], [t1, b] = places[k + 1], x = clamp((t - t0) / (t1 - t0), 0, 1), A = bones[W + 2 + a], B = bones[W + 2 + b],
+        Y = norm(mix3(A.Y, B.Y, x)), Z = square(mix3(A.Z, B.Z, x), Y);
+      return {
+        o: mix3(A.o, B.o, x),
+        Y,
+        Z,
+        X: cross(Z, Y),
+        holds: [
+          [W + 2 + a, 1 - x],
+          [W + 2 + b, x]
+        ]
+      };
+    };
+    const feather = (t, from, long, w, high, hue, how = {}, steps = line) => {
+      const { o, Y, Z, X, holds } = hung(t), n = high < 0 ? mul(Z, -1) : Z,
+        path = steps.map(k => [off3(o, Y, from + long * k, n, Math.abs(high) - .05 * long * k * k * Math.sign(high || 1), EVEN, 0), n, X]);
+      path.steps = steps; quill(path, w, holds, hue, how);
+    };
+    const below = (t, dark_) => (k, c) => {
+      let q = mix3(mix3(C.pale, C.wing, .35), outer, dark_ * smooth(.62, .8, k));
+      return mul(mix3(q, mul(outer, 1.4), .7 * barred(k)), .6);
+    };
+    // those of the arm, and those of the hand, the longest
+    for (let n = 0; n < 10; n++) {
+      const t = lerp(.05, .53, n / 9), long = 1.72 * chord(t),
+        hue = (k, c) => {
+          let q = mix3(C.wing, kind === 'heron' || kind === 'wader' ? outer : mul(C.wing, .8), .8);
+          if (kind === 'wader') q = mix3(bar, q, smooth(.82, .88, k));
+          return mix3(mix3(q, outer, .8 * barred(k)), edge, look.fringe * smooth(.9, 1, k) + .3 * look.fringe * Math.abs(c));
+        };
+      feather(t, -.1 * chord(t), long, (2.2 * .48 * K.arm) / 9 / .55, .0004 * n, hue, { tip: .2, under: below(t, .3) }, look.bars ? fine : line);
+      if (n === 4 || n === 9) yield;
+    }
+    for (let n = 0; n < 10; n++) {
+      const v = n / 9, t = lerp(.57, 1, v), round_ = look.fingers, reach = K.hand * lerp(.8, .92, round_),
+        long = lerp(
+          lerp(1.75 * chord(.55), reach, v ** 1.15),
+          lerp(1.75 * chord(.55), reach, Math.sin(clamp(v / .74, 0, 1) * 1.5708)) * (v > .74 ? 1 - .75 * (v - .74) : 1),
+          round_
+        );
+      const from = lerp(.92, .3, v),
+        hue = (k, c) => {
+          let q = mix3(mix3(C.wing, mul(C.wing, .75), v), outer, kind === 'crow' || kind === 'heron' ? 1 : smooth(from - .12, from + .1, k));
+          q = mix3(q, bar, flash * smooth(.62, .5, k) * smooth(.95, .5, v) * smooth(.06, .16, k));
+          q = mix3(q, outer, .7 * barred(k));
+          if (kind === 'gull') q = mix3(q, C.pale, smooth(.95, .985, k) * (v > .3 ? 1 : .4));
+          return mix3(q, edge, .3 * look.fringe * Math.abs(c));
+        };
+      feather(
+        t,
+        -.004,
+        long,
+        lerp(.5, .44, v) * K.chord[1] * 1.05,
+        .0004 * (10 - n),
+        hue,
+        { tip: lerp(.34, .5, v * (1 - round_)), narrows: .42 * round_ * smooth(.35, .75, v), under: below(t, 1) },
+        look.bars ? fine : line
+      );
+      if (n === 4 || n === 9) yield;
+    }
+    // what covers their roots: three rows above, and one below
+    for (const [n, long, w, high] of [
+      [17, 1.02, 2.1, .0042], [15, .66, 2.2, .0066], [13, .4, 2.3, .0084]
+    ])
+      for (let m = 0; m < n; m++) {
+        const t = lerp(.03, .97, m / (n - 1)), k = any(.92, 1.08), c0 = mul(mix3(C.wing, C.coat, long < .5 ? .7 : .25), k);
+        feather(
+          t,
+          -.16 * chord(t),
+          long * chord(t),
+          (w * (K.arm + K.hand * HAND_LONG)) / n,
+          high * (r1 / .07) ** .5,
+          (q, c) =>
+            mix3(
+              mix3(mul(c0, .82), c0, smooth(0, .5, q)),
+              long > 1 && kind === 'finch' ? bar : edge,
+              look.fringe * smooth(.82, 1, q) + .25 * look.fringe * Math.abs(c) * q
+            ),
+          { tip: .4 },
+          [0, .3, .65, .88, 1]
+        );
       }
-      P(hip, shin * 1.8, knee, shin, C.leg); P(knee, shin, foot, shin, C.leg);
-      if (far < 16) P(foot, shin, out(foot, b.f, Math.min(.035, K.legs * .3)), shin * .8, C.leg);
-      continue;
+    for (let m = 0; m < 12; m++) {
+      const t = lerp(.03, .97, m / 11);
+      feather(
+        t,
+        -.2 * chord(t),
+        1.05 * chord(t),
+        (2.3 * (K.arm + K.hand * HAND_LONG)) / 12,
+        -.004,
+        (q, c) => mul(mix3(C.pale, C.wing, .18 * Math.abs(c)), lerp(.6, .74, q)),
+        { tip: .4, through: true },
+        [0, .3, .65, .88, 1]
+      );
     }
-    // the wings: down all of a piece, and up again with the ends drawn in and trailing
-    const open = 1 - fold, a = K.rest[0] + .8 * up, h = K.rest[1] + K.rest[0] + .95 * Math.sin(beat - .9) * flap,
-      sw = K.sweep + .8 * rises + 2 * fold;
-    const side = mul(r, j), arm = norm(add(add(mul(side, Math.cos(a)), mul(u, Math.sin(a))), mul(f, .22 - .1 * rises - fold))),
-      hand = norm(add(mul(add(mul(side, Math.cos(h)), mul(u, Math.sin(h))), Math.cos(sw)), mul(f, -Math.sin(sw))));
-    const root = at(.03 * j, K.r[1] * .45, .2 * l), wrist = out(root, arm, K.arm * (1 - .12 * rises) * open), mid = out(wrist, hand, K.hand * .55),
-      end = out(wrist, hand, K.hand), n = v => norm(add(mul(cross(v, f), j), mul(f, .3 * Math.cos(beat) * flap)));
-    if (speck) {
-      P(root, K.chord[0], end, K.chord[2] * 2, C.wing, 0, n(norm(add(arm, hand))));
-      continue;
+    yield;
+    // and the edge it meets the air with
+    const rim = (b, t, u, w) => {
+        const A = bones[W + b], B = bones[W + (b ? 1 : 0)], c = chord(t);
+        return [off3(A.o, A.Y, u, A.Z, .0015, EVEN, 0), B.X, B.Z, .24 * c * w, .1 * c * w, b ? [[W + 1, 1]] : [[W, 1]], mix3(C.wing, C.coat, .5)];
+      },
+      long = K.hand * HAND_LONG;
+    const from = knots.length;
+    loft(
+      [
+        rim(0, 0, -.02 * K.arm, 1),
+        rim(0, .15, .3 * K.arm, .95),
+        rim(0, .35, .65 * K.arm, .85),
+        rim(0, .5, .96 * K.arm, .8),
+        rim(1, .6, .12 * long, .75),
+        rim(1, .8, .6 * long, .6),
+        rim(1, .95, 1.06 * long, .3),
+        rim(1, 1, 1.12 * long, .02)
+      ],
+      8
+    );
+    for (const q of knots.slice(from))
+      if (dot(q.n, bones[W].Z) < -.05) {
+        q.n = mul(q.n, -1); q.dye = plain(mul(C.pale, .62));
+      }
+  }
+  part();
+  yield;
+  // ---- and shut: a shell along its side, on it the covers in their rows, and under those the long ones, that reach over its tail
+  const on = (z, a, j) => {
+    const c = [0, .05 * r1, z], d = [-j * Math.cos(a), Math.sin(a), 0];
+    let t = 1.8 * r1;
+    for (let i = 0; i < 9; i++) t -= fleshFar(S, ...off3(c, d, t, EVEN, 0, EVEN, 0));
+    return [c, d, Math.max(t, .2 * r1)];
+  };
+  for (const [i, j] of [-1, 1].entries()) {
+    const holds = [[T.shells + i, 1]],
+      place = (v, m) => {
+        const z = lerp(.44, -.5, v) * l, top = lerp(.75, 1.32, smooth(0, .3, v)),
+          low = lerp(.35, -.32, Math.sin(Math.PI * clamp(.12 + .8 * v, 0, 1)) ** .8) + .55 * smooth(.6, 1, v),
+          [c, d, t] = on(z, lerp(top, low, m), j),
+          thick = .2 * r1 * Math.sin(Math.PI * clamp(m, .02, .98)) ** .5 * smooth(-.02, .22, v) * lerp(1, .5, smooth(.6, 1, v));
+        return off3(c, d, t + .001 + thick, EVEN, 0, EVEN, 0);
+      };
+    const face_ = (v, m) =>
+        norm(mul(cross(sub(place(v, m + .06), place(v, m - .06)), sub(place(Math.min(v + .05, 1), m), place(Math.max(v - .05, 0), m))), j)),
+      base_ = (v, m) => mul(mix3(mix3(C.coat, C.wing, smooth(.1, .5, m)), mul(C.wing, .8), smooth(.5, 1, v)), any(.94, 1.04));
+    sheet(
+      Array.from({ length: 11 }, (_, a) =>
+        Array.from({ length: 8 }, (_, c) => {
+          const v = a / 10, m = c / 7, n = face_(v, m);
+          return knot(place(v, m), dot(n, [-j, .4, 0]) < 0 ? mul(n, -1) : n, holds, plain(base_(v, m)), null, 0);
+        })
+      )
+    );
+    yield;
+    // (one that lies on it, from v and m so far back; past the end of its body straight on)
+    const lays = (v, m, dv, dm, w, high, hue, how) => {
+      const steps = [0, .16, .4, .65, .85, 1],
+        path = steps.map(k => {
+          const a = v + dv * k, m1_ = m + dm * k,
+            p = a <= 1 ? place(a, m1_) : off3(place(1, m1_), ahead, -(a - 1) * l, up, .16 * r1 * (a - 1), right, -j * .5 * r1 * Math.min(a - 1, .6)),
+            n0 = face_(Math.min(a, 1), m1_), n = dot(n0, [-j, .4, 0]) < 0 ? mul(n0, -1) : n0;
+          return [add(p, mul(n, high * (1 + .6 * k))), n, null];
+        });
+      path.forEach((q, k) => {
+        const T_ = norm(sub(path[Math.min(k + 1, 5)][0], path[Math.max(k - 1, 0)][0]));
+        q[2] = norm(cross(T_, q[1]));
+      });
+      path.steps = steps; quill(path, w, holds, hue, how);
+    };
+    const span = K.tail[0] / l, wide = r1 * .5;
+    for (let n = 0; n < 6; n++)
+      lays(
+        .62,
+        lerp(.74, .5, n / 5),
+        .4 + span * lerp(.35, .95, n / 5),
+        -.12,
+        wide * .62,
+        .0012 + .0006 * n,
+        (k, c) => mix3(kind === 'gull' && k > .95 ? C.pale : outer, edge, .35 * look.fringe * Math.abs(c)),
+        { tip: .24, under: () => outer }
+      );
+    yield;
+    for (let n = 0; n < 5; n++)
+      lays(
+        .46,
+        lerp(.86, .55, n / 4),
+        lerp(.42, .54, n / 4),
+        -.06,
+        wide * .8,
+        .0036 + .0008 * n,
+        (k, c) =>
+          mix3(
+            kind === 'wader' ? mix3(bar, C.wing, smooth(.3, .5, k)) : mix3(mul(C.wing, .84), outer, barred(k)),
+            edge,
+            look.fringe * (.3 * Math.abs(c) + smooth(.9, 1, k))
+          ),
+        { tip: .3 }
+      );
+    yield;
+    for (let n = 0; n < 4; n++)
+      lays(
+        lerp(.42, .5, n / 3),
+        lerp(.42, .1, n / 3),
+        lerp(.62, .5, n / 3),
+        .03,
+        wide * .95,
+        .0068 + .0009 * n,
+        (k, c) => mix3(mix3(mix3(C.wing, C.coat, .5), outer, barred(k)), edge, look.fringe * (.45 * Math.abs(c) + smooth(.88, 1, k))),
+        { tip: .34 }
+      );
+    yield;
+    for (const [v, many, dv, high] of [
+      [.3, 6, .27, .0078], [.17, 6, .24, .0088], [.05, 5, .22, .0094]
+    ])
+      for (let n = 0; n < many; n++) {
+        const m = lerp(.1, .92, n / (many - 1)), tint = base_(v, m);
+        lays(
+          v,
+          m,
+          dv,
+          -.02,
+          wide * .8,
+          high * (r1 / .07) ** .5,
+          (k, c) =>
+            mix3(
+              mix3(mul(tint, .8), tint, smooth(0, .4, k)),
+              kind === 'finch' && v > .25 ? bar : edge,
+              look.fringe * (.3 * Math.abs(c) + smooth(.84, 1, k))
+            ),
+          { tip: .42 }
+        );
+        if (n === many - 1) yield;
+      }
+  }
+  part();
+  yield;
+  // ---- its tail, a fan between its two outermost
+  for (let n = 0; n < 11; n++) {
+    const c = (n - 5) / 5, [A, B] = [bones[T.tail], bones[T.tail + 1]], x = (c + 1) / 2, Y = norm(mix3(A.Y, B.Y, x)),
+      Z = square(mix3(A.Z, B.Z, x), Y),
+      long = (K.tail[0] + .1 * l) * (kind === 'finch' ? .88 + .12 * Math.abs(c) : 1 - (kind === 'crow' ? .2 : .07) * c * c),
+      o = off3(A.o, right, .55 * r2 * c, Z, .0014 * (5 - Math.abs(n - 5)), EVEN, 0);
+    const path = line.map(k => [off3(o, Y, long * k, Z, -.03 * long * k * k, EVEN, 0), Z, cross(Z, Y)]);
+    path.steps = line;
+    const hue = (k, e) => {
+      let q = tail;
+      if (kind === 'wader') q = mix3(q, C.tip, smooth(.68, .76, k));
+      if (kind === 'hawk') q = mix3(mix3(q, C.tip, .85 * smooth(.055, .03, Math.abs(k - .86))), C.pale, smooth(.94, .98, k));
+      if (kind === 'grouse') q = mix3(q, C.tip, smooth(.6, .72, k) * smooth(.98, .93, k));
+      if (kind === 'finch' || kind === 'crow') q = mul(q, lerp(1, .8, Math.abs(e)));
+      return mul(q, any(.97, 1.02));
+    };
+    quill(
+      path,
+      .46 * K.tail[1],
+      [
+        [T.tail, 1 - x],
+        [T.tail + 1, x]
+      ],
+      hue,
+      { tip: .16, under: (k, e) => mul(mix3(hue(k, e), C.pale, .3), .9) }
+    );
+  }
+  // ---- its legs and its toes
+  const shin = Math.min(.0078, K.legs * .095), leg = C.leg, claw = mix3(leg, dark, .75), toe = Math.min(.05, K.legs * .46);
+  [0, 1].forEach(i => {
+    const { hip, knee, foot } = J.legs[i], A = bones[T.thighs + i], B = bones[T.shins + i], F = bones[T.feet + i],
+      top = Math.min(.3 * r1, .5 * len(sub(knee, hip)) + shin), feathers = mix3(C.pale, C.coat, .25);
+    loft(
+      [0, .3, .6, .85, 1].map(k => [
+        mix3(hip, knee, k),
+        A.X,
+        A.Z,
+        lerp(top, shin * 1.1, k ** .5),
+        lerp(top, shin * 1.1, k ** .5),
+        [[T.thighs + i, 1]],
+        k > .9 ? leg : feathers
+      ]),
+      7
+    );
+    loft(
+      [0, .06, .3, .7, .94, 1].map((k, n) => [
+        mix3(knee, foot, k),
+        B.X,
+        B.Z,
+        shin * [1.35, 1.2, .9, .85, 1.15, 1.25][n],
+        shin * [1.35, 1.25, 1, .95, 1.15, 1.2][n],
+        [[T.shins + i, 1]],
+        mul(leg, [1, .92, 1, 1, .95, .9][n])
+      ]),
+      6
+    );
+    const ends = [-.5, 0, .5, 3.14].map((a, n) => {
+      const long = toe * [.86, 1, .86, .5][n], way = off3(EVEN, F.Y, Math.cos(a), F.X, Math.sin(a), EVEN, 0), side = cross(way, F.Z);
+      loft(
+        [0, .5, .86, 1.08].map((k, m) => [
+          off3(F.o, way, long * k, F.Z, shin * [1, .75, .6, .1][m], EVEN, 0),
+          side,
+          F.Z,
+          shin * [.95, .8, .62, .12][m],
+          shin * [.9, .7, .55, .12][m],
+          [[T.feet + i, 1]],
+          m > 2 ? claw : leg
+        ]),
+        6
+      );
+      return off3(F.o, way, long * .9, F.Z, shin * .5, EVEN, 0);
+    });
+    if (look.web)
+      for (const [a, c] of [
+        [0, 1], [1, 2]
+      ])
+        sheet(
+          [
+            [F.o, F.o, F.o],
+            [mix3(ends[a], F.o, .4), mix3(mix3(ends[a], ends[c], .5), F.o, .45), mix3(ends[c], F.o, .4)],
+            [ends[a], mix3(mix3(ends[a], ends[c], .5), F.o, .12), ends[c]]
+          ].map(row => row.map(p => knot(add(p, mul(F.Z, .003)), F.Z, [[T.feet + i, 1]], plain(mul(leg, .85)))))
+        );
+  });
+  // ---- three long ones that hang from a heron's head; and the small feathers on its breast and its back, of the colour of what they lie on
+  if (look.crest)
+    for (const x of [-.3, 0, .3]) {
+      const way = [0, .3, .65, 1].map(k => [
+        off3(h(x, .72, -.55), J.face, -(1.6 + .5 * (1 - Math.abs(x))) * H * k * 1.6, J.brow, -.5 * H * k * k, J.side, x * H * k * .6),
+        J.brow,
+        J.side
+      ]);
+      quill(way, .22 * H, skull, () => mul(C.tip, .8), { tip: .9, under: () => mul(C.tip, .7) });
     }
-    P(root, K.chord[0], wrist, K.chord[1], C.wing, 0, n(arm));
-    if (plain) P(wrist, K.chord[1], end, K.chord[2], C.tip, 0, n(hand));
-    else {
-      P(wrist, K.chord[1], mid, K.chord[1] * .7, C.bar || C.wing, 0, n(hand));
-      P(mid, K.chord[1] * .7, end, K.chord[2], C.tip, 0, n(hand));
-    }
-    if (K.legs > .12 && (!plain || K.bow)) {
-      const h0 = at(.02 * j, -K.r[2] * .6, -.42 * l), h1 = at(.015 * j, -.03, -.5 * l - K.legs * .8);
-      P(h0, shin * 1.2, h1, shin, C.leg);
+  part();
+  for (let n = 0; n < 220; n++) {
+    const a = any(-1.6, 1.6), z = any(-.42, .5) * l, side = r() < .5 ? -1 : 1, [c, d, t] = on(z, a, side), p = off3(c, d, t, EVEN, 0, EVEN, 0),
+      bone = z > .46 * l ? T.neck : 0, k = any(.94, 1.05);
+    if (past(p) > -.4 * r0) continue;
+    const { path, out: ns, holds } = trail(p, [0, a > 0 ? .15 : -.2, -1], any(.32, .46) * r1, { lift: .0008, falls: 0, rows: 4, root: .0012 }),
+      way = path.map((p, i) => [p, ns[i], norm(cross(norm(sub(path[Math.min(i + 1, 3)], path[Math.max(i - 1, 0)])), ns[i]))]),
+      [root, tip] = [0, 3].map(i => dye(path[i], ns[i], bone).hue);
+    const streak = (kind === 'hawk' && a < .4 && r() < .4) || (kind === 'finch' && a < .2 && r() < .35);
+    quill(
+      way,
+      any(.22, .32) * r1,
+      holds[0],
+      (t, e) => {
+        const q = mix3(root, tip, t);
+        return streak ? mix3(q, C.tip, e ? .15 : .75) : mix3(mul(q, k * lerp(.93, 1, t)), edge, .4 * look.fringe * smooth(.7, 1, t));
+      },
+      { tip: .5, soft: .3 }
+    );
+    if (!(n & 15)) yield;
+  }
+  const [a, c, d, e] = parts, wings = c - a, shut = d - c, rest = a + e - d;
+  lots.skin = [0, e]; lots.open = [0, wings + rest]; lots.shut = [wings, rest + shut]; lots.hair = [0, 0];
+  lots.extra = [e, tri.length - e];
+  const thick = Array(OF_BEAST.bones).fill(.4 * r1);
+  thick[T.skull] = .8 * H;
+  return {
+    B: { label },
+    bones,
+    knots,
+    tri: [...tri.slice(a, c), ...tri.slice(0, a), ...tri.slice(d, e), ...tri.slice(c, d), ...tri.slice(e)],
+    lots,
+    thick,
+    pupil: 2,
+    mid: [0, 0, 0],
+    wide: K.arm + K.hand + .1
+  };
+}
+// what one wears, as the skins are kept by it; and whether that has been grown. What has not is, from now on, a little every frame (growsOn())
+const plumages = new WeakMap();
+function plumage(K, C) {
+  if (!plumages.has(C))
+    plumages.set(C, {
+      label: `${K.name} ${Object.values(C)
+        .map(v => v && v.map(q => q.toFixed(3)))
+        .join()}`,
+      K,
+      C,
+      look: BIRD_LOOKS[K.name],
+      grows: growsBird
+    });
+  const B = plumages.get(C);
+  if (!pelts.skins[B.label] && !pelts.owed.some(O => O.label === B.label)) pelts.owed.push(B);
+  return B;
+}
+function growsOn() {
+  const P = pelts, t0 = performance.now();
+  while (P.owed.length && performance.now() - t0 < 1.5) {
+    P.work = P.work || skins(P.owed[0]);
+    if (P.work.next().done) { P.owed.shift(); P.work = null; }
+  }
+}
+// One bird, in the air or on its legs. p: where the middle of it is; f, u: which way it goes and its own up; fold: whether its wings are spread, 0,
+// or shut, 1; beat, flap: how far through a beat they are and how hard it beats; ph: how far it has walked, in paces; dip: how far its head is down;
+// turn: and to one side; tucked: whether it sits on its legs; wears: what it has on in truth, where c is what it hides in
+function layBird(b, far) {
+  const K = b.K, C = b.c, s = b.size, l = K.long, fold = b.fold || 0, tip = birdTip(K, b.dip || 0, fold),
+    q = { fold, beat: b.beat, flap: b.flap, dip: b.dip, turn: b.turn, ph: b.ph, goes: b.v > .05, tucked: b.tucked }, r = cross(b.f, b.u),
+    f = tip ? off3(EVEN, b.f, Math.cos(tip), b.u, Math.sin(tip), EVEN, 0) : b.f, u = tip ? cross(r, f) : b.u, axes = [r, u, f], o = sub(b.p, cam.pos),
+    g = b.g || norm(b.p), gw = dot(g, sub(mul(g, planet.R + b.h), cam.pos)), at = (x, y, z) => off3(o, r, x * s, u, y * s, f, z * s),
+    J = poised(K, q, at, s, axes, b.f, b.u), small = (far * wildlife.crowd) / (l * s);
+  // near by its skin, that grows as it comes nearer
+  if (small < 3 * PLUMED && pelts.p && !pelts.off) {
+    const B = plumage(K, b.wears || C);
+    if (small < PLUMED && comesUp === 1 && pelts.skins[B.label]) {
+      const H = hideFor(b, B);
+      Object.assign(H, {
+        part: b.part,
+        g,
+        gw,
+        blown: EVEN,
+        mat: FUR,
+        coat: C.coat,
+        pale: C.coat,
+        socks: [C.coat, C.coat, C.coat, C.coat],
+        marked: [b.wears && b.wears !== C ? .85 : 0, 0],
+        extra: small < 20,
+        only: fold < .45 ? 'open' : fold > .95 ? 'shut' : ''
+      });
+      eachBirdBone(
+        K,
+        B.look,
+        q,
+        J,
+        at,
+        axes,
+        b.u,
+        s,
+        (k, a, c, right) => limbNow(H, k, a, c, right),
+        (k, p, X, Y, Z) => frameNow(H, k, p, mul(X, s), mul(Y, s), mul(Z, s)),
+        Math.sin(time * 1.3 + b.own * 70) > .992 ? 1 : 0
+      );
+      return;
     }
   }
+  // and further off pieces, the fewer the smaller it looks
+  const bare = small > 115, speck = small > 230, shut = fold > .5, thin = (far * .0011) / s, shin = Math.min(.0075, K.legs * .09),
+    hood = C.hood || C.pale, tail = at(0, -.012, -.5 * l - K.tail[0]), out = (p, way, k) => off3(p, way, k * s, EVEN, 0, EVEN, 0),
+    P = (a, ra, c, rc, col, under = 0, face) =>
+      piece(a, Math.max(ra, thin) * s, c, Math.max(rc, thin) * s, col, b.part, b.lit, 0, FUR, g, gw, under, face ? mul(face, FLAT) : EVEN);
+  P(J.chest, K.r[0], bare ? tail : J.rump, K.r[2] * 1.2, shut ? C.coat : C.pale, 1);
+  if (K.bow) {
+    P(J.chest, K.r[0] * .7, J.bow, .03, C.pale); P(J.bow, .03, J.base, .026, C.pale);
+  } else if (shut || !speck) P(J.chest, K.r[0] * .75, J.base, K.head * .92, hood);
+  if (K.bow || b.tucked) P(J.base, K.head, out(J.base, J.face, K.head * .72), K.head * .72, hood);
+  if (!bare) {
+    P(out(J.base, J.face, K.head * .84), K.bill[1] * 1.25, out(J.base, J.face, K.head * .84 + K.bill[0]), K.bill[1] * .6, C.beak);
+    P(J.rump, K.tail[1] * .6, tail, K.tail[1] * (shut ? .6 : 1), C.tail || C.pale, 0, u);
+  }
+  if (shut ? !b.tucked && small < 190 && (!bare || K.legs > .12) : K.bow) for (const { hip, foot } of J.legs) P(hip, shin * 1.4, foot, shin, C.leg);
+  if (!shut)
+    for (const { root, wrist, hand, Na, Nh } of J.wings) {
+      const end = out(wrist, hand, K.hand);
+      if (speck) P(root, K.chord[0], end, K.chord[2] * 2, C.wing, 0, norm(add(Na, Nh)));
+      else {
+        P(root, K.chord[0], wrist, K.chord[1], C.wing, 0, Na); P(wrist, K.chord[1], end, K.chord[2], C.tip, 0, Nh);
+      }
+    }
 }
 // A crab goes sideways: b.f is the way its shell faces and it runs along its own right hand or its left. Its legs reach on the one side and push on the
 // other, two and two in turn
@@ -28828,7 +29557,7 @@ function flits(b, dt) {
 function covey(D, dt) {
   const t = time, r = Math.random;
   if (!D.all) {
-    flock(D, 'grouse', 2.1); D.own = D.hid = D.all[0].c;
+    flock(D, 'grouse', 2.1); D.own = D.hid = D.all[0].c; D.all.forEach(b => { b.wears = D.own; });
   }
   if (D.hidAt !== D.at) {
     D.hidAt = D.at;
@@ -29790,6 +30519,8 @@ function flocksNow() {
       W.birds[i] || (W.birds[i] = { f: levelAt(norm(p))[0], bank: 0, own: (i * .618) % 1, see: -9, lit: 1, sun: 1, lay: layBird, part: 0, ph: 0, v: 0 });
     near.push([far, b]);
     if (b.then === time) return;
+    // (dt: since it was last laid; what has not been laid for a while is at once as it should be)
+    const dt = time - b.then, eased = (is, to, by) => (dt > 0 && dt < .3 ? is + clamp(to - is, -by * dt, by * dt) : to);
     b.then = time;
     // (on the ground a flock is put a step on all at once: a body hops there)
     const down = Math.abs(len(p) - planet.R - groundAt(norm(p)) - .2) < .02, from = b.sat && len(sub(p, b.sat)) < 2 ? b.sat : p,
@@ -29814,10 +30545,10 @@ function flocksNow() {
       u: norm(add(mul(d, Math.cos(b.bank)), mul(r, Math.sin(b.bank)))),
       g: d,
       size: s,
-      fold: down ? 1 : 0,
+      fold: eased(b.fold, down ? 1 : 0, down ? 6 : 9),
       flap: wings === 1 ? .15 : 1,
       beat: time * 6.2832 * K.beats * .8 + i * 1.7,
-      dip: down && !wings && left < .02 ? 1 : 0
+      dip: eased(b.dip, down && !wings && left < .02 ? 1 : 0, 7)
     });
     lights(b, 1 / 60);
   });
@@ -29829,6 +30560,7 @@ const farOff = () => (wildlife.flown || birdsNow()).filter(([p]) => len(sub(p, c
 function wildNow(n) {
   const W = wildlife;
   W.flown = null;
+  growsOn();
   if (mode === 'loading' || mode === 'title' || !W.of || W.of !== planet.beacons || !planet.atmo || foggy()) return n;
   living.n = n;
   const f = cam.fwd, c = cam.pos, wide = Math.hypot(cam.fx, cam.fy) * 1.05,
@@ -31233,32 +31965,36 @@ const SMALL = {
       b.h = heightAt(b.d); b.lie = b.lean = 0; b.mode = 'darts'; b.way = me.fwd; b.until = time + .5;
     }
   },
-  // it comes along the sand, looks at his hand and at him, has what is in it, and is up and over his head with it, and the others after it
+  // it comes along the sand, looks at his hand and at him, has what is in it, and is up and away with it, and the others after it
   gulls: {
     from: 11,
     share: .85,
     long: 2.9,
     lets: b => b.mode === 'down',
     holds(b, D, dt, u, T) {
-      const at = aheadBy(.86), off = gapTo(b.d, at), t = time, snatch = inAndOut(u, 2.2, 2.34, 2.4, 2.6);
-      T.on = mul(aheadBy(.62), planet.R + me.h + .62);
-      if (u < 2.75) {
+      const at = aheadBy(.86), off = gapTo(b.d, at), t = time, gone = Math.max(u - 2.36, 0), snatch = inAndOut(u, 2.2, 2.34, 2.4, 2.6);
+      T.on = mul(aheadBy(.62), planet.R + me.h + .54);
+      if (u < 3) {
         if (off > .1 && u > .3) {
           stepsTo(b, at, 1.1 * dt); b.v = 1; b.ph += (1.1 * dt) / (.3 * b.size);
         } else b.v = 0;
-        b.f = turnedTo(b, toward(b.d, me.dir), 5 * dt); b.turn = off > .1 ? 0 : .75 * Math.sign(Math.sin(u * 4.2)) * smooth(2.2, 2, u);
+        b.f = gone ? turnedTo(b, awayWith(b), 8 * dt) : turnedTo(b, toward(b.d, me.dir), 5 * dt);
+        b.turn = off > .1 ? 0 : .75 * Math.sign(Math.sin(u * 4.2)) * smooth(2.2, 2, u);
         b.dip = -.45 * snatch; stands(b, dt); lights(b, dt);
+        // (up it flutters, and with what it has got it backs off, and round, and away)
+        const up = smooth(2.05, 2.32, u);
+        if (gone) b.d = outFrom(at, awayWith(b), 4.4 * gone * gone);
+        if (up) Object.assign(b, { p: mul(b.d, lerp(len(b.p), len(T.on) - .05, up) + 5 * gone * gone), fold: 1 - .8 * up, flap: 1, beat: 30 * u });
         if (once(T, 2.32)) {
           b.has = t;
           for (let i = 0; i < 4; i++) bitOff(T.on, add(mul(me.dir, .3), mul(levelAt(b.d)[i & 1], .4 * (i - 1.5))), "'", [1, .95, .8], .7, .03 * i, 3);
         }
-        return;
+        if (u < 2.75) return;
       }
       T.over = true;
     },
     after(b, D) {
-      const away = norm(add(mul(me.fwd, -1), mul(cross(me.fwd, me.dir), Math.random() - .5)));
-      fliesUp(b, away, 4, 3.4); b.until = time + 25; fromSmall(b, 'wings', .16, 1.4); b.lay = carriesOff;
+      fliesUp(b, awayWith(b), 4, 3.4); b.fold = .2; b.until = time + 25; fromSmall(b, 'wings', .16, 1.4); b.lay = carriesOff;
       for (const o of D.all)
         if (o !== b && o.mode === 'down') {
           o.tame = false; o.brave = false; o.until = time + .2 + .7 * Math.random();
@@ -31272,8 +32008,8 @@ const SMALL = {
     long: 5,
     lets: b => b.mode === 'down',
     holds(b, D, dt, u, T) {
-      const at = aheadBy(.8), off = gapTo(b.d, at), pulls = inAndOut(u, 1.2, 1.3, 2.4, 2.5) * Math.max(Math.sin((u - 1.2) * 11), 0);
-      T.on = mul(aheadBy(u < 2.5 ? .6 : .52), planet.R + me.h + .3);
+      const at = aheadBy(.92), off = gapTo(b.d, at), pulls = inAndOut(u, 1.2, 1.3, 2.4, 2.5) * Math.max(Math.sin((u - 1.2) * 11), 0);
+      T.on = mul(aheadBy(u < 2.5 ? .6 : .52), planet.R + clamp(heightAt(at) - me.h, -.35, .35) + me.h + (u < 2.5 ? .38 : .3));
       if (u < 1.2) {
         if (off > .06) {
           stepsTo(b, at, 1.3 * dt); b.v = .8; b.ph += (1.2 * dt) / (.26 * b.size);
@@ -31285,7 +32021,7 @@ const SMALL = {
         b.v = gapTo(b.d, back) > .05 ? .8 : 0; stepsTo(b, back, .7 * dt); b.ph += (b.v * dt) / (.26 * b.size);
       } else b.v = 0;
       b.f = turnedTo(b, toward(b.d, me.dir), 6 * dt);
-      b.dip = lerp(b.dip, u > 1.2 && u < 2.5 ? .02 + .14 * pulls : inAndOut(u, 3.3, 3.5, 3.8, 4), Math.min(dt * 16, 1));
+      b.dip = lerp(b.dip, u > 1.2 && u < 2.5 ? .06 + .1 * pulls : inAndOut(u, 3.3, 3.5, 3.8, 4), Math.min(dt * 16, 1));
       b.turn = u > 4 ? .8 * Math.sin((u - 4) * 5) : 0; stands(b, dt); lights(b, dt);
       if (once(T, 1.25)) brushes(b);
       else if (once(T, 2.55)) fromSmall(b, 'raven', .3, 1.12);
@@ -31340,6 +32076,8 @@ const stepsTo = (b, to, m) => {
 };
 const turnedTo = (b, way, most) => veer(b.f, b.d, clamp(offBy(b.f, b.d, way), -most, most));
 const fromSmall = (b, name, vol, rate = 1) => heard(b.p || mul(b.d, planet.R + b.h), name, vol, { rate: rate * (.95 + .1 * Math.random()) });
+// which way a gull goes with what it has got: from him, and to one side or the other
+const awayWith = b => norm(add(me.fwd, mul(cross(me.fwd, me.dir), b.own < .5 ? -.8 : .8)));
 // once in the course of it, as that comes to so many seconds
 function once(T, at) {
   const u = time - T.met;

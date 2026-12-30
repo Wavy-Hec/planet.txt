@@ -76,6 +76,18 @@ The one on the ice is white and goes where you go, a little way off. Sometimes i
 
 ![he sits in the snow among blue crystals; a white fox trots up, stops and listens, goes up in an arch and into the snow head first, shakes its head and sits down before him; a hare looks on](shots/pounce.avif)
 
+The birds know what a hand is for as well. Hold it out to a gull on the beach: it looks at the hand, it looks at you, and then it has what was in
+it and is away, with all the others after it. A raven takes you by the finger and pulls. Let it, and it has something for you.
+
+![he kneels on a beach and holds out his hand; a gull walks up, flutters up to it, takes what is in it, turns in the air and is away, and the whole flock follows](shots/gull.avif)
+
+Grouse you find with your feet: they lie in the grass in its own colours until you have nearly stepped on them. And where the shadow of a hawk
+goes over the land, the hares lie still.
+
+| | |
+|---|---|
+| ![a hawk on wide wings high over the sea of a small round planet, the planet's ring behind it](shots/hawk.jpg) | ![three black and white birds with long red bills on a beach among dry grasses, the sun on the water beside them](shots/waders.jpg) |
+
 **Play.** Every light gives you a note of a wooden flute, on the keys `1` to `5`, and sings you a short song on them. The world listens to
 songs. This one is `1 1 1`:
 
@@ -89,7 +101,7 @@ back, the herd looks for the one who called, a growl empties the valley, and by 
 tape. Every sound out there was recorded somewhere on Earth, and the label of the tape says where. `L`, while it plays, copies a link:
 whoever opens it finds your machine standing there, playing what you played.
 
-![a small tape machine with two reels stands in the grass and plays, and eight birds have settled round it](shots/tape.jpg)
+![a small tape machine with two reels stands on a meadow by a wood and plays, and birds with red heads have settled round it and listen](shots/tape.jpg)
 
 **Go and look.** Nearly every world has one great thing on it that you can see from orbit. This one is a wave that froze as it broke:
 
