@@ -122,11 +122,20 @@ faster. A herder has two animals by the fire where there ought to be three. And 
 fire. They say it in two lines, and you can walk past. The three camps of a world are in the same story; each knows a third of it and is
 wrong about the rest. `F` in front of anybody gets you another line of it.
 
-!["down to the big flags. that's now!", says a child with a kite on top of a snowy hill, and is off; he runs after it in his long coat, between little flags, down into a green valley](shots/kid.avif)
+![a child in an owl mask waves on top of a snowy hill, a kite in its other hand. "down to the big flags. that's now!", it says, and is off; he runs after it in his long coat, between little flags, down into a green valley](shots/kid.avif)
 
 | | |
 |---|---|
-| ![a white table with a tall cake and wooden stools in a meadow, and a small person in a mask beside it](shots/wedding.jpg) | ![by night on an ice world people in masks stand round a fire between snow houses that are lit from inside, and out of the dark something black with letters on it runs at them](shots/watch.jpg) |
+| ![people in owl masks and pointed caps stand at a white table with a tall cake, in a meadow with wooden stools, and elk look on from the hill](shots/wedding.jpg) | ![by night on an ice world people in ox masks and fur stand round a fire between snow houses that are lit from inside, and out of the dark something black with letters on it runs at them](shots/watch.jpg) |
+
+**Who lives here.** The people of a world wear the face of something they share it with: owls in the green valleys, puffins by the sea,
+hares in the desert, oxen in the snow, salamanders by the lava, moths in the glowing woods; and where nothing lives at all, the moon.
+The masks are carved, the capes are wool, scales, leaves or fur, and hardly two of them are dressed alike. Toward evening they come to
+the fire with their lanterns. Sit down with them.
+
+![by the sea at dusk, a slow turn past the faces round a fire: people in puffin masks and capes like scales sit there with their lanterns, and between them he, on a log, with his scarf over his nose](shots/folk.avif)
+
+![eight portraits: an owl, a puffin, a hare with one ear fallen over, an ox with fur at its hem, a salamander, a moth with golden feelers, the moon in a collar of steel, and a child under a hat too large for it](shots/peoples.jpg)
 
 **The third light is different.** If you would rather find out why, skip this picture.
 
@@ -165,7 +174,7 @@ twenty-five is wrong from the start. You will know.
 
 | | |
 |---|---|
-| ![snow houses lit from inside on a hill at night, people in masks sitting round a fire](shots/village.jpg) | ![somebody stands in the street of a small town in thick white fog; houses fade away on either side, and in a telephone box the light is on](shots/fog.jpg) |
+| ![at night he stands between snow houses that are lit from inside; above him on the hill people in ox masks and round hats have come together with their lanterns, under a red beam of light](shots/village.jpg) | ![somebody stands in the street of a small town in thick white fog; houses fade away on either side, and in a telephone box the light is on](shots/fog.jpg) |
 
 ## Any text is a planet
 

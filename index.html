@@ -7162,8 +7162,8 @@ function ball(round = 8, rows = 3) {
 // pass 1b, too: what is at his feet. Near by the grass is blades, a stone has sides and throws a shade, and a flower has petals: small things of a
 // few triangles each (SODS), many of them alike, drawn over the scene as the animals are and in the same light. Further off they go down into the
 // ground, and the letters that have been there all along stand for them (plantsFor()). No ray is marched for them.
-// (TRODS: how many of his last steps the grass still knows of)
-const TRODS = 6;
+// (TRODS: how many of his last steps the grass still knows of; TRODS_OF: and of how many people that stand in it)
+const TRODS = 6, TRODS_OF = 4;
 const SOD_SHAPE = `#version 300 es
 precision highp float;
 precision highp int;
@@ -7178,7 +7178,8 @@ layout(location = 7) in vec4 aOf;       // its material; what its outlines go by
 uniform vec3 uFwd, uRight, uUp, uSun, uPos, uRoot;   // (uRoot: from the eye)
 uniform vec2 uFov;
 uniform float uSeaR, uPix, uReach, uClock, uLeast;   // (uLeast: a lower sun than that throws the shade of one so high)
-uniform vec4 uBlow, uTrod[${TRODS}];    // the wind (woodWind()); where he has trodden lately, from the eye, and how much of that is left
+// the wind (woodWind()); where he has trodden lately, from the eye, and how much of that is left; and where others stand
+uniform vec4 uBlow, uTrod[${TRODS + TRODS_OF}];
 uniform vec4 uBlast;                    // the ground under the ship, from the eye, and how hard its wind comes down there
 uniform int uPass;
 out vec3 vAt, vFace, vOn;
@@ -7213,7 +7214,7 @@ void main() {
       vAt += (v / max(d, .1) * .85 - up * .5) * k * bends;
     }
     // and it gives way to whoever walks through it, and gets up again behind him
-    for (int i = 0; i < ${TRODS}; i++) {
+    for (int i = 0; i < ${TRODS + TRODS_OF}; i++) {
       if (uTrod[i].w <= 0.) continue;
       vec3 v = foot + x * p.x + y * p.z - uTrod[i].xyz;
       v -= up * dot(v, up);
@@ -9491,7 +9492,7 @@ function sodGL() {
 const SHADES = ['stone', 'stone2', 'stone3', 'shards', 'plates', 'fern', 'rose', 'root', 'caps'],
   THIN_SHADES = ['pebbles', 'pebbles2', 'pebbles3', 'scrub', 'twig', 'reed', 'cup', 'daisy', 'spike', 'lush', 'lush2', 'eared'];
 function drawSod(up, L) {
-  const W = sod, u = W.p.u, mu = L.mu, trod = new Float32Array(TRODS * 4), dims = .5 * smooth(.02, .16, mu) * (1 - murk.now);
+  const W = sod, u = W.p.u, mu = L.mu, trod = new Float32Array((TRODS + TRODS_OF) * 4), dims = .5 * smooth(.02, .16, mu) * (1 - murk.now);
   if (!W.vao) sodGL();
   gl.useProgram(W.p.p); gl.bindVertexArray(W.vao); gl.bindBuffer(gl.ARRAY_BUFFER, W.box);
   if (!W.sent) {
@@ -9499,6 +9500,12 @@ function drawSod(up, L) {
   }
   lightUp(u, up, L); murkDrawn(u);
   W.steps.forEach((s, i) => trod.set([...sub(s.at, cam.pos), time < s.t ? 0 : smooth(2.6, .3, time - s.t)], i * 4));
+  // (none of it grows up through somebody's robe)
+  pelts.here
+    .filter(H => H.b.garb && H.far < 7)
+    .sort((a, b) => a.far - b.far)
+    .slice(0, TRODS_OF)
+    .forEach((H, i) => trod.set([...sub(mul(H.b.d, planet.R + H.b.h), cam.pos), smooth(7, 5.5, H.far) * (1.3 + 1.2 * H.b.sit)], (TRODS + i) * 4));
   gl.uniform1i(u.uNoise, 3); gl.uniform3fv(u.uBounce, L.ground); gl.uniform1f(u.uShade, dims);
   gl.uniform3fv(u.uRoot, sub(W.at, cam.pos)); gl.uniform1f(u.uPix, (2 * cam.fy) / (view.down * 6));
   gl.uniform1f(u.uReach, W.reach); gl.uniform1f(u.uClock, time); gl.uniform4fv(u.uBlow, woodWind(cam.pos));
@@ -24867,7 +24874,7 @@ function hideOf(B) {
 }
 // that of one animal, as it is laid just now: where each of its bones is, as three rows of four numbers
 function hideFor(b, B) {
-  if (!b.hide || b.hide.skin.H.B.label !== B.label) b.hide = { skin: hideOf(B), now: new Float32Array(OF_BEAST.bones * 12), b, size: 1 };
+  if (!b.hide || b.hide.skin !== pelts.skins[B.label]) b.hide = { skin: hideOf(B), now: new Float32Array(OF_BEAST.bones * 12), b, size: 1 };
   b.hide.size = b.size; pelts.here.push(b.hide);
   return b.hide;
 }
@@ -24895,7 +24902,8 @@ function* packs({ knots, tri, ...H }) {
     to = v => clamp(Math.round(v * 127), -127, 127);
   for (const [i, { p, n, holds, dye, hair, kind, sway }] of knots.entries()) {
     const o = i * HIDE_WIDE, w = [0, 1, 2].map(k => part(holds[k] ? holds[k][1] : 0));
-    w[0] += 255 - w[0] - w[1] - w[2]; p.forEach((v, k) => D.setFloat32(o + k * 4, v, true));
+    w[w.indexOf(Math.max(...w))] += 255 - w[0] - w[1] - w[2];
+    p.forEach((v, k) => D.setFloat32(o + k * 4, v, true));
     [...n, sway].forEach((v, k) => D.setInt8(o + 12 + k, to(v)));
     [0, 1, 2].forEach(k => {
       D.setUint8(o + 16 + k, holds[k] ? holds[k][0] : 0); D.setUint8(o + 20 + k, w[k]);
@@ -24948,7 +24956,7 @@ function drawsHides(pass) {
     }
     gl.bindVertexArray(skin.vao); gl.uniform4fv(u.uBone, H.now); gl.uniform4f(u.uGround, ...H.g, H.gw);
     gl.uniform4f(u.uSway, ...H.blown, time * 2.1 + b.ph); gl.uniform1f(u.uPart, H.part);
-    gl.uniform1f(u.uThick, clamp(H.far * .0011 - .018, 0, .03)); gl.uniform1f(u.uLit, b.lit);
+    gl.uniform1f(u.uThick, H.slim ? 0 : clamp(H.far * .0011 - .018, 0, .03)); gl.uniform1f(u.uLit, b.lit);
     gl.uniform1f(u.uMat, H.mat); gl.uniform3fv(u.uCoat, H.coat); gl.uniform3fv(u.uPale, H.pale);
     gl.uniform2fv(u.uWears, H.marked); gl.uniform3fv(u.uSocks, H.socks.flat());
     const lay = ([from, n]) => n && gl.drawElements(gl.TRIANGLES, n, gl.UNSIGNED_SHORT, from * 2);
@@ -33693,17 +33701,17 @@ const FOLK = {
     on: SAND
   },
   frozen: {
-    robes: ['#a8362f', '#c8752c', '#37506f', '#7a3a5a', '#caa04a'],
+    robes: ['#94432a', '#c8752c', '#37506f', '#7a3a5a', '#caa04a'],
     trim: '#f6efe2',
-    hats: ['#5a4030', '#8a2f2a', '#e8ddc8'],
+    hats: ['#5a4030', '#2f5a60', '#e8ddc8'],
     mask: '#f2ead8',
     way: '#a9c0cf',
     on: SNOW
   },
   molten: {
     robes: ['#c9c2b4', '#a5452a', '#5f6f86', '#d0903c', '#8a8078'],
-    trim: '#a6dcff',
-    hats: ['#b0a48c', '#7a2f20', '#d8d0c0'],
+    trim: '#e4bf45',
+    hats: ['#b0a48c', '#3c3a44', '#d8d0c0'],
     mask: '#f0e6d4',
     way: '#5c4c46',
     on: ROCK
@@ -33717,7 +33725,7 @@ const FOLK = {
     on: DRY
   },
   airless: {
-    robes: ['#d8d4cc', '#c98a34', '#a8463a', '#5f7f9a', '#b8b0a4'],
+    robes: ['#d8d4cc', '#c98a34', '#c0622a', '#5f7f9a', '#b8b0a4'],
     trim: '#ffb040',
     hats: ['#d8d4cc', '#8a8680', '#c0702c'],
     mask: '#f4eee2',
@@ -33754,6 +33762,7 @@ function townFor(p, comes) {
   town = hillTown;
   Object.assign(town, {
     of: p,
+    kind: undefined,
     folk: [],
     huts: [],
     solid: [],
@@ -34847,43 +34856,1415 @@ const HOUSE = {
   overgrown: ['#7f9658', '#a07396', '#5c432f', '#74d6c4'],
   airless: ['#8f959c', '#7fa6b8', '#5a6068', '#ff3a2a']
 };
-// One of them: a robe like a bell, a big plain mask with two dark eyes, something on the head; sleeves, and what is in the hands.
-// Upright it is 1 high, times how tall it is; the further off the fewer pieces
-function layPerson(p, far) {
-  const T = town, up = p.d, f = p.f, r = cross(f, up), s = p.tall, w = p.wide, go = smooth(.05, .7, p.v), o = sub(mul(up, planet.R + p.h), cam.pos),
-    part = 225 + (p.i % 28), t = time, still = STILL.matches ? 0 : 1;
-  const step = Math.sin(p.ph), sit = p.sit, low = 1 - .3 * sit, roll = (.1 * step * go + .012 * Math.sin(t * .9 + p.i)) * still,
-    bob = .035 * Math.abs(step) * go * still, bows = p.bows > time && p.bows < time + 3 ? .34 : 0, hammer = p.pose === 'hammer',
-    stoop = p.pose === 'stoop' ? 1 : 0;
-  const lean = bows + .15 * go + .28 * Math.max(p.climb || 0, 0) * go + .5 * stoop + (hammer ? .12 + .1 * Math.sin(t * 6.3 + p.i) : 0) - .3 * p.eye;
-  const at = (x, y, z) => {
-    const h = (y + bob) * low, a = x * w + y * roll, b = z + y * lean;
-    return [o[0] + (r[0] * a + up[0] * h + f[0] * b) * s, o[1] + (r[1] * a + up[1] * h + f[1] * b) * s, o[2] + (r[2] * a + up[2] * h + f[2] * b) * s];
+// ---- the people's bodies
+//
+// Near by one of them has a skin over its bones, as the animals have (growsHide()), and it is that one's own: a robe that falls in folds from a belt
+// and swings by its hem, a cape round the shoulders, wide sleeves, hands and boots; and on the head a cloth, before that a mask of wood with
+// somebody's eyes in it, and a hat. poisedFolk() has where all of it is.
+const OF_FOLK = {
+    hips: 0,
+    chest: 1,
+    neck: 2,
+    arms: 3,
+    fingers: 9,
+    boots: 11,
+    hem: 13,
+    points: 21,
+    skull: 22,
+    cuffs: 23,
+    lids: 26,
+    eyes: 28,
+    tip: 30,
+    ends: 31
+  },
+  FOLK_FAR = 34;
+// how each kind of world dresses. mask: the animal of it they wear on their faces (MASKS); cape: what goes round their shoulders; hem: how the edge
+// of the robe is woven
+const GARB = {
+  temperate: { mask: 'owl', cape: 'wool', hem: 'teeth' },
+  ocean: { mask: 'puffin', cape: 'scales', hem: 'waves' },
+  arid: { mask: 'hare', cape: 'shawl', hem: 'lines' },
+  frozen: { mask: 'ox', cape: 'fur', hem: 'fur' },
+  molten: { mask: 'salamander', cape: 'hide', hem: 'none' },
+  overgrown: { mask: 'moth', cape: 'leaves', hem: 'leaves' },
+  airless: { mask: 'moon', cape: 'quilt', hem: 'lines' }
+};
+// Their masks are cut from wood and painted. wide, top, chin: how far one goes to the side, up and down from the middle of the head; round: how full
+// it is; eye: where, how large, how much higher than broad, and how far they slant; iris: its colour; wood(c): what is made of the colour their masks
+// have there; edge(q, u, v): moves a place on it, that is so far across, -1 to 1, and so far up, 0 to 1; carve(a, y, x): how far out it is cut there,
+// a from the middle; paint(dab, q): its paint, dab(colour, how much), q: { x, y, a, d: how far from the eye, in eyes, ink: that one's own colour, own
+// }; parts(W): what is set on to it
+const bell = (x, w) => Math.exp(-((x / w) ** 2)), dome = (x, y) => Math.sqrt(Math.max(1 - x * x - y * y, 0)),
+  MASKS = {
+    owl: {
+      wide: .15,
+      top: .172,
+      chin: -.16,
+      round: 2.1,
+      eye: [.061, .012, .0265, 1.06, 0],
+      iris: [.5, .25, .03],
+      wood: c => c,
+      edge(q, u, v) {
+        q[1] -= .045 * smooth(.7, 1, v) * bell(u, .26);
+      },
+      carve(a, y) {
+        const d = Math.hypot(a - .061, (y - .008) * .92), u = (.046 - y) / .102;
+        return (
+          -.014 * smooth(.068, .026, d) +
+          .007 * bell(d - .073, .008) +
+          (u > -.1 && u < 1.15 ? .038 * smooth(-.1, .75, u) * smooth(1.15, .96, u) * dome(a / (.026 * lerp(.45, 1, clamp(u, 0, 1))), 0) : 0)
+        );
+      },
+      paint(dab, { x, y, a, ink }) {
+        const d = Math.hypot(a - .061, (y - .008) * .92), g = Math.atan2(y - .008, a - .061);
+        dab([.82, .76, .62], .8 * smooth(.07, .062, d));
+        dab(ink, .35 * smooth(.55, .95, Math.cos(g * 16)) * smooth(.034, .056, d) * smooth(.07, .064, d));
+        dab(tinted(ink, .7), .9 * smooth(.006, .003, Math.abs(d - .074)));
+        dab(
+          tinted(ink, .8),
+          .85 *
+            smooth(.35, .7, Math.cos(x * 165) * Math.cos(y * 130 + (Math.round((x * 165) / Math.PI) & 1) * 1.6)) *
+            smooth(.076, .09, d) *
+            smooth(.02, .07, y)
+        );
+        if (y < .05 && y > -.062) dab([.2, .12, .05], smooth(.027, .02, a * lerp(1.9, 1, smooth(.046, -.03, y))) * smooth(-.062, -.056, y));
+      },
+      parts({ on, quill, skull, ink, wood, hat }) {
+        for (const j of [-1, 1])
+          for (const [k, long] of [
+            [0, .1], [1, .082], [2, .06]
+          ]) {
+            const way = [0, .4, .75, 1].map(t => {
+              const out = hat === 0 || hat === 4 ? 1.1 : .55,
+                p = on(j * (.092 + .017 * k + out * long * t), .128 - .024 * k + (hat === 0 || hat === 4 ? .25 : .85) * long * t, .108 - .02 * t);
+              return [p, [0, .1, 1], norm([-j * .3, .9, 0])];
+            });
+            quill(
+              way.map(([p, n], i) => {
+                const T_ = norm(sub(way[Math.min(i + 1, 3)][0], way[Math.max(i - 1, 0)][0]));
+                return [p, n, norm(cross(T_, n))];
+              }),
+              .036,
+              skull,
+              (t, e) => (e ? tinted(ink, .7) : wood),
+              { tip: .7, under: () => tinted(ink, .5) }
+            );
+          }
+      }
+    },
+    puffin: {
+      wide: .14,
+      top: .166,
+      chin: -.15,
+      round: 2.1,
+      eye: [.07, .028, .0175, 1, 0],
+      iris: [.05, .03, .02],
+      wood: c => mix3(c, [.8, .8, .8], .5),
+      carve: (a, y) => .012 * smooth(.08, .02, Math.hypot(a - .058, y + .025)),
+      paint(dab, { y, a, d }) {
+        dab([.022, .026, .038], smooth(.076, .084, Math.hypot(a - .054, (y + .008) * .88)) * (a > .03 || y > .05 || y < -.09 ? 1 : 0));
+        dab([.022, .026, .038], smooth(.062, .07, y));
+        dab([.02, .05, .09], smooth(.012, .006, Math.abs(a - .07)) * smooth(.022, .012, Math.abs(y - .056)) * 1);
+        dab([.62, .1, .02], smooth(1.75, 1.6, d) * smooth(1.05, 1.15, d));
+      },
+      parts({ on, loft, skull, right, up }) {
+        const z0 = .142,
+          cols = [
+            [.05, .075, .12], [.05, .075, .12], [.62, .42, .08], [.66, .16, .02], [.7, .17, .02], [.66, .13, .015], [.5, .09, .01],
+            [.4, .07, .01]
+          ];
+        loft(
+          [
+            [0, .064, .03, .006], [.018, .062, .028, .005], [.026, .06, .0265, .004], [.034, .057, .025, .003], [.056, .046, .02, -.002],
+            [.078, .032, .0145, -.01], [.096, .016, .009, -.021], [.104, .002, .002, -.03]
+          ].map(([z, high, wide_, y], i) => [on(0, y - .014, z0 + z - .02), right, up, wide_, high, skull, cols[i]]),
+          12
+        );
+      }
+    },
+    hare: {
+      wide: .124,
+      top: .152,
+      chin: -.168,
+      round: 2.2,
+      eye: [.07, .02, .0215, 1.16, .06],
+      iris: [.16, .07, .02],
+      wood: c => mix3(c, [.4, .22, .1], .72),
+      carve: (a, y) =>
+        .036 * dome(a / .066, (y + .08) / .056) ** .7 -
+        .006 * bell(a, .0032) * smooth(-.118, -.108, y) * smooth(-.058, -.072, y) +
+        .012 * dome(a / .021, (y + .046) / .015) +
+        .007 * bell(a, .022) * smooth(-.05, .04, y),
+      paint(dab, { y, a, d, ink }) {
+        const pale = [.84, .77, .66];
+        dab(pale, smooth(.084, .062, Math.hypot(a, (y + .098) * 1.05)));
+        dab(pale, .85 * smooth(1.95, 1.5, d) * smooth(-.01, .012, Math.abs(y - .02) + .012));
+        dab([.42, .15, .13], smooth(1.12, .9, Math.hypot(a / .021, (y + .046) / .015)));
+        const lip = Math.abs(y + .112 - 3.2 * (a - .021) ** 2);
+        dab([.1, .05, .04], .85 * smooth(.0045, .0025, a) * smooth(-.112, -.106, y) * smooth(-.058, -.066, y));
+        dab([.1, .05, .04], .85 * smooth(.0055, .003, lip) * smooth(.052, .044, a));
+        for (const k of [0, 1, 2]) dab([.2, .11, .07], .7 * smooth(.0055, .003, Math.hypot(a - .04 - .007 * (k % 2), y + .07 + .013 * k)));
+        dab(ink, .95 * smooth(.011, .007, a) * smooth(.045, .06, y) * smooth(.14, .13, y));
+        for (const k of [0, 1]) dab(ink, .95 * smooth(.0085, .005, Math.abs(y - .01 + .03 * k - .55 * (a - .068))) * smooth(.092, .098, a));
+      },
+      // (its ears stand before the hat, and the tip of one has fallen over; under a wide one they hang)
+      parts({ on, quill, skull, ink, wood, hat }) {
+        for (const j of [-1, 1]) {
+          const low = hat === 0,
+            at = (
+              low
+                ? [
+                    [.075, .125, .07], [.125, .142, .05], [.165, .118, .045], [.185, .05, .05], [.19, -.03, .06], [.18, -.1, .07],
+                    [.165, -.145, .075]
+                  ]
+                : j < 0
+                  ? [
+                      [.044, .12, .125], [.054, .18, .155], [.066, .25, .162], [.08, .315, .155], [.098, .345, .175], [.112, .325, .212],
+                      [.118, .285, .235]
+                    ]
+                  : [
+                      [.044, .12, .125], [.052, .18, .155], [.062, .25, .162], [.071, .315, .155], [.079, .37, .138], [.085, .415, .115],
+                      [.088, .445, .095]
+                    ]
+            ).map(([x, y, z]) => on(j * x, y, z));
+          const way = at.map((p, i) => {
+              const T_ = norm(sub(at[Math.min(i + 1, 6)], at[Math.max(i - 1, 0)])), n = square(low ? [-j * .75, .45, .5] : [j * .3, .25, 1], T_);
+              return [p, n, norm(cross(T_, n))];
+            }),
+            inside = [.5, .23, .18],
+            outside = t => (t > .8 ? tinted(ink, .8) : wood);
+          way.steps = [0, .15, .28, .5, .72, .9, 1];
+          quill(way, low ? .078 : .072, skull, (t, e) => (low ? outside(t) : e ? tinted(wood, 1.15) : inside), {
+            tip: .4,
+            soft: low ? 1 : -1.2,
+            under: (t, e) => (low ? (e ? tinted(wood, .8) : inside) : tinted(outside(t), .85))
+          });
+        }
+      }
+    },
+    ox: {
+      wide: .146,
+      top: .152,
+      chin: -.188,
+      round: 2.7,
+      eye: [.082, .006, .0195, 1.05, .12],
+      iris: [.07, .03, .012],
+      wood: c => mix3(tinted(c, .4), [.1, .05, .025], .72),
+      edge(q, u, v) {
+        q[0] *= lerp(.74, 1, smooth(.1, .6, v));
+      },
+      carve: (a, y) =>
+        .034 * smooth(.088, .066, a) * smooth(-.04, -.078, y) +
+        .018 * bell(a, .045) * smooth(-.1, 0, y) -
+        .013 * dome((a - .031) / .012, (y + .1) / .0085) -
+        .007 * bell(y + .148, .004) * smooth(.07, .05, a) +
+        .008 * bell(y - .036 - .3 * (a - .08), .014) * smooth(.04, .06, a),
+      paint(dab, { y, a, ink }) {
+        dab([.62, .53, .42], .92 * smooth(.09, .074, a) * smooth(-.05, -.07, y));
+        dab([.03, .016, .012], .95 * smooth(1.25, .8, Math.hypot((a - .031) / .012, (y + .1) / .0085)));
+        dab([.05, .025, .02], .85 * smooth(.0065, .003, Math.abs(y + .148)) * smooth(.07, .055, a));
+        dab(ink, .95 * smooth(.03, .024, Math.hypot(a, (y - .062) * .8)) * smooth(.012, .017, Math.hypot(a, (y - .062) * .8)));
+        dab(ink, .85 * smooth(.006, .003, Math.abs(y + .022 - .4 * (a - .05))) * smooth(.05, .058, a));
+      },
+      parts({ on, pipe, quill, skull, any }) {
+        const horn = [
+          [.085, .098, .1, .036], [.12, .102, .1, .034], [.152, .078, .102, .03], [.17, .03, .108, .025], [.178, -.018, .12, .02],
+          [.194, -.044, .142, .015], [.216, -.034, .162, .009], [.23, -.008, .172, .002]
+        ];
+        for (const j of [-1, 1])
+          pipe(
+            horn.map(([x, y, z, e], i) => [on(j * x, y, z), e, skull, i > 5 ? [.03, .022, .018] : mix3([.6, .5, .36], [.2, .14, .09], i / 6)]),
+            10
+          );
+        for (let i = 0; i < 16; i++) {
+          const x = (i / 15 - .5) * .17 + any(-.006, .006), long = any(.055, .095), hue = tinted([.2, .11, .05], any(.75, 1.4)),
+            way = [0, .4, .75, 1].map(t => [
+              on(x * (1 + .15 * t), .142 - long * t, .13 + .034 * Math.sin(t * 1.9) + any(0, .006)),
+              norm([-x * 2, .15, 1]),
+              [1, 0, 0]
+            ]);
+          quill(way, any(.016, .024), skull, t => tinted(hue, lerp(.75, 1.15, t)), { tip: .8 });
+        }
+      }
+    },
+    salamander: {
+      wide: .156,
+      top: .13,
+      chin: -.136,
+      round: 2.5,
+      eye: [.086, .046, .0265, 1, 0],
+      iris: [.62, .34, .03],
+      wood: c => mix3(tinted(c, .1), [.02, .018, .02], .8),
+      carve: (a, y) =>
+        .026 * smooth(.05, .022, Math.hypot(a - .086, y - .046)) +
+        .024 * bell(a, .075) * bell(y + .005, .05) -
+        .009 * bell(y + .07 - 4.4 * a * a, .0065) * smooth(.132, .118, a) -
+        .006 * dome((a - .022) / .006, (y - .004) / .005),
+      paint(dab, { x, y, a, own }) {
+        const lip = y + .07 - 4.4 * a * a;
+        dab(
+          [.78, .4, .03],
+          smooth(.42, .56, Math.sin(x * 31 + own * 40) * Math.sin(y * 36 + own * 17) + .25 * Math.sin(x * 57 - y * 41 + own * 9))
+        );
+        dab([.8, .55, .24], .95 * smooth(-.002, -.008, lip));
+        dab([.012, .008, .008], .97 * smooth(.0095, .005, Math.abs(lip)) * smooth(.134, .122, a));
+        dab([.012, .008, .008], smooth(1.2, .8, Math.hypot((a - .022) / .006, (y - .004) / .005)));
+      }
+    },
+    // (one of those that are all fur, but for two great dark eyes and the combs they smell with)
+    moth: {
+      wide: .142,
+      top: .15,
+      chin: -.152,
+      round: 2.1,
+      eye: [.076, .006, .031, 1.08, .1],
+      iris: [.035, .018, .012],
+      wood: c => mix3(c, [.8, .78, .66], .7),
+      carve: (a, y) => .03 * dome(a / .062, (y + .02) / .085),
+      paint(dab, { y, a }) {
+        dab([.45, .36, .2], .5 * smooth(.03, .01, Math.hypot(a, y + .055)));
+      },
+      parts({ on, quill, pipe, skull, hat, any, ink, wood }) {
+        const low = hat === 0 ? 1 : 0, stem = [.5, .36, .14];
+        for (const j of [-1, 1]) {
+          const at = [0, .2, .45, .7, 1].map(t =>
+            on(
+              j * (.03 + (.13 + .1 * low) * t + .05 * t * t),
+              .125 + (low ? .02 * t - .07 * t * t : .19 * t - .05 * t * t),
+              .15 + .06 * Math.sin(t * 2.2)
+            )
+          );
+          pipe(
+            at.map((p, i) => [p, lerp(.0055, .0025, i / 4), skull, stem]),
+            6
+          );
+          for (let k = 1; k < 13; k++)
+            for (const e of [-1, 1]) {
+              const t = (k / 13) * 4, i = Math.min(Math.floor(t), 3), p = mix3(at[i], at[i + 1], t - i), T_ = norm(sub(at[i + 1], at[i])),
+                out = norm(add(mul(square([0, 0, 1], T_), .15), add(mul(norm(cross(T_, [0, 0, 1])), e), mul(T_, .55)))),
+                long = .048 * Math.sin(Math.PI * (.12 + (.82 * k) / 13)),
+                way = [0, .5, 1].map(u => [off3(p, out, long * u, [0, 0, 1], .006 * u, EVEN, 0), [0, 0, 1], norm(cross(out, [0, 0, 1]))]);
+              quill(way, .0085, skull, () => [.62, .46, .2], { tip: .3, under: () => [.35, .24, .1] });
+            }
+        }
+        // its fur, in rings from the middle outward, the outermost the longest; none over the eyes
+        for (const [m, n, long] of [
+          [.136, 26, .07], [.118, 24, .056], [.098, 21, .05], [.077, 17, .046], [.055, 13, .042], [.034, 9, .036], [.014, 5, .03]
+        ])
+          for (let i = 0; i < n; i++) {
+            const g = ((i + any(-.25, .25)) / n) * 6.2832, x = m * Math.sin(g), y = m * 1.04 * Math.cos(g) - .004;
+            if (eyesOff(this, Math.abs(x), y) < 1.12) continue;
+            const its = any(.8, 1.15) * long, tuft = tinted(mix3(wood, ink, i % 7 === 3 && m > .1 ? .45 : any(0, .08)), any(.86, 1.12)),
+              lies = [0, .4, .75, 1].map(t => {
+                const e = m + its * t, X = e * Math.sin(g), Y_ = e * 1.04 * Math.cos(g) - .004 - .012 * t, over = Math.max(e - .125, 0);
+                return on(X, Y_, folkMask(this, X * Math.min(1, .125 / e), Y_ * Math.min(1, .125 / e)) + .002 + .02 * Math.sin(2.4 * t) - .9 * over);
+              }),
+              out = norm([-Math.sin(g) * m * 5, Math.cos(g) * m * 5, 1]);
+            if (lies.some((p, k) => k && k < 3 && eyesOff(this, Math.abs(x + its * .4 * k * Math.sin(g)), y + its * .4 * k * Math.cos(g)) < .95))
+              continue;
+            quill(
+              lies.map(p => [p, out, norm([-Math.cos(g), -Math.sin(g), 0])]),
+              any(.022, .03),
+              skull,
+              t => tinted(tuft, lerp(.78, 1.08, t)),
+              { tip: .7, under: () => tinted(tuft, .6) }
+            );
+          }
+      }
+    },
+    moon: {
+      wide: .138,
+      top: .138,
+      chin: -.138,
+      round: 2,
+      eye: [.05, .014, .0185, 1.2, 0],
+      iris: [.05, .06, .1],
+      wood: c => c,
+      carve(a, y, x) {
+        let z = -.006 * bell(y + .062 - 6 * x * x, .0055) * smooth(.052, .042, a);
+        for (const [cx, cy, e] of [
+          [-.082, .062, .021], [.092, -.03, .017], [.03, .09, .013], [-.056, -.092, .018], [.066, .078, .009], [.03, -.106, .011]
+        ]) {
+          const d = Math.hypot(x - cx, y - cy) / e;
+          z += -.007 * smooth(1, .6, d) + .0045 * bell(d - 1.12, .16);
+        }
+        return z;
+      },
+      paint(dab, { x, y, a, ink }) {
+        dab([.22, .23, .28], .75 * smooth(-.012, .012, x - .052 - 2.6 * y * y + .1 * Math.abs(y)));
+        dab([.03, .025, .03], .9 * smooth(.0075, .004, Math.abs(y + .062 - 6 * x * x)) * smooth(.054, .044, a));
+        dab(ink, .45 * smooth(.022, .008, Math.hypot(a - .078, y + .036)));
+      }
+    }
   };
-  const gw = dot(up, o), thin = (far * .0012) / s, lit = p.lit;
-  const P = (a, ra, b, rb, col, flat, glow = 0, mat = CLOTH) =>
-    piece(a, Math.max(ra, thin) * s, b, Math.max(rb, thin) * s, col, part, lit, glow, mat, up, gw, 0, flat);
-  const flatUp = k => mul(up, k), robe = p.robe, hem = .24 + .09 * sit, glass = T.kind === 'airless';
+// how a hand is held: which way its fingers go, by the person's right (the left hand's left), up and ahead; which way its palm looks; how far the
+// fingers are shut; and whether one points
+const GRIPS = {
+  hangs: [[.06, -1, .22], [-1, 0, 0], .38],
+  lap: [[-.6, -.12, .75], [-.1, -1, 0], .3],
+  pole: [[-.45, .05, .9], [-1, 0, -.3], 1],
+  tool: [[-1, 0, 0], [0, -1, .34], 1],
+  round: [[-.3, .3, .85], [-1, .1, 0], .32],
+  under: [[-.1, .15, 1], [0, 1, 0], .4],
+  tube: [[-.85, .5, .12], [0, .15, -1], .7],
+  up: [[-.1, 1, .25], [0, 0, 1], .06],
+  gives: [[-.12, .75, .65], [-1, -.1, 0], .18],
+  shows: [[.05, .45, .9], [-.3, -1, 0], 1, 1]
+};
+// What changes about somebody from one moment to the next goes there by and by: asked for by its name (a number, or some), and how quickly it goes,
+// 1/s. Who has not been to be seen for a while has it at once
+function byAndBy(p, t) {
+  const S = p.over || (p.over = { t, is: {} }), dt = t - S.t, anew = dt < 0 || dt > .3;
+  S.t = t;
+  return (name, to, quick = 6) => {
+    const was = anew ? undefined : S.is[name], k = 1 - Math.exp(-dt * quick);
+    return (S.is[name] = was === undefined ? to : to.map ? to.map((v, i) => lerp(was[i], v, k)) : lerp(was, to, k));
+  };
+}
+// Where all of it is. o: the ground under it, from the eye; t: the time
+function poisedFolk(p, o, t) {
+  const T = town, up = p.d, f = p.f, r = cross(f, up), s = p.tall, w = p.wide, sit = p.sit, over = byAndBy(p, t),
+    go = over('go', smooth(.05, .7, p.v), 10), still = STILL.matches ? 0 : 1, step = Math.sin(p.ph), low = 1 - .3 * sit,
+    roll = (.1 * step * go + .012 * Math.sin(t * .9 + p.i)) * still, bob = .035 * Math.abs(step) * go * still, hammer = p.pose === 'hammer',
+    bows = over('bows', p.bows > t && p.bows < t + 3 ? .34 : 0), stoop = over('stoop', p.pose === 'stoop' ? 1 : 0, 5),
+    hews = over('hews', hammer ? 1 : 0), eye = over('eye', p.eye),
+    lean = bows + .15 * go + .28 * Math.max(p.climb || 0, 0) * go + .5 * stoop + hews * (.12 + .1 * Math.sin(t * 6.3 + p.i)) - .3 * eye,
+    lies = (x, h, z, y) => {
+      const a = x * w + y * roll, b = z + y * lean;
+      return off3(o, r, a * s, up, h * s, f, b * s);
+    },
+    // (sitting down they sink into their robe; what is over the belt keeps its size: body)
+    at = (x, y, z) => lies(x, (y + bob) * low, z, y),
+    body = (x, y, z) => lies(x, y + bob - .249 * sit, z, y);
   // where the head looks: a little toward whoever it looks at
-  let fw = f, turn = 0;
+  let turn = 0;
   if (p.look) {
     const q = toward(up, p.look);
-    turn = clamp(Math.atan2(dot(q, r), dot(q, f)), -.9, .9); fw = veer(f, up, turn);
-  } else if (go < .5 && !hammer) {
-    turn = .5 * Math.sin(t * .31 + p.i * 2.1) * Math.max(Math.sin(t * .17 + p.i), 0) * still; fw = veer(f, up, turn);
+    turn = clamp(Math.atan2(dot(q, r), dot(q, f)), -.9, .9);
+  } else if (go < .5 && !hammer) turn = .5 * Math.sin(t * .31 + p.i * 2.1) * Math.max(Math.sin(t * .17 + p.i), 0) * still;
+  turn = over('turn', turn, 5);
+  const fw = turn ? veer(f, up, turn) : f, side = cross(fw, up), tip = .1 + .16 * go + .45 * stoop - .55 * eye,
+    face = norm(off3(EVEN, fw, Math.cos(tip), up, -Math.sin(tip), EVEN, 0)), crown = cross(side, face), head = at(0, .83, .015),
+    on = (x, y, z) => off3(head, side, x * w * s, crown, y * s, face, z * s);
+  // and the hands at whatever they are at
+  const flute = T.flute && T.flute.who === p && T.flute.on, lamp = p.lamp > .05, swing = .15 * step * go, own = tossHands(p), pot = p.holds === 'pot',
+    log = p.holds === 'log', points = p.points > t && p.points < t + 9;
+  const hands = (
+    own ||
+    [-1, 1].map(j =>
+      hammer
+        ? j > 0
+          ? [.17, .52 + .2 * Math.max(Math.sin(t * 6.3 + p.i), -.3), .24]
+          : [-.12, .42, .26]
+        : p.wave > .05 && j > 0
+          ? [.25, lerp(.4, .95, p.wave), .08 + .1 * Math.sin(t * 9) * p.wave]
+          : flute
+            ? [j > 0 ? .19 : .07, .7, .2]
+            : pot
+              ? [.116 * j, .5, .28]
+              : log
+                ? [.13 * j, .425, .215]
+                : lamp && j > 0
+                  ? [.26, .5 + .03 * step * go, .19]
+                  : sit > .5
+                    ? [.1 * j, .34, .2]
+                    : [.17 * j, .36, .07 + swing * j]
+    )
+  ).map((h, i) =>
+    over(`hand${i}`, h, own ? (toss.who === p && toss.how === 'holds' && t - toss.since > .1 ? 1e3 : 24) : hammer || p.wave > .05 ? 16 : 8)
+  );
+  const grips = [-1, 1]
+    .map(
+      j =>
+        GRIPS[
+          own
+            ? points
+              ? j > 0
+                ? 'shows'
+                : 'hangs'
+              : 'gives'
+            : hammer
+              ? j > 0
+                ? 'tool'
+                : 'lap'
+              : p.wave > .3 && j > 0
+                ? 'up'
+                : flute
+                  ? 'tube'
+                  : pot
+                    ? 'round'
+                    : log
+                      ? 'under'
+                      : lamp && j > 0
+                        ? 'pole'
+                        : sit > .5
+                          ? 'lap'
+                          : 'hangs'
+        ]
+    )
+    .map(([fingers, palm, close, one = 0], i) => [
+      over(`fingers${i}`, fingers, 8),
+      over(`palm${i}`, palm, 8),
+      over(`close${i}`, close, 8),
+      over(`one${i}`, one, 8)
+    ]);
+  return { up, f, r, s, go, sit, step, bob, still, lean, at, body, on, head, side, crown, face, hands, grips, flute, lamp, pot, log, hammer };
+}
+// and its bones by that: limb(bone, from, to, its right), frame(bone, where, its right, up and ahead); q: how far its hem hangs back, [to its right,
+// ahead]; shut: how far its lids are down; gaze: where its eyes look beside straight ahead, [to its right, up]
+function eachFolkBone(p, J, G, limb, frame, q = [0, 0], shut = 0, gaze = [0, 0]) {
+  const F = OF_FOLK, { up, f, r, s, go, sit, step, at, body, on, side, crown, face } = J, w = p.wide,
+    way = (j, [x, y, z]) => norm(off3(EVEN, r, x * j, up, y, f, z));
+  limb(F.hips, body(0, .4, 0), body(0, .6, 0), r); limb(F.chest, body(0, .6, 0), body(0, .72, .004), r);
+  limb(F.neck, body(0, .69, .004), J.head, side); frame(F.skull, J.head, side, crown, face);
+  [-1, 1].forEach((j, i) => {
+    const b = F.arms + 3 * i, a = body(.112 * j, .618, 0), c = at(...J.hands[i]), long = Math.max(.19 * s, .501 * len(sub(c, a))),
+      out = way(j, [.7, -.45, -.55]), e = joint(a, c, long, long, out), bend = cross(norm(sub(c, a)), out), fore = norm(sub(c, e)),
+      [fingers, palm, close, one] = J.grips[i], Y = way(j, fingers), Z = square(way(j, palm), Y), X = cross(Y, Z),
+      turned = k => [X, off3(EVEN, Y, Math.cos(k), Z, Math.sin(k), EVEN, 0), off3(EVEN, Z, Math.cos(k), Y, -Math.sin(k), EVEN, 0)],
+      root = off3(c, Y, .058 * s, EVEN, 0, EVEN, 0);
+    limb(b, a, e, bend); limb(b + 1, e, c, bend); frame(b + 2, c, X, Y, Z);
+    frame(F.fingers + i, root, ...turned(1.75 * close));
+    if (i) frame(F.points, root, ...turned(lerp(1.75 * close, .05, one)));
+    // (what of the sleeve is not round the arm hangs from it)
+    const hang = norm(mix3(fore, mul(up, -1), .62 * smooth(1, .2, -dot(fore, up))));
+    frame(F.cuffs + i, off3(c, fore, -.045 * s, EVEN, 0, EVEN, 0), square(bend, hang), hang, cross(square(bend, hang), hang));
+    // a boot: it is lifted and set down heel first; and sitting down their toes look out from under the robe
+    const lift = Math.max(-Math.cos(p.ph) * j, 0) * go, toes = lerp(-.5 * lift + .3 * Math.max(step * j, 0) * go, 1.35, sit),
+      Zb = norm(off3(EVEN, f, Math.cos(toes), up, Math.sin(toes), EVEN, 0));
+    frame(
+      F.boots + i,
+      off3(at(.075 * j, 0, 0), f, (.15 * step * j * go + .385 * sit) * s, up, (.036 + .06 * lift + .012 * sit) * s, EVEN, 0),
+      r,
+      cross(r, Zb),
+      Zb
+    );
+    const E = folkEye(G, j), Ze = norm(off3(EVEN, side, E.looks[0], crown, E.looks[1], face, E.looks[2])), Xe = square(side, Ze), Ye = cross(Xe, Ze),
+      oe = on(E.at[0] / w, E.at[1], E.at[2]),
+      rolls = (a, b) => {
+        const z = norm(off3(EVEN, Ze, Math.cos(b), Ye, Math.sin(b), Xe, Math.tan(a)));
+        return [square(Xe, z), z];
+      };
+    const [Xg, Zg] = rolls(...gaze);
+    frame(F.eyes + i, oe, Xg, cross(Xg, Zg), Zg);
+    const a_ = 1.5 * shut;
+    frame(F.lids + i, oe, Xe, off3(EVEN, Ye, Math.cos(a_), Ze, Math.sin(a_), EVEN, 0), off3(EVEN, Ye, -Math.sin(a_), Ze, Math.cos(a_), EVEN, 0));
+  });
+  // the hem, by eight places round it: the foot that goes ahead takes it along, the rest hangs back; sitting down it lies round them, and over their knees
+  for (let k = 0; k < 8; k++) {
+    const a = (k * Math.PI) / 4, x = Math.sin(a), z = Math.cos(a), foot = step * Math.sign(x || step) * go,
+      pushes = .1 * Math.max(foot, 0) * smooth(-.3, .7, z), wide = lerp(.243, .35, sit), deep = lerp(.24, z > 0 ? .4 : .27, sit);
+    limb(
+      F.hem + k,
+      body(.135 * x, .425, .112 * z),
+      off3(at(wide * x, 0, deep * z), r, q[0] * s, f, (q[1] + pushes) * s, up, (.062 + .05 * pushes + .02 * sit * smooth(.3, .9, z)) * s),
+      off3(EVEN, r, z, f, -x, EVEN, 0)
+    );
   }
-  const rs = cross(fw, up), tip = .1 + .16 * go + .45 * stoop - .55 * p.eye, face = norm(add(mul(fw, Math.cos(tip)), mul(up, -Math.sin(tip)))),
-    crown = cross(rs, face), hd = at(0, .83, .015);
-  const on = (x, y, z) => {
-    const a = x * w;
-    return [
-      hd[0] + (rs[0] * a + crown[0] * y + face[0] * z) * s,
-      hd[1] + (rs[1] * a + crown[1] * y + face[1] * z) * s,
-      hd[2] + (rs[2] * a + crown[2] * y + face[2] * z) * s
-    ];
+  const ends = body(-.06, .425, .135);
+  limb(F.ends, ends, off3(ends, up, -.17 * s * lerp(1, .55, sit), r, 1.3 * q[0] * s, f, (.02 + 1.3 * q[1] + .12 * sit) * s), r);
+  limb(F.tip, on(0, .26, -.045), off3(on(0, .42, -.12), r, -.7 * q[0] * s, f, .7 * q[1] * s, EVEN, 0), side);
+}
+// where an eye is in the mask, how large, and which way it looks out
+const folkEye = (G, j) => {
+  const M = MASKS[G.mask], [x, y, r] = M.eye;
+  return { at: [x * j, y, folkMask(M, x, y) - .86 * r], r, tall: M.eye[3], looks: [.16 * j, 0, 1] };
+};
+// how far from the middle of an eye a place on the mask is, in eyes
+const eyesOff = (M, a, y) => { const [ex, ey, er, high, slant] = M.eye; return Math.hypot((a - ex) / er, (y - ey - slant * (a - ex)) / (er * high)); };
+// how far a mask comes out before the middle of the head at x, y: the round of the wood, and what has been carved from it; holes: whether its eyes are cut out
+function folkMask(M, x, y, holes = false) {
+  const a = Math.abs(x), k = (y - M.chin) / (M.top - M.chin),
+    z = .088 + .062 * dome(x / (M.wide * 1.35), 0) * Math.max(1 - Math.abs(2 * k - 1.05) ** 3 * .5, 0) + M.carve(a, y, x);
+  return holes ? z - .04 * smooth(1.14, .94, eyesOff(M, a, y)) : z;
+}
+// Grows the skin of one of them. B: who that is (garb()); all of it is as if it stood one metre high
+function* growsFolk(B) {
+  const F = OF_FOLK, { G, K, robe, trim, brim, mask, hat, own, kid, specs } = B, w = B.wide,
+    axes = [
+      [-1, 0, 0], [0, 1, 0], [0, 0, 1]
+    ],
+    [right, up, ahead] = axes,
+    bones = Array(OF_BEAST.bones)
+      .fill(null)
+      .map(() => ({ o: [0, 0, 0], X: axes[0], Y: axes[1], Z: axes[2], long: 1 })),
+    M = MASKS[G.mask],
+    limb = (b, a, c, r) => {
+      const v = sub(c, a), long = Math.max(len(v), 1e-4), Y = mul(v, 1 / long), X = square(r, Y);
+      bones[b] = { o: a, X, Y, Z: cross(Y, X), long };
+    },
+    frame = (b, o, X, Y, Z) => {
+      bones[b] = { o, X, Y, Z, long: 1 };
+    };
+  // (it is made standing, its arms a little out from it)
+  const J = poisedFolk(
+    {
+      d: up,
+      f: ahead,
+      tall: 1,
+      wide: w,
+      i: 0,
+      ph: 0,
+      v: 0,
+      sit: 0,
+      eye: 0,
+      lamp: 0,
+      wave: 0,
+      look: ahead,
+      hands: [
+        [-.33, .43, .04], [.33, .43, .04]
+      ]
+    },
+    [0, 0, 0],
+    0
+  );
+  J.grips = [
+    [...GRIPS.hangs, 0], [...GRIPS.hangs, 0]
+  ];
+  J.face = ahead; J.crown = up; J.side = right; J.on = (x, y, z) => [-x * w, .83 + y, .015 + z];
+  eachFolkBone({ wide: w, ph: 0 }, J, G, limb, frame);
+  const { knots, tri, knot, plain, sheet, patch, loft, quill } = weaves(fleshed([]), bones, () => .05, null), r = mulberry(Math.floor(own * 1e9)),
+    any = (a, b) => a + (b - a) * r(), dark = [.016, .011, .009], at = (x, y, z) => [-x * w, y, z], on = J.on, tau = 2 * Math.PI,
+    skull = [[F.skull, 1]];
+  // cloth over a net of places: the way each faces is taken from those round it. dye: its colour, by row and column; round: whether the last column
+  // meets the first
+  const drape = (rows, holds, dye, { round = true, kind = 2, inside = false } = {}) => {
+    const n = rows[0].length, get = (i, k) => rows[clamp(i, 0, rows.length - 1)][round ? (k + n) % n : clamp(k, 0, n - 1)];
+    sheet(
+      rows.map((row, i) =>
+        row.map((p, k) => {
+          let v = cross(sub(get(i, k + 1), get(i, k - 1)), sub(get(i + 1, k), get(i - 1, k)));
+          v = len(v) > 1e-9 ? norm(v) : up;
+          return knot(p, inside ? mul(v, -1) : v, holds(i, k), dye(i, k), kind ? null : [0, i * .05, 0], kind);
+        })
+      ),
+      round
+    );
   };
+  const outwards = (from, j = 1) => {
+    let sum = 0;
+    for (let i = from; i < knots.length; i++) sum += dot(knots[i].n, [knots[i].p[0], 0, knots[i].p[2]]);
+    if (sum * j > 0) return;
+    for (let i = from; i < knots.length; i++) knots[i].n = mul(knots[i].n, -1);
+    for (let i = 0; i < tri.length; i += 3) if (tri[i] >= from) [tri[i + 1], tri[i + 2]] = [tri[i + 2], tri[i + 1]];
+  };
+  // a pipe of rings: [middle, how wide, the bones it holds to, its colour]
+  const pipe = (path, sides, flat = 1) => {
+    let X = null;
+    loft(
+      path.map(([p, wide, holds, hue], i) => {
+        const T_ = norm(sub(path[Math.min(i + 1, path.length - 1)][0], path[Math.max(i - 1, 0)][0]));
+        X = square(X || (Math.abs(T_[1]) > .8 ? ahead : up), T_);
+        return [p, X, cross(T_, X), wide * flat, wide, holds, hue];
+      }),
+      sides
+    );
+  };
+  const second = tinted(mix3(robe, trim, .15), .5), leather = tinted(mix3(brim, [.12, .06, .03], .6), .8),
+    glove = tinted(mix3(leather, mask, .3), 1.1), pelt = mix3([.3, .22, .15], brim, .25),
+    hemOf = a => {
+      const k = ((((a / tau) * 8) % 8) + 8) % 8, i = Math.floor(k);
+      return [
+        [F.hem + i, 1 - (k - i)],
+        [F.hem + ((i + 1) % 8), k - i]
+      ];
+    };
+  // ---- the robe
+  const Y = [.665, .645, .618, .585, .545, .5, .46, .427, .4, .36, .31, .255, .2, .16, .132, .116, .1, .084, .068, .052], many = 48,
+    ph = [any(0, 6), any(0, 6), any(0, 6)],
+    wideAt = y => [
+      keyed(-y, [-.665, .078], [-.64, .122], [-.61, .148], [-.545, .148], [-.427, .138], [-.36, .158], [-.2, .205], [-.05, .245]),
+      keyed(-y, [-.665, .072], [-.64, .09], [-.61, .104], [-.545, .114], [-.427, .115], [-.36, .137], [-.2, .195], [-.05, .242])
+    ],
+    falls = (a, y) => {
+      const k = smooth(.44, .1, y);
+      return (
+        .026 * k * (.55 * Math.cos(9 * a + ph[0]) + .35 * Math.cos(5 * a + ph[1]) + .3 * Math.cos(14 * a + ph[2])) +
+        .0035 * smooth(.5, .43, y) * Math.cos(22 * a)
+      );
+    },
+    seam = .2 + .12 * own,
+    fur = G.hem === 'fur';
+  const ring = (y, n, off = 0, deep = 1) =>
+    Array.from({ length: n }, (_, k) => {
+      const a = Math.PI + (k / n) * tau, [x, z] = wideAt(y), d = deep * falls(a, y) + off;
+      return at(Math.sin(a) * (x + d), y - .006 * smooth(.2, .05, y) * Math.cos(9 * a + ph[0]), Math.cos(a) * (z + d));
+    });
+  const woven = (i, k) => {
+    // (the edge of it, as it is woven there)
+    const y = Y[i], m = i - 14;
+    if (m < 0) return null;
+    if (G.hem === 'teeth') return m === 0 || m > 4 ? trim : (k % 6 < 3 ? k % 3 : 2 - (k % 3)) + 1 >= m ? trim : robe;
+    if (G.hem === 'waves') return m < 2 + 1.6 * Math.cos((k * tau) / 8) ? null : m % 2 ? trim : tinted(trim, .62);
+    if (G.hem === 'lines') return m % 2 ? trim : null;
+    if (G.hem === 'leaves') return m > 3 ? trim : (k + m) % 4 === 0 ? tinted(trim, .8) : null;
+    return y > 0 && fur ? tinted(pelt, .8 + (.4 * ((k * 7 + i * 3) % 5)) / 5) : null;
+  };
+  let from = knots.length;
+  drape(
+    Y.map(y => ring(y, many)),
+    (i, k) => {
+      const y = Y[i], a = Math.PI + (k / many) * tau, h = smooth(.42, .3, y), c = smooth(.52, .63, y);
+      return h > 0
+        ? [[F.hips, 1 - h], ...hemOf(a).map(([b, v]) => [b, v * h])]
+        : [
+            [F.hips, 1 - c],
+            [F.chest, c]
+          ];
+    },
+    (i, k) => {
+      const a = Math.PI + (k / many) * tau, off = Math.abs(Math.atan2(Math.sin(a - seam), Math.cos(a - seam))), edge = woven(i, k),
+        shade = lerp(1, .72, smooth(.004, -.02, falls(a, Y[i])));
+      return plain(edge || (off < .1 && G.hem !== 'none' ? trim : robe), shade);
+    }
+  );
+  outwards(from);
+  // and one under it, that looks out below
+  from = knots.length;
+  drape(
+    [.26, .2, .14, .09, .034].map(y => ring(Math.max(y, .05), many, -.034, .5).map(p => [p[0], y, p[2]])),
+    (i, k) => hemOf(Math.PI + (k / many) * tau),
+    i => plain(i > 2 ? second : tinted(second, .5))
+  );
+  outwards(from);
+  yield;
+  // ---- its belt, with a knot and two ends; and a pouch, for most
+  const belt = own < .5 ? tinted(trim, .9) : leather;
+  from = knots.length;
+  drape(
+    [
+      [.442, .003], [.434, .011], [.42, .011], [.412, .003]
+    ].map(([y, d]) => ring(y, 32, d)),
+    () => [[F.hips, 1]],
+    i => plain(belt, i % 3 ? 1 : .7)
+  );
+  outwards(from);
+  loft(
+    [
+      [-.012, .004], [-.006, .014], [.004, .017], [.012, .004]
+    ].map(([z, e]) => [at(-.06, .427, .13 + z), right, up, e, e, [[F.hips, 1]], belt]),
+    8
+  );
+  for (const j of [-1, 1]) {
+    const way = [0, .3, .65, 1].map(k => [at(-.06 + j * (.008 + .016 * k), .425 - (.15 + .025 * j) * k, .14 + .02 * k), ahead, right]);
+    quill(way, .026, [[F.ends, 1]], t => (t > .8 ? tinted(belt, .6) : belt), { tip: .1, soft: .4, under: () => tinted(belt, .7) });
+  }
+  if (!kid && (own * 7) % 1 < .7) {
+    const c = at(.15, .37, .062),
+      e = [
+        [.034, .3], [.03, .8], [.012, 1], [-.02, 1], [-.036, .7], [-.042, .1]
+      ];
+    loft(
+      e.map(([y, k]) => [
+        [c[0], c[1] + y, c[2]],
+        norm([.25, 0, 1]),
+        norm([-1, 0, .25]),
+        .034 * k,
+        .02 * k,
+        [
+          [F.hips, .66],
+          [F.hem + 1, .17],
+          [F.hem + 2, .17]
+        ],
+        y > .02 ? tinted(leather, .7) : leather
+      ]),
+      9
+    );
+  }
+  yield;
+  // ---- its arms: a sleeve round each, that opens toward the hand; the hand, with its fingers and its thumb
+  [-1, 1].forEach((j, i) => {
+    const b = F.arms + 3 * i, a = bones[b].o, e = bones[b + 1].o, c = bones[b + 2].o, U = [[b, 1]], L = [[b + 1, 1]], Q = [[F.cuffs + i, 1]],
+      hue = fur ? tinted(robe, .95) : robe, cuff = fur ? pelt : trim,
+      inner = [
+        at(.07 * j, .625, 0),
+        .058,
+        [
+          [F.chest, .7], [b, .3]
+        ],
+        hue
+      ];
+    pipe(
+      [
+        inner,
+        [
+          mix3(a, e, .1),
+          .062,
+          [
+            [b, .75], [F.chest, .25]
+          ],
+          hue
+        ],
+        [mix3(a, e, .5), .057, U, hue],
+        [
+          mix3(a, e, .85),
+          .056,
+          [
+            [b, .7],
+            [b + 1, .3]
+          ],
+          hue
+        ],
+        [
+          mix3(e, c, .15),
+          .056,
+          [
+            [b, .3],
+            [b + 1, .7]
+          ],
+          hue
+        ],
+        [mix3(e, c, .45), .057, L, hue],
+        [mix3(e, c, .62), .054, L, hue],
+        [mix3(e, c, .8), .048, L, tinted(hue, .5)]
+      ],
+      12
+    );
+    // (the end of the sleeve, wider than the arm and hanging down from it)
+    const C = bones[F.cuffs + i],
+      ends = [
+        [-.062, .064, .064, -.004, hue], [-.03, .069, .071, .002, hue], [.004, .075, .08, .01, hue], [.012, .078, .084, .013, cuff],
+        [.044, .081, .091, .02, cuff],
+        [.043, .073, .083, .02, tinted(cuff, .5)],
+        [0, .058, .06, .01, dark]
+      ];
+    loft(
+      ends.map(([y, wide, deep, d, q], k) => [
+        off3(C.o, C.Y, y, C.Z, -d, EVEN, 0),
+        C.X,
+        C.Z,
+        wide * .82,
+        deep * .82,
+        k
+          ? Q
+          : [
+              [F.cuffs + i, .5],
+              [b + 1, .5]
+            ],
+        q
+      ]),
+      12
+    );
+    const H = bones[b + 2], P = (x, y, z) => off3(H.o, H.X, x * 1.2, H.Y, y * 1.2, H.Z, z * 1.2), N = [[b + 2, 1]], fingers = [[F.fingers + i, 1]],
+      axis = (p, q) => {
+        const t = norm(sub(q, p)), x = square(H.X, t);
+        return [x, cross(t, x)];
+      };
+    loft(
+      [
+        [-.03, .017, .014], [-.005, .021, .015], [.02, .026, .0145], [.042, .027, .012], [.052, .02, .008]
+      ].map(([y, a_, d]) => [
+        P(0, y, 0),
+        H.X,
+        H.Z,
+        a_ * 1.2,
+        d * 1.2,
+        y < -.01
+          ? [
+              [b + 2, .5],
+              [b + 1, .5]
+            ]
+          : N,
+        glove
+      ]),
+      9
+    );
+    [
+      [.02, .04], [.0068, .046], [-.0068, .044], [-.02, .035]
+    ].forEach(([x, long], n) => {
+      const its = i && n === 0 ? [[F.points, 1]] : fingers, x_ = x * j;
+      loft(
+        [0, .45, .85, 1].map((k, m) => [
+          P(x_ * (1 + .1 * k), .044 + long * k, .002),
+          H.X,
+          H.Z,
+          .0082 * [1, .95, .8, .3][m] * 1.2,
+          .008 * [1, .95, .8, .3][m] * 1.2,
+          m
+            ? its
+            : [
+                [b + 2, .4],
+                [its[0][0], .6]
+              ],
+          m > 1 ? tinted(glove, .92) : glove
+        ]),
+        6
+      );
+    });
+    const t0 = P(.02 * j, .004, .006), t1 = P(.043 * j, .038, .016), [X, Z] = axis(t0, t1);
+    loft(
+      [0, .4, .8, 1].map((k, m) => [mix3(t0, t1, k), X, Z, .0105 * [1, 1, .85, .3][m], .0105 * [1, 1, .85, .3][m], N, glove]),
+      6
+    );
+    // and a boot, broad at the toe
+    const S = bones[F.boots + i], O = [[F.boots + i, 1]], shoe = tinted(leather, .75);
+    loft(
+      [
+        [-.05, .012, .012, 0], [-.044, .026, .026, 0], [-.02, .031, .034, .004], [.02, .034, .031, .002], [.055, .037, .025, -.002],
+        [.082, .03, .02, -.002], [.096, .01, .008, 0]
+      ].map(([z, x, y, d]) => [off3(S.o, S.Z, z, S.Y, d - .006, EVEN, 0), right, up, x, y, O, shoe]),
+      10
+    );
+    loft(
+      [
+        [0, .03], [.05, .033], [.1, .036], [.15, .038]
+      ].map(([y, e]) => [off3(S.o, S.Y, y, S.Z, -.018, EVEN, 0), right, ahead, e, e, O, y > .08 ? tinted(shoe, 1.3) : shoe]),
+      9
+    );
+  });
+  yield;
+  // ---- what goes round its shoulders
+  const capes = { wool: .485, scales: .5, shawl: .455, fur: .52, hide: .5, leaves: .5, quilt: .53 },
+    edgeAt = a => capes[G.cape] - (G.cape === 'shawl' ? .075 * Math.max(Math.cos(a), 0) ** 3 : 0), cN = 40,
+    cloak = G.cape === 'hide' ? tinted(leather, 1.1) : G.cape === 'fur' ? tinted(pelt, .85) : tinted(mix3(robe, trim, own > .6 ? .5 : .12), .92),
+    capeAt = (a, k, off = 0) => {
+      const y = lerp(.712, edgeAt(a), k), x = keyed(k, [0, .08], [.18, .105], [.4, .158], [.7, .19], [1, .203]),
+        z = keyed(k, [0, .076], [.18, .092], [.4, .122], [.7, .146], [1, .162]), puff = G.cape === 'quilt' ? .011 * Math.abs(Math.sin(k * 9.4)) : 0,
+        fold = .006 * smooth(.3, 1, k) * Math.cos(8 * a + ph[1]) + off + puff;
+      return at(Math.sin(a) * (x + fold), y, Math.cos(a) * (z + fold));
+    },
+    capeHolds = (a, k) => {
+      const arm = .5 * smooth(.35, .9, Math.abs(Math.sin(a))) * smooth(.15, .8, k), n = .5 * smooth(.2, 0, k);
+      return [[F.chest, 1 - arm - n], ...(arm > 0 ? [[F.arms + (Math.sin(a) > 0 ? 3 : 0), arm]] : []), ...(n > 0 ? [[F.neck, n]] : [])];
+    },
+    capeRows = [0, .1, .22, .36, .5, .62, .74, .755, .815, .83, .89, .905, .96, 1];
+  from = knots.length;
+  drape(
+    capeRows.map(k => Array.from({ length: cN }, (_, m) => capeAt(Math.PI + (m / cN) * tau, k))),
+    (i, m) => capeHolds(Math.PI + (m / cN) * tau, capeRows[i]),
+    (i, m) => {
+      // (rows 7 and 8, 9 and 10, 11 and on lie close to each other, so that what is woven there has an edge)
+      const band_ = i < 7 ? 0 : i < 9 ? 1 : i < 11 ? 2 : 3;
+      if (G.cape === 'wool') return plain(band_ === 1 || band_ === 3 || (band_ === 2 && m % 4 < 2) ? trim : cloak);
+      if (G.cape === 'shawl') return plain(band_ & 1 || i === 3 ? trim : cloak);
+      if (G.cape === 'hide') return plain(band_ === 1 && m % 2 ? trim : cloak, band_ === 3 ? .6 : 1);
+      if (G.cape === 'quilt') return plain(i % 3 === 2 ? trim : cloak);
+      return plain(cloak);
+    },
+    { kind: G.cape === 'fur' ? 0 : 2 }
+  );
+  outwards(from); from = knots.length;
+  drape(
+    [.9, 1].map(k => Array.from({ length: cN }, (_, m) => capeAt(Math.PI + (m / cN) * tau, k, -.006))),
+    (i, m) => capeHolds(Math.PI + (m / cN) * tau, 1),
+    () => plain(dark)
+  );
+  outwards(from, -1);
+  if (G.cape !== 'leaves' && G.cape !== 'scales') {
+    const c = capeAt(0, .5, .006), out = norm([0, .35, 1]), hi = norm(cross(right, out));
+    loft(
+      [
+        [0, .019], [.006, .02], [.011, .013], [.012, .001]
+      ].map(([d, e], i) => [add(c, mul(out, d)), right, hi, e, e, [[F.chest, 1]], i > 1 ? tinted(trim, 1.1) : leather]),
+      9
+    );
+  }
+  // what hangs from it, or lies on it in rows: leaves, scales, tassels, or its fur. (from a place on it down along it)
+  const hangs = (a, k0, long, width, hue, how, out = .5) => {
+    const steps = [0, .35, .7, 1].map(u => {
+      const k = k0 + long * u, p = capeAt(a, Math.min(k, 1), .004 + .012 * out * u), over = Math.max(k - 1, 0) * .24, q = [p[0], p[1] - over, p[2]],
+        n = norm([q[0], .25 * Math.hypot(q[0], q[2]), q[2]]);
+      return [q, n, norm(cross(n, up))];
+    });
+    quill(steps, width, capeHolds(a, k0), hue, how);
+  };
+  if (G.cape === 'leaves' || G.cape === 'scales')
+    for (const [row, k0] of [
+      [0, .74], [1, .5], [2, .27], [3, .08]
+    ]) {
+      const n = [24, 22, 18, 13][row], leaf = G.cape === 'leaves', a0 = any(0, 1);
+      for (let m = 0; m < n; m++) {
+        const a = ((m + a0 + .5 * (row % 2)) / n) * tau, q = any(.8, 1.15),
+          hue = leaf
+            ? tinted(mix3(mix3([.09, .2, .045], trim, any(0, .45)), robe, .15), q)
+            : tinted(row % 2 ? mix3(robe, trim, .75) : mix3(robe, [.9, .85, .8], .3), q);
+        hangs(
+          a,
+          k0,
+          leaf ? .4 : .34,
+          leaf ? .052 : [.055, .056, .055, .05][row],
+          (t, e) => tinted(hue, leaf ? (e ? .8 : 1.25) * lerp(.75, 1.1, t) : lerp(.7, 1.15, t)),
+          { tip: leaf ? .75 : .45, soft: leaf ? 1 : .5, under: () => tinted(hue, .5) }
+        );
+      }
+    }
+  if (G.cape === 'shawl' || G.cape === 'wool')
+    for (let m = 0; m < 34; m++) {
+      const a = ((m + .5) / 34) * tau;
+      hangs(
+        a,
+        .985,
+        G.cape === 'wool' ? .12 : .2,
+        .011,
+        t => (t < .25 ? trim : tinted(trim, .85)),
+        { tip: .2, soft: .4, under: () => tinted(trim, .6) },
+        .2
+      );
+    }
+  if (G.cape === 'fur')
+    for (let m = 0; m < 110; m++) {
+      const a = any(0, tau), k0 = m < 60 ? any(.86, .98) : any(.02, .85), hue = tinted(pelt, any(.75, 1.5));
+      hangs(
+        a,
+        k0,
+        any(.12, .2),
+        any(.022, .034),
+        t => tinted(hue, lerp(.7, 1.1, t)),
+        { tip: .85, soft: .8, under: () => tinted(hue, .6) },
+        any(.6, 1.6)
+      );
+    }
+  if (fur)
+    for (let m = 0; m < 60; m++) {
+      const a = ((m + any(0, .6)) / 60) * tau, [x, z] = wideAt(.1), hue = tinted(pelt, any(.75, 1.5)), d = falls(a, .1),
+        way = [0, .5, 1].map(u => [
+          at(Math.sin(a) * (x + d + .004 + .01 * u), .125 - .075 * u, Math.cos(a) * (z + d + .004 + .01 * u)),
+          norm([-Math.sin(a), .1, Math.cos(a)]),
+          norm([Math.cos(a), 0, Math.sin(a)])
+        ]);
+      quill(way, any(.026, .036), hemOf(a), t => tinted(hue, lerp(.75, 1.1, t)), { tip: .8, soft: .8 });
+    }
+  yield;
+  // ---- its head: a cloth over it and down its neck
+  const under = hat === 2 ? robe : tinted(robe, .42), wideH = hat === 2 ? 1.06 : 1,
+    hood = [
+      [.078, .112, .128, 0], [.06, .134, .152, .004], [.02, .146, .164, .01], [-.03, .146, .166, .012], [-.08, .13, .15, .008],
+      [-.12, .094, .112, 0], [-.143, .035, .045, -.004], [-.146, .001, .001, -.004]
+    ];
+  loft(
+    hood.map(([z, x, y, d], i) => [on(0, d, z), right, up, x * wideH * w, y * wideH, skull, i === 0 && hat === 2 ? trim : under]),
+    20
+  );
+  loft(
+    [
+      [.745, .098, .1, [[F.skull, 1]]],
+      [
+        .715,
+        .088,
+        .088,
+        [
+          [F.skull, .5], [F.neck, .5]
+        ]
+      ],
+      [
+        .69,
+        .086,
+        .082,
+        [
+          [F.neck, .6], [F.chest, .4]
+        ]
+      ],
+      [.66, .1, .085, [[F.chest, 1]]]
+    ].map(([y, x, z, holds]) => [[0, y, -.012], right, ahead, x * w, z, holds, tinted(under, .8)]),
+    14
+  );
+  // a seam over it from the brow to the nape, and the strap that holds its mask, knotted behind. (cowlAt: how wide and how high the cloth is so far back)
+  const cowlAt = z => {
+    let i = 0;
+    while (i < hood.length - 2 && z < hood[i + 1][0]) i++;
+    const u = clamp((hood[i][0] - z) / (hood[i][0] - hood[i + 1][0]), 0, 1);
+    return [1, 2, 3].map(k => lerp(hood[i][k], hood[i + 1][k], u) * (k < 3 ? wideH : 1));
+  };
+  const cowlRows = [.075, .04, .005, -.03, -.06, -.09, -.12, -.132, -.143, -.146],
+    ribbonOn = (at, wide, hue) => {
+      const along = at.map(([p], i) => norm(sub(at[Math.min(i + 1, at.length - 1)][0], at[Math.max(i - 1, 0)][0])));
+      sheet(
+        [
+          [1, 0], [.6, .0045], [-.6, .0045], [-1, 0]
+        ].map(([k, d]) =>
+          at.map(([p, side], i) =>
+            knot(off3(p, side, k * wide, norm(cross(along[i], side)), d + .001, EVEN, 0), norm(cross(along[i], side)), skull, plain(hue, d ? 1 : .6))
+          )
+        )
+      );
+    };
+  ribbonOn(
+    [
+      ...cowlRows.map(z => [z, -1]),
+      ...cowlRows
+        .slice(0, -1)
+        .reverse()
+        .map(z => [z, 1])
+    ].map(([z, j]) => {
+      const [x, y, d] = cowlAt(z);
+      return [on(j * (x * Math.sqrt(Math.max(1 - ((.02 - d) / y) ** 2, 0)) + .002), .02, z - (z < -.14 ? .004 : 0)), up];
+    }),
+    .012,
+    leather
+  );
+  if (hat !== 1 && hat !== 3)
+    ribbonOn(
+      [
+        ...cowlRows.slice(1).map(z => [z, 1]),
+        ...cowlRows
+          .slice(4, -1)
+          .reverse()
+          .map(z => [z, -1])
+      ].map(([z, j]) => {
+        const [, y, d] = cowlAt(z);
+        return [on(0, d + j * (y + .001), z - (z < -.14 ? .002 : 0)), right];
+      }),
+      .006,
+      tinted(trim, .7)
+    );
+  loft(
+    [
+      [-.016, .004], [-.008, .015], [.006, .016], [.014, .004]
+    ].map(([x, e]) => [on(x, .02, -.158 * wideH), up, ahead, e, e * .8, skull, leather]),
+    8
+  );
+  for (const j of [-1, 1])
+    quill(
+      [0, .4, .75, 1].map(k => [on(j * (.006 + .03 * k), .018 - .1 * k, -.162 * wideH - .012 * Math.sin(k * 3)), [0, .1, -1], right]),
+      .02,
+      [
+        [F.skull, .75], [F.chest, .25]
+      ],
+      t => tinted(leather, lerp(1.1, .8, t)),
+      { tip: .2, soft: .5, under: () => tinted(leather, .6) }
+    );
+  // ---- and its mask, a leaf of wood: before, and its edge; the paint is that one's own
+  const cols = [0, .05, .1, .15, .2, .26, .31, .36, .41, .46, .51, .56, .62, .69, .77, .86, .94, 1],
+    xs = [
+      ...cols
+        .slice(1)
+        .reverse()
+        .map(v => -v),
+      ...cols
+    ],
+    rows_ = [
+      0, .035, .08, .13, .18, .23, .28, .33, .375, .41, .44, .47, .5, .53, .56, .59, .62, .65, .69, .735, .78, .83, .88, .93, .97,
+      1
+    ],
+    place = (u, v) => {
+      const full = Math.max(1 - Math.abs(2 * v - 1.04) ** M.round, 0) ** (1 / M.round),
+        q = [u * M.wide * Math.max(full, .16), lerp(M.chin, M.top, v)];
+      if (M.edge) M.edge(q, u, v);
+      return q;
+    };
+  const wood = M.wood(mask), ink = tinted(mix3(trim, robe, (own * 13) % 1 > .4 ? .9 : .1), .85),
+    painted = (x, y) => {
+      let c = tinted(wood, .93 + .07 * Math.sin(x * 150 + 3 * Math.sin(y * 26 + own * 9)));
+      const a = Math.abs(x), d = eyesOff(M, a, y),
+        dab = (q, k) => {
+          c = mix3(c, q, clamp(k, 0, 1));
+        };
+      M.paint(dab, { x, y, a, d, ink, own }); dab(dark, .9 * smooth(1.2, 1.06, d));
+      return c;
+    };
+  const front = rows_.map(v => xs.map(u => place(u, v))), lies = front.map(row => row.map(([x, y]) => on(x, y, folkMask(M, x, y, true)))),
+    slope = (x, y) => {
+      const e = .0035, a = folkMask(M, x + e, y, true) - folkMask(M, x - e, y, true), b = folkMask(M, x, y + e, true) - folkMask(M, x, y - e, true);
+      return norm([a / (2 * e), -b / (2 * e), 1]);
+    };
+  const leaf = [];
+  yield;
+  for (const [i, row] of front.entries()) {
+    leaf.push(row.map(([x, y], k) => knot(lies[i][k], slope(x, y), skull, plain(painted(x, y)))));
+    if (i % 7 === 6) yield;
+  }
+  sheet(leaf);
+  const rim = [];
+  for (let k = 0; k < xs.length; k++) rim.push([0, k]);
+  for (let i = 1; i < rows_.length; i++) rim.push([i, xs.length - 1]);
+  for (let k = xs.length - 2; k >= 0; k--) rim.push([rows_.length - 1, k]);
+  for (let i = rows_.length - 2; i > 0; i--) rim.push([i, 0]);
+  // (the last ring lies within the cloth, so that it has a back too)
+  sheet(
+    [
+      [0, 0, .5, .72], [.012, .003, -.2, .72], [.05, -.008, -.6, .45], [.056, -.08, -4, .3]
+    ].map(([d, wider, back, shade]) =>
+      rim.map(([i, k]) => {
+        const p = lies[i][k], m = norm([p[0], p[1] - .82, 0]);
+        return knot([p[0] + m[0] * wider, p[1] + m[1] * wider, p[2] - d], norm(add(m, [0, 0, back])), skull, plain(tinted(wood, shade)));
+      })
+    ),
+    true
+  );
+  yield;
+  if (M.parts) M.parts({ on, loft, quill, pipe, skull, ink, wood, hat, any, right, up });
+  yield;
+  // its eyes behind it, and lids to them
+  [-1, 1].forEach((j, i) => {
+    const E = folkEye(G, j), high = A => ({ ...A, Y: mul(A.Y, E.tall) }), lid = tinted(painted(E.at[0], E.at[1] + E.r * E.tall * 1.5), .85);
+    patch(
+      high(bones[F.eyes + i]),
+      E.r,
+      1.35,
+      -1.35,
+      8,
+      () => 1,
+      F.eyes + i,
+      () => plain(M.iris),
+      1
+    );
+    patch(
+      high(bones[F.lids + i]),
+      E.r,
+      2.8,
+      a => 1.02 - .1 * a * a,
+      6,
+      () => 1.05,
+      F.lids + i,
+      () => plain(lid),
+      2
+    );
+    patch(
+      high(bones[F.lids + i]),
+      E.r,
+      -2,
+      a => -.98 + .1 * a * a,
+      3,
+      () => 1.045,
+      F.skull,
+      () => plain(tinted(lid, .8)),
+      2
+    );
+    if (specs) {
+      const c = E.at, e0 = E.r + .013, turnTo = (q, e, z) => on((c[0] + e * Math.cos(q)) / w, c[1] + e * Math.sin(q), z);
+      sheet(
+        [
+          [-.0055, .0], [0, .005], [.0055, .0]
+        ].map(([e, z]) =>
+          Array.from({ length: 16 }, (_, k) => {
+            const q = (k / 16) * tau;
+            return knot(turnTo(q, e0 + e, c[2] + .036 + z), norm([-Math.cos(q) * e * 140, Math.sin(q) * e * 140, 1]), skull, plain([.55, .34, .1]));
+          })
+        ),
+        true
+      );
+    }
+  });
+  // ---- what it has on its head
+  const T = [[F.tip, 1]], ringOn = (y, x, z, dz, hue, holds = skull) => [on(0, y, dz), right, ahead, x * w, z, holds, hue], hatN = 24,
+    seam2 = tinted(brim, .7), band = tinted(trim, .95);
+  if (K !== 'airless') {
+    if (hat === 0) {
+      // a wide one of straw, sewn round and round, a cord under the chin
+      const go = [];
+      for (let k = 0; k <= 11; k++) {
+        const u = k / 11;
+        go.push(
+          ringOn(lerp(.262, .108, u ** 1.25) + .004 * (k % 2), lerp(.012, .3, u), lerp(.012, .29, u), .0, tinted(brim, k % 2 ? .82 : 1.08))
+        );
+      }
+      go.push(ringOn(.1, .3, .29, 0, seam2), ringOn(.112, .2, .19, 0, tinted(brim, .5)), ringOn(.13, .12, .12, 0, tinted(brim, .35)));
+      loft([ringOn(.268, .001, .001, 0, brim), ...go], hatN);
+      loft([ringOn(.186, .128, .124, 0, band), ringOn(.178, .15, .145, 0, band), ringOn(.166, .168, .163, 0, tinted(band, .7))], hatN);
+    } else if (hat === 1) {
+      // a long knitted cap with a stripe round it, its tip falling over, and a tassel to that
+      loft(
+        [
+          ringOn(.075, .148, .15, -.02, seam2),
+          ringOn(.082, .163, .163, -.02, band),
+          ringOn(.115, .164, .164, -.022, band),
+          ringOn(.125, .15, .152, -.024, tinted(brim, .8)),
+          ringOn(.17, .14, .142, -.03, brim),
+          ringOn(.182, .1365, .138, -.0325, brim),
+          ringOn(.185, .1365, .138, -.033, trim),
+          ringOn(.201, .1295, .13, -.036, trim),
+          ringOn(.204, .1275, .128, -.0365, brim),
+          ringOn(.225, .115, .112, -.04, brim, [
+            [F.skull, .8], [F.tip, .2]
+          ]),
+          ringOn(.28, .085, .08, -.055, tinted(brim, .95), [
+            [F.skull, .4], [F.tip, .6]
+          ]),
+          ringOn(.306, .068, .064, -.062, brim, [
+            [F.skull, .3], [F.tip, .7]
+          ]),
+          ringOn(.325, .04, .038, -.07, brim, T),
+          ringOn(.331, .001, .001, -.075, brim, T)
+        ],
+        hatN
+      );
+      const way = [
+        [.28, -.055, .082], [.325, -.075, .062], [.36, -.105, .046], [.375, -.145, .034], [.365, -.18, .024], [.34, -.205, .015]
+      ].map(([y, z, e], k) => [
+        on(.012 * k, y, z),
+        e,
+        k
+          ? T
+          : [
+              [F.skull, .4], [F.tip, .6]
+            ],
+        k % 2 ? brim : tinted(brim, .92)
+      ]);
+      pipe(way, 14);
+      for (let m = 0; m < 9; m++) {
+        const a = m * 2.4, e = .004 + .011 * Math.sqrt(m / 9),
+          way2 = [0, .3, .7, 1].map(t => [
+            on(.06 + e * Math.sin(a) * (.4 + 1.3 * t), .345 - .085 * t, -.206 + e * Math.cos(a) * (.4 + 1.3 * t)),
+            norm([Math.sin(a), .1, Math.cos(a)]),
+            norm([Math.cos(a), 0, -Math.sin(a)])
+          ]);
+        quill(way2, .013, T, t => (t < .16 ? tinted(brim, .7) : tinted(trim, any(.75, 1.05) * lerp(1, .8, t))), {
+          tip: .1,
+          soft: .6,
+          under: () => tinted(trim, .6)
+        });
+      }
+    } else if (hat === 2) {
+      // no more than a hood, with a point to it, open round the mask
+      loft(
+        [
+          [.092, .125, .142, .006], [.09, .14, .158, .008], [.07, .152, .17, .012], [.05, .15, .168, .012]
+        ].map(([z, x, y, d], i) => [on(0, d, z), right, up, x * w, y, skull, i === 1 || i === 0 ? trim : robe]),
+        24
+      );
+      pipe(
+        [
+          [on(0, .09, -.07), .118, skull, robe],
+          [on(0, .13, -.13), .085, skull, robe],
+          [
+            on(0, .15, -.185),
+            .05,
+            [
+              [F.skull, .6], [F.tip, .4]
+            ],
+            tinted(robe, .95)
+          ],
+          [on(0, .135, -.235), .024, T, tinted(robe, .9)],
+          [on(0, .1, -.27), .006, T, robe]
+        ],
+        14
+      );
+    } else if (hat === 3) {
+      // one of felt, stiff, wider toward its top, a woven band round it and a tassel
+      loft(
+        [
+          ringOn(.088, .143, .143, -.02, seam2),
+          ringOn(.094, .152, .152, -.02, band),
+          ringOn(.108, .154, .154, -.02, tinted(brim, .6)),
+          ringOn(.122, .155, .155, -.02, band),
+          ringOn(.13, .148, .148, -.02, seam2),
+          ringOn(.17, .156, .156, -.02, brim),
+          ringOn(.23, .168, .168, -.02, brim),
+          ringOn(.243, .162, .162, -.02, tinted(brim, 1.15)),
+          ringOn(.246, .1, .1, -.02, tinted(brim, .85)),
+          ringOn(.25, .002, .002, -.02, brim)
+        ],
+        hatN
+      );
+      pipe(
+        [
+          [on(0, .25, -.02), .008, skull, trim],
+          [on(.06, .258, -.05), .007, skull, trim],
+          [on(.15, .245, -.09), .007, skull, trim],
+          [on(.168, .2, -.1), .007, skull, trim],
+          [on(.17, .165, -.1), .015, skull, trim],
+          [on(.172, .115, -.1), .02, skull, tinted(trim, .85)],
+          [on(.172, .105, -.1), .002, skull, trim]
+        ],
+        8
+      );
+    } else {
+      // a great round one, stiff as a plate, behind the face: rays on it, and a bead at the end of each
+      const disc = (e, z) =>
+          Array.from({ length: 32 }, (_, k) => {
+            const a = (k / 32) * tau;
+            return on(e * Math.sin(a), .06 + e * Math.cos(a), z);
+          }),
+        rays = [
+          [.135, -.012], [.16, -.018], [.185, -.022], [.21, -.024], [.232, -.022], [.24, -.03]
+        ];
+      sheet(
+        rays.map(([e, z], i) =>
+          disc(e, z).map((p, k) => knot(p, norm([0, 0, 1]), skull, plain(i > 3 ? trim : k % 4 === 0 ? trim : k % 4 === 2 ? tinted(brim, .7) : brim)))
+        ),
+        true
+      );
+      sheet(
+        rays
+          .slice()
+          .reverse()
+          .map(([e, z]) => disc(e, z - .014).map(p => knot(p, [0, 0, -1], skull, plain(tinted(brim, .55))))),
+        true
+      );
+      sheet(
+        [
+          [.24, -.03], [.244, -.037], [.24, -.044]
+        ].map(([e, z]) => disc(e, z).map((p, k) => knot(p, norm(sub(disc(1, 0)[k], disc(0, 0)[k])), skull, plain(tinted(trim, .85))))),
+        true
+      );
+      for (let k = -5; k <= 5; k++) {
+        const a = k * .39, c = on(.252 * Math.sin(a), .06 + .252 * Math.cos(a), -.03);
+        loft(
+          [
+            [-.014, .002], [-.008, .011], [.003, .0135], [.011, .008], [.014, .001]
+          ].map(([z, e]) => [[c[0], c[1], c[2] + z], right, up, e, e, skull, k % 2 ? trim : tinted(mix3(robe, trim, .3), 1.2)]),
+          7
+        );
+      }
+    }
+  }
+  const lots = { skin: [0, tri.length], hair: [0, 0], extra: [0, 0] };
+  return { B: { label: B.label }, bones, knots, tri, lots, thick: Array(OF_BEAST.bones).fill(.12), pupil: 2, mid: [0, .55, 0], wide: .95 };
+}
+// who one of them is, as skins are kept by it. (Those of another world go when that is left)
+const garbs = { of: null, labels: [] };
+function garb(p) {
+  if (garbs.of !== planet.beacons) {
+    for (const label of garbs.labels) {
+      const S = pelts.skins[label];
+      if (S && S.vao) {
+        gl.deleteVertexArray(S.vao); S.held.forEach(b => gl.deleteBuffer(b));
+      }
+      delete pelts.skins[label];
+    }
+    if (pelts.owed.length && garbs.labels.includes(pelts.owed[0].label)) pelts.work = null;
+    pelts.owed = pelts.owed.filter(B => !garbs.labels.includes(B.label)); garbs.of = planet.beacons; garbs.labels = [];
+  }
+  const K = GARB[town.kind] ? town.kind : GARB[planet.K.label] ? planet.K.label : 'temperate', had = p.garb;
+  if (!had || had.K !== K || had.robe !== p.robe || had.hat !== p.hat) {
+    const colours = [p.robe, p.trim, p.brim, p.mask], own = (p.i * .618 + (p.bold || 0)) % 1;
+    p.garb = {
+      label: `folk ${K} ${p.hat} ${p.wide.toFixed(3)} ${own.toFixed(4)} ${+!!p.kid}${+!!p.specs} ${colours.map(c => c.map(v => v.toFixed(3))).join()}`,
+      K,
+      G: GARB[K],
+      robe: p.robe,
+      trim: p.trim,
+      brim: p.brim,
+      mask: p.mask,
+      hat: p.hat,
+      wide: p.wide,
+      own,
+      kid: !!p.kid,
+      specs: !!p.specs,
+      grows: growsFolk
+    };
+  }
+  const B = p.garb;
+  if (!garbs.labels.includes(B.label)) garbs.labels.push(B.label);
+  if (!pelts.skins[B.label] && !pelts.owed.some(O => O.label === B.label)) pelts.owed.push(B);
+  return B;
+}
+// how far the hem of one hangs back from where that goes, to its right and ahead: it is a weight on a spring, and the air holds it
+function hangsBack(p, r, f) {
+  const at = mul(p.d, planet.R + p.h), S = p.trails || (p.trails = { at, t: time, q: EVEN, v: EVEN, V: EVEN }), dt = time - S.t;
+  if (dt > .25 || dt < 0 || len(sub(at, S.at)) > 1.5) Object.assign(S, { at, t: time, q: EVEN, v: EVEN, V: EVEN });
+  else if (dt > 0) {
+    const V = mul(sub(at, S.at), 1 / dt), pull = mul(sub(V, S.V), 1 / dt), n = Math.ceil(dt / .017), h = dt / n;
+    for (let i = 0; i < n; i++) {
+      S.v = off3(S.v, S.q, -95 * h, S.v, -7 * h, add(mul(pull, .55), mul(V, 3.4)), -h); S.q = add(S.q, mul(S.v, h));
+      const far = len(S.q);
+      if (far > .12) S.q = mul(S.q, .12 / far);
+    }
+    Object.assign(S, { at, t: time, V });
+  }
+  return [dot(S.q, r) / p.tall, dot(S.q, f) / p.tall];
+}
+// One of them. Near by its skin; further off a robe like a bell, a big plain mask and something on the head, in pieces; and what is in the hands.
+// Upright it is 1 high, times how tall it is
+function layPerson(p, far) {
+  const T = town, up = p.d, s = p.tall, t = time, o = sub(mul(up, planet.R + p.h), cam.pos), J = poisedFolk(p, o, t),
+    { r, f, go, sit, step, still, at, on, crown, face, hands, flute, lamp, pot, log, hammer } = J, gw = dot(up, o), thin = (far * .0012) / s,
+    lit = p.lit, part = 225 + (p.i % 28), robe = p.robe, hem = .24 + .09 * sit, wood = MASKS[(GARB[T.kind] || GARB.temperate).mask].wood(p.mask),
+    P = (a, ra, b, rb, col, flat, glow = 0, mat = CLOTH) =>
+      piece(a, Math.max(ra, thin) * s, b, Math.max(rb, thin) * s, col, part, lit, glow, mat, up, gw, 0, flat),
+    flatUp = k => mul(up, k);
   if (far > 85) {
-    P(at(0, .12, 0), hem, at(0, .6, 0), .13, robe); P(on(0, .02, 0), .16, on(0, .1, 0), .13, p.mask);
+    P(at(0, .12, 0), hem, at(0, .6, 0), .13, robe); P(on(0, .02, 0), .16, on(0, .1, 0), .13, wood);
     if (p.lamp > .05) {
       const l = at(.24, .97, .3);
       P(l, (far * .0085) / s, l, (far * .0085) / s, WARM, EVEN, p.lamp, LAVA);
@@ -34892,85 +36273,66 @@ function layPerson(p, far) {
     }
     return;
   }
-  const near = far < 15;
-  // (the hem hangs back as they go and swings from side to side, and the shoes come out from under it)
-  const drag = [-.05 * step * go, -.07 * go];
-  P(at(drag[0], .09, drag[1]), hem, at(drag[0] * .3, .43, drag[1] * .3), .165, robe, flatUp(.72));
-  P(at(0, .42, 0), .172, at(0, .67, .01), .1, robe);
-  if (near) {
-    P(at(drag[0], .075, drag[1]), hem + .02, at(drag[0], .1, drag[1]), hem + .012, p.trim, flatUp(.9));
-    if (sit < .5)
-      for (const j of [-1, 1]) {
-        const z = .14 * step * j * go;
-        P(
-          at(.085 * j, .035 + .05 * Math.max(-Math.cos(p.ph) * j, 0) * go, z),
-          .05,
-          at(.09 * j, .03 + .05 * Math.max(-Math.cos(p.ph) * j, 0) * go, z + .09),
-          .04,
-          [.03, .022, .018]
-        );
-      }
-    P(at(0, .625, 0), .145, at(0, .66, 0), .125, p.trim, flatUp(.6));
+  const near = far < 15, B = pelts.p && !pelts.off ? garb(p) : null;
+  if (B && far < FOLK_FAR && comesUp === 1 && pelts.skins[B.label]) {
+    // (its eyes go here and there, and rest on whoever it looks at; and it blinks)
+    const H = hideFor(p, B), own = B.own, at_ = Math.floor(t * .7 + own * 9),
+      glance = k => (p.look && at_ % 3 ? 0 : ((((Math.sin(at_ * 12.9898 + k + p.i) * 43758.5453) % 1) + 1) % 1) - .5),
+      blink = (t * (.21 + .07 * own) + own * 7) % 1;
+    Object.assign(H, {
+      size: s,
+      part,
+      g: up,
+      gw,
+      blown: EVEN,
+      mat: CLOTH,
+      coat: robe,
+      pale: robe,
+      socks: [robe, robe, robe, robe],
+      marked: [0, 0],
+      extra: false,
+      only: '',
+      slim: true
+    });
+    eachFolkBone(
+      p,
+      J,
+      B.G,
+      (k, a, c, right) => limbNow(H, k, a, c, right),
+      (k, q, X, Y, Z) => frameNow(H, k, q, mul(X, s), mul(Y, s), mul(Z, s)),
+      hangsBack(p, r, f),
+      .08 + .16 * own + (blink < .04 ? Math.sin((blink / .04) * Math.PI) : 0),
+      [.55 * glance(1), .3 * glance(5)]
+    );
+  } else {
+    const drag = [-.05 * step * go, -.07 * go];
+    P(at(drag[0], .09, drag[1]), hem, at(drag[0] * .3, .43, drag[1] * .3), .165, robe, flatUp(.72));
+    P(at(0, .42, 0), .172, at(0, .67, .01), .1, robe);
+    P(on(0, -.03, -.025), .14, on(0, .05, -.035), .138, p.hat === 2 ? robe : tinted(robe, .4));
+    P(on(0, -.15, .115), .07, on(0, .035, .1), .122, wood, mul(face, .62));
+    if (T.kind === 'airless') {
+      // (none: it has a glass over it)
+    } else if (p.hat === 0) {
+      P(on(0, .125, .01), .3, on(0, .14, .01), .28, p.brim, mul(crown, .9));
+      P(on(0, .14, .01), .2, on(0, .27, -.01), .03, p.brim);
+    } else if (p.hat === 1) {
+      P(on(0, .115, -.02), .15, on(0, .33, -.06), .06, p.brim);
+      P(on(0, .33, -.06), .06, on(.02, .46, -.17 - .05 * go), .014, p.brim);
+    } else if (p.hat === 2) P(on(0, .08, -.06), .13, on(0, .17, -.25), .03, robe);
+    else if (p.hat === 3) P(on(0, .15, -.02), .135, on(0, .23, -.02), .165, p.brim, mul(crown, .72));
+    else P(on(0, .06, -.02), .21, on(0, .1, -.02), .205, p.brim, mul(face, .86));
+    hands.forEach(([x, y, z], k) => P(at(.115 * (k ? 1 : -1), .6, 0), .055, at(x, y, z), .06, robe));
   }
-  // the head: a hood in the robe's cloth, and the mask before it
-  P(on(0, -.03, -.025), .14, on(0, .05, -.035), .138, p.hat === 2 ? robe : tinted(robe, .4));
-  P(on(0, -.15, .115), .07, on(0, .035, .1), .122, p.mask, mul(face, .62));
-  if (near) {
-    for (const j of [-1, 1]) P(on(.056 * j, -.028, .15), .0135, on(.06 * j, .012, .15), .0165, [.012, .01, .012], mul(face, .5));
-    P(on(0, .05, .15), .009, on(0, .125, .135), .012, p.trim, mul(face, .4));
-  }
-  if (glass) {
+  if (T.kind === 'airless') {
     // (a round glass over it: what shows of it is its rim and the light in it)
-    P(on(0, -.13, 0), .21, on(0, -.1, 0), .2, HOUSE_INK.airless[0], flatUp(.7), 0, SHIP);
+    P(on(0, -.21, -.01), .2, on(0, -.175, -.01), .195, HOUSE_INK.airless[0], flatUp(.7), 0, SHIP);
     P(on(0, .02, -.03), .215, on(0, .02, -.03), .215, HOUSE_INK.airless[0], mul(face, .93), 0, SHIP);
     if (near) P(on(0, .2, -.06), .022, on(.03, .4, -.1), .012, p.trim, EVEN, .06, SHIP);
-  } else if (p.hat === 0) {
-    P(on(0, .125, .01), .3, on(0, .14, .01), .28, p.brim, mul(crown, .9));
-    P(on(0, .14, .01), .2, on(0, .27, -.01), .03, p.brim);
-  } else if (p.hat === 1) {
-    P(on(0, .115, -.02), .15, on(0, .33, -.06), .06, p.brim);
-    P(on(0, .33, -.06), .06, on(.02, .46, -.17 - .05 * go), .014, p.brim);
-  } else if (p.hat === 2) P(on(0, .08, -.06), .13, on(0, .17, -.25), .03, robe);
-  else if (p.hat === 3) {
-    P(on(0, .15, -.02), .135, on(0, .23, -.02), .165, p.brim, mul(crown, .72));
-    if (near) P(on(0, .125, -.015), .142, on(0, .14, -.015), .142, p.trim, mul(crown, .8));
-  } else {
-    P(on(0, .06, -.02), .21, on(0, .1, -.02), .205, p.brim, mul(face, .86));
-    if (near) P(on(0, .06, -.045), .235, on(0, .1, -.045), .23, p.trim, mul(face, .9));
   }
-  // the sleeves, and the hands at whatever they are at
-  const pot = p.holds === 'pot', log = p.holds === 'log', flute = T.flute && T.flute.who === p && T.flute.on, lamp = p.lamp > .05,
-    swing = .15 * step * go;
-  const hands =
-    tossHands(p) ||
-    [-1, 1].map(j =>
-      hammer && j > 0
-        ? [.17, .52 + .2 * Math.max(Math.sin(t * 6.3 + p.i), -.3), .24]
-        : hammer
-          ? [-.12, .42, .26]
-          : p.wave > .05 && j > 0
-            ? [.25, lerp(.4, .95, p.wave), .08 + .1 * Math.sin(t * 9) * p.wave]
-            : flute
-              ? [j > 0 ? .19 : .07, .7, .2]
-              : pot
-                ? [.1 * j, .5, .24]
-                : log
-                  ? [.13 * j, .48, .22]
-                  : lamp && j > 0
-                    ? [.2, .5 + .03 * step * go, .21]
-                    : sit > .5
-                      ? [.1 * j, .34, .2]
-                      : [.17 * j, .36, .07 + swing * j]
-    );
-  hands.forEach(([x, y, z], k) => {
-    const j = k ? 1 : -1;
-    P(at(.115 * j, .6, 0), .055, at(x, y, z), near ? .07 : .06, robe);
-    if (near) P(at(x, y - .02, z + .02), .034, at(x, y - .04, z + .035), .03, tinted(p.mask, .75));
-  });
   if (hammer) {
     const [x, y, z] = hands[1];
-    P(at(x, y, z), .014, at(x, y + .06, z + .2), .014, HOUSE_INK[T.kind][2], EVEN, 0, SHIP);
-    P(at(x - .06, y + .08, z + .2), .035, at(x + .06, y + .08, z + .2), .035, [.1, .1, .11], EVEN, 0, SHIP);
+    P(at(x - .036, y - .044, z - .049), .013, at(x - .036, y + .039, z + .197), .013, HOUSE_INK[T.kind][2], EVEN, 0, SHIP);
+    P(at(x - .096, y + .06, z + .2), .035, at(x + .024, y + .06, z + .2), .035, [.1, .1, .11], EVEN, 0, SHIP);
   }
   if (flute) P(at(.02, .735, .19), .013, at(.36, .69, .24), .012, p.trim, EVEN, 0, SHIP);
   if (pot) {
@@ -34985,11 +36347,21 @@ function layPerson(p, far) {
       : [[0, .52]])
       P(at(-.27 + x, y, .27), .045, at(.27 + x, y, .27), .045, HOUSE_INK[T.kind][2], EVEN, 0, SHIP);
   if (lamp) {
-    // a lantern on a stick, that swings as they go
-    const [x, , z] = hands[1], sway = (.05 * Math.sin(p.ph * .5) * go + .015 * Math.sin(t * 1.3 + p.i)) * still, tipAt = at(x + .03, 1.12, z + .16),
+    // a lantern on a stick, held in the fist, that swings as they go. (in it is .036 along the palm from the wrist, and .026 off it)
+    const [x, , z] = hands[1], sway = (.05 * Math.sin(p.ph * .5) * go + .015 * Math.sin(t * 1.3 + p.i)) * still, tipAt = at(x - .019, 1.12, z + .133),
       hang = [0, 1, 2].map(i => tipAt[i] - up[i] * .17 * s + (r[i] * sway + f[i] * sway) * s);
     if (near) {
-      P(at(x, .12, z - .02), .012, tipAt, .01, HOUSE_INK[T.kind][2], EVEN, 0, SHIP);
+      P(at(x - .051, .12, z - .047), .012, tipAt, .01, HOUSE_INK[T.kind][2], EVEN, 0, SHIP);
+      P(
+        tipAt,
+        .005,
+        hang.map((v, i) => v + up[i] * .07 * s),
+        .005,
+        [.06, .05, .05],
+        EVEN,
+        0,
+        SHIP
+      );
       P(
         hang.map((v, i) => v + up[i] * .06 * s),
         .045,
@@ -38396,7 +39768,7 @@ const COUNTER = {
 const POST_FOLK = [
   { robe: lin('#9a4436'), trim: lin('#e9d9b0'), hat: 3, brim: lin('#7c342a') },
   { tall: 1.34, wide: .86, robe: lin('#4d5f7c'), trim: lin('#c9a24a'), hat: 3, brim: lin('#3a4966') },
-  { robe: lin('#c9883a'), hat: 1, brim: lin('#9a4436') }
+  { robe: lin('#c9883a'), hat: 1, brim: lin('#4d5f7c') }
 ];
 // (newPlanet()) its ground made ready: the fire before it, and behind that three huts grown into one
 function pitchOffice(cut) {
@@ -40881,14 +42253,6 @@ function hasWithIt(p, m) {
   const up = p.d, f = p.f, r = cross(f, up), s = p.tall, low = 1 - .3 * p.sit, o = sub(mul(up, planet.R + p.h), cam.pos),
     at = (x, y, z) => off3(o, r, x * s, up, y * low * s, f, z * s),
     P = (a, ra, b, rb, col, flat = EVEN, glow = 0, mat = SHIP) => piece(a, ra * s, b, rb * s, col, 228, p.lit, glow, mat, up, -1e5, 0, flat);
-  if (p.specs && m < 15) {
-    for (const j of [-1, 1]) {
-      P(at(.066 * j, .815, .19), .046, at(.066 * j, .817, .19), .046, CABIN.brass, mul(f, .82));
-      P(at(.066 * j, .815, .2), .036, at(.066 * j, .817, .2), .036, [.75, .85, .9], mul(f, .85), .05);
-      P(at(.066 * j, .815, .207), .012, at(.066 * j, .82, .207), .012, [.02, .02, .02]);
-    }
-    P(at(-.025, .82, .2), .007, at(.025, .82, .2), .007, CABIN.brass);
-  }
   const t = time - (house.has ?? 1e9);
   if (p === house.people.she && t > 0 && house.how === 'opens') {
     const z = lerp(.62, .27, smooth(1, 2.1, t)), y = lerp(.58, .74, smooth(1, 2.1, t));
