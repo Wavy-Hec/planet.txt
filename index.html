@@ -2261,6 +2261,7 @@ vec3 skyM;    // how much of the sky the sea mirrors here: main() knows the sky'
 vec3 skyR;    // and the way the mirrored ray goes, for the sky's own light after sunset, which main() takes along it
 float mat;    // which set of characters it gets, an index into RAMPS
 float spray = 0.;   // how much of the water here the surf's white covers (surface()), so the cell pass can leave it out behind the marks
+float sunFalls = 1.;   // how much of the sun falls on the ground here, of what falls on what faces it squarely: inShadeOf() goes by it
 // Which part of a thing it is, so that the cell pass can draw the lines between parts close by: 1 to 6 a standing
 // stone, each its own, 7 to 102 a fir's trunk and tiers, 103 to 152 a tower of rock's blocks and their beds,
 // 153 to 158 a crystal's sides and 159 its point, 160 to 199 the ship's plates (which are drawn over the scene: CRAFT_LOOK) and 200 to 255 a cairn's
@@ -2551,7 +2552,7 @@ float thing(vec3 q, float what, float more, out float part) {
 // The ray goes from p toward dir: toward the sun for a shadow, and along a mirrored ray for what the land
 // hides from the sea.
 float shadow(vec3 p, vec3 dir) {
-  float res = 1., t = .6, a = -1e9, room = 0., lv = 0., roof = 6., most = 2.5;   // (most: how long a step may be among steep things)
+  float res = 1., t = .6, a = -1e9, room = 0., lv = 0., roof = 6., most = 2.5, along = dot(p, dir);   // (most: how long a step may be among steep things)
   bool air = false;
   for (int i = 0; i < 64; i++) {
     vec3 q = p + dir * t;
@@ -2568,6 +2569,9 @@ float shadow(vec3 p, vec3 dir) {
       if (a <= 1.2 || room != 0.) {
         float go = clamp(a, .6, room > 0. ? max(room / across, 1.2) : most);
         if (room > 0. && a > room / across) lv = min(lv + 1., floor(roof));
+        // (among steep things every ray stops at the same places on its way, or one would meet the tip of a crystal and the one beside it
+        // step over it: the edge of the shade would be a spray of dots, another one in every picture)
+        if (room < 0.) go = (floor((along + t) / most + .1) + 1.) * most - along - t;
         room = room > 0. ? max(room - go * across, 0.) : min(room + go * across, 0.);
         roof = min(roof + .25, 6.);
         t += go; a = -1e9;
@@ -3687,6 +3691,7 @@ vec3 surface(vec3 ro, vec3 rd, float t) {
   if (isWonder() && uAtmo <= 0.) amb += uSunCol * max(mu, 0.) * (.07 + .13 * max(.4 - dot(n, d), 0.));
   vec3 past = wonderShade(p + n * (isWonder() ? .3 + .9 * (1. - ndl) : .2), uSun);
   sun *= past;
+  sunFalls = min(dot(sun, LUMA) * ndl / max(dot(uSunCol * sunTint(mu, 1.5), LUMA), 1e-4), 1.);
   if (mat == ${ICE}. && !isWonder()) amb += skyLit * vec3(.05, .19, .34) * (1. - past.b);   // (in the shade of the ice the light is blue)
   // (what is in shade has the light of the whole sky over it, and what the sunlit land about it throws up: by day no hillside is black)
   // (a steep one, that faces the bright low sky, the more)
@@ -5502,7 +5507,7 @@ void main() {
   seen += before; tEnd += before;
   info = vec4(mat / 255., clamp(glow, 0., 1.), 1. - exp(-seen / 120.), close ? pid / 255. : ringSeen);
   vec3 bytes = fract(tEnd / (tEnd + 60.) * vec3(1., 255., 65025.));
-  deep = vec4(bytes - vec3(bytes.yz / 255., 0.), 1.);
+  deep = vec4(bytes - vec3(bytes.yz / 255., 0.), sunFalls);
   // (the stroke that lies on it, as on a sleeper's skin)
   if (abs(pid - WONDER_PART) < .5 && isWonder() && info.g < 7.5 / 255.) { info.g = mod(itsNumber, 8.) / 255.; deep.a = itsCoat.a / 255.; }
 #if SLEEPER
@@ -6862,6 +6867,27 @@ void main() {
     if (uSeaR > 0.) o.rgb *= mix(.62, 1., smoothstep(0., .16, abs(length(uPos + vAt) - uSeaR)));
   } else if (shows < .42) discard;
 }`;
+// The shadow of what is drawn over the scene (him, animals, people, the ship): it takes the sun from the ground and leaves it most of the light of the sky,
+// as the shade of a hill does. So there is none of it where the sun does not get to: how much of it does is told in the alpha of how deep the scene lies
+// (SCENE), but on a sleeper, whose strokes are there. uGroundLit: what the sun gives ground that faces it, what the sky gives it in any case, and what
+// more it gives it where the sun does not (litGround()); uFlatLit: how squarely the sun falls on flat ground. m: the ground's material; much: how much of
+// the sun is taken; lit: how much of it gets to the one that takes it.
+// (Where none does he takes none. But a thin cloud over him is over the ground too, and is not to be counted twice)
+const SHADED = `uniform sampler2D uSunOn;
+uniform vec3 uGroundLit[3];
+uniform float uFlatLit;
+vec3 looksLit(vec3 sun, float open, float pale) {
+  vec3 sky = uGroundLit[1] + uGroundLit[2] * (1. - smoothstep(.05, .5, dot(sun, vec3(.3, .59, .11))));
+  return pow(1. - exp(-1.3 * pale * (sun + sky * open)), vec3(.4545));
+}
+vec4 inShadeOf(int m, float much, float lit) {
+  ivec2 at = ivec2(gl_FragCoord.xy);
+  float falls = texelFetch(uInfo, at, 0).a > .78 ? uFlatLit : texelFetch(uSunOn, at, 0).a, pale = m == ${SNOW} || m == ${ICE} ? .7 : .16;
+  vec3 sun = uGroundLit[0] * falls;
+  much *= min(4. * lit, 1.);
+  return vec4(looksLit(sun * (1. - much), 1. - .33 * much * min(4. * falls / max(uFlatLit, .05), 1.), pale) / looksLit(sun, 1., pale), 1.);
+}
+`;
 const LIFE_SHAPE = `#version 300 es
 precision highp float;
 precision highp int;
@@ -6939,6 +6965,7 @@ uniform vec3 uPos, uSun, uSunL, uSkyL, uBounce, uMoonL, uMoonD;   // the light: 
 uniform vec4 uTwilight;
 uniform vec4 uOwnAt;
 uniform float uMoonUp, uDark, uHaze, uShade, uLost;   // (uLost: 1 in the fog of the quiet world, where what is lost to sight has no characters of its own)
+${SHADED}
 uniform vec4 uWrit[3];         // where what hunts by night has been written on: from the eye, and how far round that it is
 in vec3 vAt, vFace, vOn;
 flat in vec4 vCoat, vLit, vPlane, vMid;
@@ -7079,7 +7106,7 @@ ${SEEN_IN_WATER}void looks() {
     int m = int(g.r * 255. + .5);
     float far = -120. * log(max(1. - g.b, .002));
     if (!(m >= ${SAND} && m <= ${SNOW} || m == ${ICE} || m == ${WATER} && vLit.z == ${WATER}.) || abs(far - t) > 1.2 + .06 * t) discard;
-    o = vec4(vec3(1. - uShade * vLit.x), 1.);
+    o = inShadeOf(m, uShade, vLit.x);
     return;
   }
   if (uPass == 3) {
@@ -7247,6 +7274,7 @@ uniform vec4 uLamps[6];
 uniform vec3 uPos, uSun, uSunL, uSkyL, uBounce, uMoonL, uMoonD;
 uniform vec4 uTwilight, uOwnAt;
 uniform float uMoonUp, uDark, uHaze, uShade, uLost;
+${SHADED}
 in vec3 vAt, vFace, vOn;
 in vec2 vTone;
 flat in vec4 vCoat, vTips, vOf;
@@ -7268,7 +7296,7 @@ ${SEEN_IN_WATER}void looks() {
     int m = int(g.r * 255. + .5);
     float far = -120. * log(max(1. - g.b, .002));
     if (!(m >= ${SAND} && m <= ${SNOW} || m == ${ICE}) || abs(far - t) > .8 + .05 * t) discard;
-    o = vec4(vec3(1. - uShade * vCoat.a), 1.);
+    o = inShadeOf(m, uShade, vCoat.a);
     return;
   }
   // (hard: what has sides and edges to it; the rest is thin, and the sun shines through)
@@ -9492,7 +9520,7 @@ function sodGL() {
 const SHADES = ['stone', 'stone2', 'stone3', 'shards', 'plates', 'fern', 'rose', 'root', 'caps'],
   THIN_SHADES = ['pebbles', 'pebbles2', 'pebbles3', 'scrub', 'twig', 'reed', 'cup', 'daisy', 'spike', 'lush', 'lush2', 'eared'];
 function drawSod(up, L) {
-  const W = sod, u = W.p.u, mu = L.mu, trod = new Float32Array((TRODS + TRODS_OF) * 4), dims = .5 * smooth(.02, .16, mu) * (1 - murk.now);
+  const W = sod, u = W.p.u, mu = L.mu, trod = new Float32Array((TRODS + TRODS_OF) * 4), dims = smooth(.02, .16, mu) * (1 - murk.now);
   if (!W.vao) sodGL();
   gl.useProgram(W.p.p); gl.bindVertexArray(W.vao); gl.bindBuffer(gl.ARRAY_BUFFER, W.box);
   if (!W.sent) {
@@ -10151,6 +10179,49 @@ function sit() {
   m.seated = true;
 }
 
+// Which way he goes past what stands about, and at which share of his pace: as he comes near one of them he turns along it, the more the nearer, and so
+// glides round it. He turns as little as it takes to be free of all of them, and to the side he turned to last, if that is not much further; where he
+// would have to go back he stands; and his pace comes back by and by. Two of them that leave no room between them are one thing, from the one to the
+// other: a fence, or two people side by side.
+// way: where he wants to go, pace: how fast, metres a second; things: where each is, and how near he can come to it
+const TOO_NARROW = .6; // m
+function roundThings(way, pace, things, dt) {
+  const m = me, d = m.dir, right = cross(way, d), from = .35 + .1 * pace, by = [];   // (from: how far from there he begins to turn, m)
+  for (const [at, reach] of things) {
+    const v = squarePart(mul(at, -1), d);
+    if (len(v) < reach + from + 1.2) by.push([v, reach]);
+  }
+  for (let i = by.length; --i > 0;)
+    for (let k = 0; k < i; k++) {
+      const [a, ra] = by[i], [b, rb] = by[k], ab = sub(a, b), l = len(ab), t = dot(a, ab) / (l * l || 1);
+      if (l < ra + rb + TOO_NARROW && t > 0 && t < 1) by.push([sub(a, mul(ab, t)), lerp(ra, rb, t)]);
+    }
+  // (those he is near: which way he is from each, and how squarely he may still go at it. Whoever is well inside one, set down there by the ship, walks out
+  // as he likes)
+  const near = [];
+  for (const [v, reach] of by) {
+    const far = len(v);
+    if (far > .01 && far < reach + from && far > reach - .15) near.push([mul(v, 1 / far), Math.sin(1.5708 * clamp((far - reach) / from, 0, 1)) + .001]);
+  }
+  // (how far he has to turn to that side; 9 where that would be back)
+  const turned = a => add(mul(way, Math.cos(a)), mul(right, Math.sin(a))), free = a => near.every(([n, most]) => -dot(turned(a), n) <= most),
+    turn = side => {
+      let a = 0;
+      while (a < 1.7 && !free(side * a)) a += .1;
+      for (let i = 0, by = .05; a && a < 1.7 && i < 4; i++, by /= 2) if (free(side * (a - by))) a -= by;
+      return a < 1.7 ? a : 9;
+    };
+  // (between two of them he does not go to and fro: before he tries the other side again he stands a moment)
+  const side = m.side || 1, here = turn(side), there = here && turn(-side), other = there + (m.side ? .4 : 0) < here, late = time - (m.sided ?? -9),
+    a = !other ? here : late > .7 || late < 0 ? there : 9;
+  if (a && a < 9) {
+    if (other) m.sided = time;
+    m.side = other ? -side : side;
+  }
+  const share = a > 2 ? 0 : Math.max(Math.cos(a), .17), was = m.slows ?? 1;
+  m.slows = share < was ? share : share + (was - share) * Math.exp(-dt * 9);
+  return [a > 2 ? way : turned(m.side * a || 0), m.slows];
+}
 function walk(dt) {
   if (me.slide && (me.hang || me.mount)) me.slide = null;
   if (!me.slide) folds(dt);
@@ -10201,7 +10272,7 @@ function walk(dt) {
   m.sit = clamp(m.sit + (m.seated ? dt / SIT_DOWN : -dt / SIT_UP), 0, 1);
   let stride = 0;
   if (going) {
-    const way0 = mul(m.go, 1 / going), across = cross(way0, m.dir);
+    const way0 = mul(m.go, 1 / going);
     const here = mul(m.dir, planet.R + m.h), base = Math.max(m.h, floorAt(m.dir));
     // (how much the ground ahead rises or falls says how far a second takes you: up no more than CLIMBS, down twice that)
     const ahead = (floorAt(norm(add(here, mul(way0, .75)))) - base) / .75, most = CLIMBS * (held('shift') ? 1.4 : 1) * (ahead > 0 ? 1 : 2);
@@ -10245,6 +10316,7 @@ function walk(dt) {
     for (const [d, r] of town.solid) if (gapTo(d, m.dir) < 9) solid.push([mul(d, planet.R), r + .3]);
     for (const [d, r] of yonder.solid) solid.push([mul(d, planet.R), r + .05]);
     for (const [d, r] of postSolid()) solid.push([mul(d, planet.R), r + .05]);
+    const [way1, slows] = roundThings(way0, going, [...solid, ...beasts], dt), across = cross(way1, m.dir);
     let wet = false;
     // where a step of that length that way would end, and how much it rises; null if it cannot be taken
     const open = (way, step) => {
@@ -10278,8 +10350,8 @@ function walk(dt) {
     for (const [turn, pace] of [
       [0, 1], [.5, .88], [1, .54], [1.4, .17], [1.65, .17]
     ]) {
-      const c = Math.cos(turn), sn = Math.sin(turn), step = full * pace;
-      const a = open(norm(add(mul(way0, c), mul(across, sn))), step), b = turn ? open(norm(add(mul(way0, c), mul(across, -sn))), step) : null;
+      const c = Math.cos(turn), sn = Math.sin(turn), step = full * slows * pace;
+      const a = open(norm(add(mul(way1, c), mul(across, sn))), step), b = turn ? open(norm(add(mul(way1, c), mul(across, -sn))), step) : null;
       if (!turn && wet)
         say(
           `${planet.sea > 1 ? 'no way across the lava on foot' : 'too deep to wade'}${fDoes() !== 'call ship' || (touched && !pad_.on) ? '' : `. ${pad_.on ? named('x') : 'f'} calls the ship`}`,
@@ -12472,7 +12544,7 @@ function craftsNow() {
     // its shade falls on the land where the sunlight that passes it comes down; none from so high that the sun's own width would blur it away
     const falls = b.only || mu < .02 || b.sun < .05 || alt > 160 ? null : b.broken ? [at, over] : shadeUnder(add(b.pos, mul(b.y, .9))),
       high = falls ? len(sub(falls[0], at)) : 1e9;
-    b.shade = falls ? .5 * smooth(.02, .16, mu) * (1 - murk.now) * b.sun * smooth(75, 25, high) : 0;
+    b.shade = falls ? smooth(.02, .16, mu) * (1 - murk.now) * Math.min(4 * b.sun, 1) * smooth(75, 25, high) : 0;
     if (b.shade < .02 || !inPicture(falls[0], 7 / clamp(dot(falls[1], sunDir()), .2, 1))) b.shade = 0;
     else b.falls = falls;
     // low over the sea, itself in it: where there is any water about the place that would show it to the eye
@@ -12804,6 +12876,7 @@ void main() {
 const CRAFT_MARK = `${CRAFT_BOTH}
 // (uPass: 0 its shade, 2 what the cell pass is told, once its colour is there to be read)
 uniform float uShade, uLost;
+${SHADED}
 uniform vec2 uSample;                 // samples to a cell of the picture, across and down
 uniform float uTall;                  // how much taller a sample is than it is wide
 // Which stroke falls here. The plate is ruled in lines along it, h across them and s along, m; each is broken into strokes that
@@ -12830,7 +12903,7 @@ void main() {
     int m = int(there.r * 255. + .5);
     float far = -120. * log(max(1. - there.b, .002));
     if (!(m >= ${SAND} && m <= ${SNOW} || m == ${ICE} || m == ${WATER} || m == ${FOAM}) || abs(far - t) > 2. + .12 * t) discard;
-    o = vec4(vec3(1. - uShade * (m == ${WATER} ? .5 : 1.)), 1.);
+    o = inShadeOf(m, uShade * (m == ${WATER} ? .5 : 1.), 1.);
     return;
   }
   float glow = kind == ${FIRE_} ? .3 + .45 * heat : kind == ${LAMP_} ? .95 * shown(joint, plate) : kind == ${GLASS_} ? .3 * uBurn.w * uDark : kind == ${ROOM_}
@@ -19171,6 +19244,7 @@ uniform vec3 uRight;           // to the right in the picture
 uniform vec3 uPos, uSun, uSunL, uSkyL, uBounce, uMoonL, uMoonD;
 uniform vec4 uTwilight, uOwnAt, uSeaAt;
 uniform float uMoonUp, uDark, uHaze, uShade, uLost;
+${SHADED}
 uniform float uLit, uClock;    // how much of the sun reaches him
 uniform vec3 uEyes;            // where his eyes look, aside and up, and how far they are shut
 uniform vec4 uEyeAt, uLids;    // his eyes: where from the middle of his face, half how wide, how much higher their outer ends are; how far up and down they open, how thick the lid's edge, how large the iris
@@ -19281,7 +19355,7 @@ ${SEEN_IN_WATER}void looks() {
     int m = int(g.r * 255. + .5);
     float far = -120. * log(max(1. - g.b, .002));
     if (!(m >= ${SAND} && m <= ${SNOW} || m == ${ICE}) || abs(far - t) > 1.2 + .06 * t) discard;
-    o = vec4(vec3(1. - uShade * uLit), 1.);
+    o = inShadeOf(m, uShade, uLit);
     return;
   }
   vec3 d = normalize(uPos + vAt), coat = pow(paint.rgb, vec3(2.2));
@@ -19393,7 +19467,7 @@ function figuresUp(up, L) {
   if (!figure_.sent) makes(true);
   const { p, u } = figure_.p;
   gl.useProgram(p); lightUp(u, up, L); murkDrawn(u); gl.uniform1i(u.uNoise, 3); gl.uniform1i(u.uPaint, figure_.unit);
-  gl.uniform3fv(u.uBounce, L.ground); gl.uniform1f(u.uShade, .5 * smooth(.02, .16, L.mu) * (1 - murk.now));
+  gl.uniform3fv(u.uBounce, L.ground); gl.uniform1f(u.uShade, smooth(.02, .16, L.mu) * (1 - murk.now));
   gl.uniform1f(u.uClock, time % 600); gl.uniform4f(u.uCoat, ...(dress.worn.sheen || EVEN), dress.worn.glows || 0);
   gl.uniform3f(u.uBack, ...(dress.worn.back || [1, 1, 0])); gl.uniform2f(u.uSample, 4, 6);
   gl.uniform1f(u.uTall, view.ch / 6 / (view.cw / 4));
@@ -20908,6 +20982,7 @@ function putsFeet(B, s, T, dt, v, way, wide, hip, high) {
         ahead += mix[g] * (K.thigh * Math.sin(h) + K.shin * Math.sin(k) + K.ball * c + .055 * n);
         under += mix[g] * (K.thigh * Math.cos(h) + K.shin * Math.cos(k) - K.ball * n + .055 * c); pitch += mix[g] * a;
       }
+    F.stays = goes ? (Math.max(stays - psi, 0) * step) / v : 0;   // (how long it will still stand, s)
     if (F.down) {
       const late = goes && psi > stays;
       if (late || far > .95 || (!goes && other.down && (far > .15 || dot(F.d, B.f) < .55) && s.t > (B.rested || 0))) {
@@ -20932,6 +21007,10 @@ function putsFeet(B, s, T, dt, v, way, wide, hip, high) {
       const here = !F.timed && psi < F.p0 - .2, left = goes && !F.timed && !here ? 2 - Math.max(psi, F.p0) : 0,
         on = goes ? add(B.at, off3(EVEN, way, left * step + .5 * Math.min(stays * step, .92) + .03, r, j * lerp(.07, .035, run), EVEN, 0)) : home;
       const to = groundFor(s, on), d = goes ? veer(way, B.u, j * lerp(.13, .06, run)) : veer(B.f, B.u, j * .22);
+      // (and where that will be from him by then: lowersHim())
+      const by = sub(to, B.at), rest = left * step, before = .5 * Math.min(stays * step, .92) + .03;
+      F.lands = inHisAxes(B, rest > 0 ? add(by, add(mul(way, -rest), mul(B.u, (-dot(by, B.u) * rest) / (rest + before)))) : by);
+      F.pace = goes && !F.timed ? v / (step * Math.max(2 - F.p0, .05)) : 5;
       // (whoever stops with a foot in the air sets it down from where it is)
       // (nor does one wait in the air where he is carried on and takes no steps: just down from a flight, or shoved)
       F.waits = goes && !F.timed && Math.abs(psi - (F.psi ?? -9)) < 1e-6 ? (F.waits || 0) + dt : 0; F.psi = psi;
@@ -20968,20 +21047,29 @@ function putsFeet(B, s, T, dt, v, way, wide, hip, high) {
     setV(T, HIS.knees + i * 3, .6 * dot(fore, r) + j * lerp(.1, .04, run), 0, 0);
   });
 }
-// How high his hips can be with both feet that stand still on the ground: never higher than his legs reach, and he comes up again softly
-function lowersHim(B, T, y, dt) {
-  const K = BONES, leg = K.thigh + K.shin - .005;
+// How high his hips can be with both feet that stand still on the ground: never higher than his legs reach. He goes down to that while the foot
+// that needs it is still on its way, as one sinks into a step, and comes up again softly. That he does so takes a moment, STEPS_IN seconds, and by so
+// much he looks ahead: to where his hips are over each foot then. go: how fast he goes
+const LANDS = [0, .16, .987], STEPS_IN = .1;   // (LANDS: which way a foot points as it comes down, heel first)
+function lowersHim(B, T, y, go, dt) {
+  const K = BONES, leg = K.thigh + K.shin - .005, [vx, , vz] = inHisAxes(B, go), vy = B.up ? B.up.v || 0 : 0;
   let most = y;
-  for (let i = 0; i < 2; i++) {
-    if (!B.feet[i].down) continue;
-    const b = HIS.balls + i * 3, t = HIS.toes + i * 3, l = Math.hypot(T[t], T[t + 1], T[t + 2]) || 1, ax = T[b] - (T[t] / l) * K.ball,
-      az = T[b + 2] - (T[t + 2] / l) * K.ball, ay = T[b + 1] - (T[t + 1] / l) * K.ball + (.055 * Math.hypot(T[t], T[t + 2])) / l;
-    const x = ax - T[0] - (i ? 1 : -1) * K.hips, z = az - T[2];
-    most = Math.min(most, ay + .015 + Math.sqrt(Math.max(leg * leg - x * x - z * z, .16)));
+  B.feet.forEach((F, i) => {
+    const near = F.down ? 1 : F.lands ? smooth(.4, .95, F.q + F.pace * STEPS_IN) : 0, on = F.down ? Math.min(STEPS_IN, F.stays) : 0;
+    if (!near) return;
+    const b = HIS.balls + i * 3, t = HIS.toes + i * 3, [tx, ty, tz] = F.down ? [T[t], T[t + 1], T[t + 2]] : LANDS, l = Math.hypot(tx, ty, tz) || 1,
+      [bx, by, bz] = F.down ? [T[b] - vx * on, T[b + 1] - vy * on, T[b + 2] - vz * on] : [F.lands[0], F.lands[1] + .046, F.lands[2]];
+    const x = bx - (tx / l) * K.ball - T[0] - (i ? 1 : -1) * K.hips, z = bz - (tz / l) * K.ball - T[2],
+      ankle = by - (ty / l) * K.ball + (.055 * Math.hypot(tx, tz)) / l;
+    most = Math.min(most, lerp(y, ankle + .015 + Math.sqrt(Math.max(leg * leg - x * x - z * z, .16)), near));
+  });
+  // (half a knee and no more: a foot that is over an edge and finds nothing hangs)
+  const drop = Math.min(y - most, .42);
+  if (B.anew || B.low === undefined) {
+    B.low = drop; B.lows = 0;
   }
-  // (half a knee and no more: a foot that is over an edge and finds nothing hangs. And quickly, but not at once)
-  const drop = Math.min(y - most, .42), low = B.anew ? drop : B.low || 0;
-  B.low = drop > low ? Math.min(drop, low + 5 * dt) : drop + (low - drop) * Math.exp(-dt * 9);
+  const w = (drop > B.low ? 2 : 1.1) / STEPS_IN, off = B.low - drop, v = (B.lows + w * off) * dt, e = Math.exp(-w * dt);
+  B.low = drop + (off + v) * e; B.lows = (B.lows - w * v) * e;
   return y - B.low;
 }
 // The axes of his chest as the pose has it, to his right, up and ahead of him (in the pose's own numbers it is up and ahead that make the right,
@@ -21064,7 +21152,7 @@ const MOVES = {
       clamp(.55 * smooth(.1, .5, wet) + .5 * soft + .5 * smooth(.15, .7, up), 0, 1)
     );
     setV(T, HIS.hip, sway * .06 + over, 0, -.05 * lean * run - .1 * steep - .16 * B.sunk + (wet ? 0 : .012 * breath * still * .2));
-    T[1] = lowersHim(B, T, y, dt);
+    T[1] = lowersHim(B, T, y, s.go, dt);
     const turning = clamp(B.turns || 0, -4, 4), bend = lean + B.sunk * .75,
       yaw = -legs * (.13 * run + .05 * fast + .07 * walk) + .06 * sway * still + .05 * turning * (1 - still), S = BONES.spine;
     setV(T, HIS.spine, S * (Math.sin(roll) - .1 * sway - .02 * over * 8), S * Math.cos(bend) * Math.cos(roll), S * Math.sin(bend));
@@ -22696,6 +22784,8 @@ const after = {
   far: 3.6,
   high: 1.5,
   aside: 1, // how much of AFTER.side
+  hand: 1, // over which shoulder: 1 the right one, -1 the left; and when that last changed
+  turned: -9,
   slack: 0, // how much further it may lag, just after he has been somewhere else at once
   falls: 0, // how fast he has lately fallen, m/s
   p: null, // what it turns about, as it comes after him, and how fast that goes
@@ -22779,7 +22869,7 @@ function followed(dt, anew) {
           ? 1 + .2 * smooth(6, 24, len(him.go))
           : 1;
   const up = norm(him.at), to = add(him.at, mul(up, A.high)), jump = anew || !A.p || len(sub(him.at, A.was || him.at)) > 7, v = len(him.vel);
-  const aside = him.how === 'flies' || him.how === 'surfs' ? .6 : facesIt() ? 2.4 : asideOf(),
+  const beside = asideOf(), aside = him.how === 'flies' || him.how === 'surfs' ? .6 : facesIt() ? 2.4 : beside === 1 ? A.hand : beside,
     eases = (k, to, w) => {
       if (jump) {
         A[k] = to; A.eases[k] = 0;
@@ -22806,15 +22896,45 @@ function followed(dt, anew) {
     x = dot(behind, up) + Math.max(len(from) - under - .5, .3), w = .15 + .1 * A.falls,
     sinks = x < -w ? x : x < w ? (-(x - w) * (x - w)) / (4 * w) : 0; // (and is there softly, the more so the faster he falls)
   // (rises: how far it may go up over the land there, for all of the way back; less where he looks up, or he would be out of the picture)
-  const rises = lerp(1.15, .4, smooth(-.05, .25, pitch)), back = add(behind, mul(up, -sinks)), [land, needs] = roomOver(from, back, A.long, v, rises),
-    need = Math.max(needs, jump ? 0 : seesOver(add(from, mul(back, A.long)), A.v) * smooth(.35, .05, pitch));
   if (jump || time - A.looked > .3 || time < A.looked) {
     A.looked = time; A.solid = standsAbout(A.p, v);
   }
+  // (what stands on one side of him it passes over his other shoulder, and is back over the right one when nothing is there any more)
+  if (jump || him.how !== 'foot') A.hand = 1;
+  else {
+    // (how far up it would have to go there)
+    const over = s => overRoofs(from, off3(EVEN, fwd, -A.far, right, A.far * cam.fx * AFTER.side * s, up, AFTER.over - .08), 1, A.v, A.solid),
+      here = over(A.hand);
+    if (time - A.turned > .5 && (here > .2 || A.hand < 0)) {
+      const there = over(-A.hand);
+      if (there + .2 < here || (A.hand < 0 && !there && time - A.turned > 1.6)) {
+        A.hand = -A.hand; A.turned = time;
+      }
+    }
+    if (time < A.turned) A.turned = time;
+  }
+  const rises = lerp(1.15, .4, smooth(-.05, .25, pitch)), back = add(behind, mul(up, -sinks)),
+    goesOver = (long, fast, goes) => {
+      const [k, high] = roomOver(from, back, long, fast, rises);
+      return [k, Math.max(high, overRoofs(from, back, long, goes, A.solid))];
+    },
+    [land, needs] = goesOver(A.long, v, A.v),
+    need = Math.max(needs, jump ? 0 : seesOver(add(from, mul(back, A.long)), A.v) * smooth(.35, .05, pitch));
   // (and it draws in as something comes near the line from him to it, before it is in the way, and out again by and by: all of it on springs)
-  const soft = Math.min(land, roomBefore(from, add(from, back), A.solid, v));
+  // (over what is low it goes, and past what is thin)
+  const soft = Math.min(
+    land,
+    roomBefore(
+      from,
+      add(from, back),
+      A.solid.filter(o => !o[5]),
+      v
+    )
+  );
   if (jump) {
-    A.long = soft; A.quick = 0; A.lift = roomOver(from, back, soft, 0, rises)[1]; A.lifts = 0;
+    A.long = soft; A.quick = 0;
+    [, A.lift] = goesOver(soft, 0, EVEN);
+    A.lifts = 0;
   } else {
     drawsIn(A, soft, dt, soft < land ? 13 : 7);
     for (let i = 0, n = Math.ceil(dt * 120); i < n; i++) {
@@ -22916,7 +23036,27 @@ function roomOver(a, back, long, v, rises) {
   }
   return [k, Math.min(need, .1 + 1.2 * rises * clamp(long, .3, 1))];
 }
-// What stands about there that an eye could get into, near enough to matter: [foot, up, how wide, how high, whether to a point]
+// The same by the tents and the rest that stands there and is not high (solid: standsAbout()): the eye goes up behind them until it sees him over them,
+// further than over the land, and does not draw in to his neck while he goes round one (followed(); if it does not see him past them over his other
+// shoulder). goes: how fast it is carried past them
+const OVER_ROOFS = 3.4; // no further than that, m
+function overRoofs(a, back, long, goes, solid) {
+  const roofs = solid.filter(o => o[5] === 'low');
+  let need = 0;
+  // (now and in a moment)
+  for (const t of roofs.length ? [0, .2] : [])
+    for (let i = 1; i <= 14; i++) {
+      const q = i / 12, p = add(add(a, mul(goes, t)), mul(back, q)), w = 1 - Math.max(q - long, 0) / .3;
+      for (const [foot, u, r, h] of roofs) {
+        const v = sub(p, foot), y = dot(v, u), x = len(sub(v, mul(u, y))) / r, n = x < 1 ? (h + .1) * Math.sqrt(1 - x * x) - y : 0;
+        if (n <= 0 || y < -3) continue;
+        need = Math.max(need, ((n * Math.max(long, q)) / q) * w * (1 - t));
+      }
+    }
+  return Math.min(need, OVER_ROOFS);
+}
+// What stands about there that an eye could get into, near enough to matter: [foot, up, how wide, how high, whether to a point, 'low' if an eye can go
+// over it and 'thin' if it need not make room for it]
 function standsAbout(p, v) {
   // (m: how far off to one side of what goes up from q still counts)
   const out = [],
@@ -22939,9 +23079,11 @@ function standsAbout(p, v) {
           }
       } else out.push([f.pos, norm(f.pos), f.what === 'wreck' ? 1.9 : .9, 1.6, 0]);
     }
-  for (const [d, r, high] of town.solid) {
-    const q = mul(d, planet.R + heightAt(d));
-    if (near(q, 11 + r, d)) out.push([q, d, r + .3, (high || 1.2) + .3, 0]);
+  // (a fire is no higher than his knees. A tent is higher, or a cloth, that is longer than it is wide, but an eye can go over it: overRoofs(); and a pole
+  // hides nobody)
+  for (const [d, r, high = 1.2, cloth, roof = high] of town.solid) {
+    const q = mul(d, planet.R + heightAt(d)), low = roof < 3.6;
+    if (high && near(q, 11 + r, d)) out.push([q, d, r + (cloth ? .5 : low ? .15 : .3), low ? roof + .05 : high + .3, 0, low ? 'low' : r < .35 ? 'thin' : '']);
   }
   // (the tower at the end of the pier: round, and not in steps as the place nobody can go into is)
   const big = planet.old && planet.old.big;
@@ -22974,10 +23116,11 @@ function roomBefore(a, b, solid, v, goes = v) {
   }
   return soft;
 }
-// how far p is out of something that stands about; and out of a great thing (over it, or under it)
-function gapFrom(p, [foot, u, r, h, sharp]) {
+// how far p is out of something that stands about (what is low is round above, as a tent is); and out of a great thing (over it, or under it)
+function gapFrom(p, [foot, u, r, h, sharp, how]) {
   const q = sub(p, foot), y = dot(q, u);
   if (y > h + 1 || y < -2) return 9;
+  if (how === 'low') return (Math.hypot(len(sub(q, mul(u, y))) / r, Math.max(y, 0) / h) - 1) * Math.min(r, h);
   return Math.max(len(sub(q, mul(u, y))) - (sharp ? r * Math.max(1 - Math.max(y, 0) / h, 0) + .1 : r), y - h - .1);
 }
 function gapToLids(p) {
@@ -24942,7 +25085,7 @@ function hidesUp(up, L) {
   if (!hidesSeen.length) return;
   const { p, u } = pelts.p;
   gl.useProgram(p); lightUp(u, up, L); murkDrawn(u); gl.uniform1i(u.uNoise, 3); gl.uniform3fv(u.uBounce, L.ground);
-  gl.uniform1f(u.uShade, .5 * smooth(.02, .16, L.mu) * (1 - murk.now));
+  gl.uniform1f(u.uShade, smooth(.02, .16, L.mu) * (1 - murk.now));
 }
 function drawsHides(pass) {
   if (!hidesSeen.length) return;
@@ -26786,6 +26929,12 @@ function fromPiece(n) {
   gl.bindBuffer(gl.ARRAY_BUFFER, lifeShapes.pieces);
   for (let i = 1; i < 7; i++) gl.vertexAttribPointer(i, i < 6 ? 4 : 3, gl.FLOAT, false, PIECE * 4, n * PIECE * 4 + (i - 1) * 16);
 }
+// What falls on the ground, as surface() in SCENE lights it, for inShadeOf(): the sun's light where it faces that; the sky's; and the more of that there
+// is in the shade
+function litGround(sun, sky) {
+  const luma = .3 * sky[0] + .59 * sky[1] + .11 * sky[2];
+  return [...sun, ...sky.map((v, i) => .1 * v + [.03, .035, .05][i]), ...sky.map(v => .36 * lerp(v, luma, .4))];
+}
 // draws them, over the scene as it was just marched
 function airLight() {
   const p = planet, s = sunDir(), d = norm(cam.pos), mu = dot(d, s), tau = p.K.tau, day = smooth(-.25, .25, mu), most = Math.max(...tau, 1e-6),
@@ -26813,6 +26962,10 @@ function airLight() {
         tw[0] * p.sunCol[i] * [.1, .1, .14][i]
     ),
     ground: living.ground.map((c, i) => c * sun[i] * Math.max(mu, 0) * .75),
+    falls: litGround(
+      sun,
+      tau.map(v => (v / most) * day)
+    ),
     moon: [.88, 1, 1.16].map(c => c * MOONLIT * 1.2 * (sky.moon || 0)),
     moonAt: p.moon ? norm(sub(moonPos(), cam.pos)) : d,
     haze:
@@ -26847,6 +27000,10 @@ function lightUp(u, up, L) {
   gl.uniform1f(u.uMoonUp, sky.moon || 0); gl.uniform1f(u.uDark, 1 - L.day); gl.uniform1f(u.uHaze, L.haze); gl.uniform1f(u.uLost, L.lost || 0);
   if (u.uLamps) gl.uniform4fv(u.uLamps, town.lamps);
   if (u.uOwnAt) gl.uniform4fv(u.uOwnAt, lightFrom());
+  if (u.uSunOn) gl.uniform1i(u.uSunOn, 26);
+  if (u.uGroundLit && L.falls) {
+    gl.uniform3fv(u.uGroundLit, L.falls); gl.uniform1f(u.uFlatLit, Math.max(L.mu, 0));
+  }
   if (u.uShaft) gl.uniform4fv(u.uShaft, yonder.shaft);
   if (u.uWrit) writTold(u);
 }
@@ -26886,7 +27043,7 @@ function drawLife(all, up, L) {
   gl.bufferData(gl.ARRAY_BUFFER, seenNow.at.subarray(0, n * PIECE), gl.DYNAMIC_DRAW);
   lightUp(u, up, L); murkDrawn(u);
   gl.uniform1i(u.uNoise, 3); gl.uniform3fv(u.uBounce, L.ground);
-  gl.uniform1f(u.uShade, .5 * smooth(.02, .16, mu) * (1 - murk.now));
+  gl.uniform1f(u.uShade, smooth(.02, .16, mu) * (1 - murk.now));
   // (near: only the near side of each of them, as the far one lies behind it. They are laid so that it is the near one that goes round the other way)
   const pass = (k, many = n, near = true) => {
     if (near && !seenNow.within) { gl.enable(gl.CULL_FACE); gl.frontFace(gl.CW); }
@@ -33934,7 +34091,7 @@ function* founded(evening) {
   }
   // the hill's own light falls where they stand: how high a hut is over its floor inside
   for (const h of T.huts) {
-    h.f = toward(h.d, h.out); T.solid.push([h.d, h.wide + .1, h.high + 1.2]);
+    h.f = toward(h.d, h.out); T.solid.push([h.d, h.wide + .1, h.high + 1.2, false, h.high]);
   }
   if (cut.size) relief(cut);
 
@@ -34092,7 +34249,7 @@ function* founded(evening) {
       continue;
     const d = there(x, y);
     T.cloths.push({ x, y, d, f: toward(d, F.d), up: evening ? 0 : 1, hue: Math.floor(r() * 5), lean: (r() - .5) * .3 });
-    T.solid.push([d, .9, 0, true]); k++;
+    T.solid.push([d, .9, 1.35, true]); k++;
     yield;
   }
   // (and the way to the fire once more, round what stands there now)
@@ -37712,7 +37869,7 @@ function pitched(b, d, r, cut) {
     });
   }
   for (const h of T.huts) {
-    h.f = toward(h.d, h.out); T.solid.push([h.d, h.wide + .1, h.high + 1.2]);
+    h.f = toward(h.d, h.out); T.solid.push([h.d, h.wide + .1, h.high + 1.2, false, h.high]);
   }
   T.solid.push([d, .8, 0]);
   // a line with washing on it, and what else they have with them, on either side of the huts
@@ -39799,7 +39956,7 @@ function pitchOffice(cut) {
     });
   });
   for (const h of T.huts) {
-    h.f = toward(h.d, h.out); T.solid.push([h.d, h.wide + .1, h.high + 1.2]);
+    h.f = toward(h.d, h.out); T.solid.push([h.d, h.wide + .1, h.high + 1.2, false, h.high]);
     const [x, y] = [dot(sub(h.out, h.d), e), dot(sub(h.out, h.d), g)];
     h.a = Math.atan2(y, x);
   }

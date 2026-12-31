@@ -291,6 +291,9 @@ The animals, trees, crystals, the ship and the great things are triangles, drawn
 fir is made in the vertex shader from its place, its size and a number of its own, so no two are alike and none changes as you walk up to
 it.
 
+Each of them throws a shadow that takes the sun off the ground and leaves it the light of the sky: blue on snow, brown in the desert, close to
+black on a moon. Where a hill already shades the ground there is none.
+
 No animal comes out of a file. Where there is muscle on its bones is written down as rounded cones, and while a world is made a skin is
 grown over those: about twenty thousand triangles for each kind, with eyes, lids, ears, horns and hair set on it. A hand laid on one follows
 that skin.
